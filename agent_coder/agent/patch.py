@@ -305,6 +305,7 @@ async def run_patch(
     ]
     ctx = ToolContext(
         workspace=session.workspace,
+        readonly_projects=getattr(session, "readonly_projects", {}),
         mode=Mode.ACT,
         yolo=yolo,  # M4: проброс реального yolo (default False)
         session_id=session.id,

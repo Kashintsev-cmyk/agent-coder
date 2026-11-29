@@ -192,6 +192,7 @@ async def run_verify(
     ]
     ctx = ToolContext(
         workspace=session.workspace,
+        readonly_projects=getattr(session, "readonly_projects", {}),
         mode=Mode.AUDIT,
         yolo=True,  # read-only, approval не нужен
         session_id=session.id,

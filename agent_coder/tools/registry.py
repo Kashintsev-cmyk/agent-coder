@@ -86,6 +86,8 @@ class ToolContext:
     # B11.3: область аудита (относительные пути от workspace). Только AUDIT;
     # None/[] — без ограничений (ACT/PLAN/PATCH/VERIFY).
     audit_scopes: list[str] | None = None
+    # Явно подключённые проекты для файловых инструментов чтения.
+    readonly_projects: dict[str, str] | None = None
     # Модель активной сессии — web_search использует её для поиска.
     model: str = ""
     # Учёт usage вложенных вызовов LLM (например, web_search).

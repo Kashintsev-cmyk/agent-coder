@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from agent_coder.tools._read_target import resolve_read_target
 from agent_coder.tools._scope import in_scope
 from agent_coder.tools.registry import (
     Tool,
@@ -54,15 +55,14 @@ def _is_skipped_dir(part: str) -> bool:
 async def _execute_result(
     args: dict[str, Any], ctx: ToolContext
 ) -> ToolExecutionResult:
-    base = Path(ctx.workspace).resolve()
     sub = (args.get("path") or ".").strip()
-    target = (base / sub).resolve()
-    try:
-        target.relative_to(base)
-    except ValueError:
-        return _error(f"Ошибка: путь вне workspace: {sub}")
+    route, error = resolve_read_target(ctx, sub)
+    if route is None:
+        return _error(f"Ошибка: {error}")
 
-    if not in_scope(sub, ctx.audit_scopes):
+    base = route.root
+    target = route.path
+    if not route.external and not in_scope(sub, ctx.audit_scopes):
         return _error(
             f"Ошибка: {sub!r} вне области аудита {ctx.audit_scopes}. "
             f"Используй один из путей: {ctx.audit_scopes}"
@@ -83,6 +83,11 @@ async def _execute_result(
 
     if not entries:
         return _ok(f"Пусто: {sub}")
+    if route.external:
+        entries = [
+            f"{route.label}/{entry}" if not entry.startswith("...") else entry
+            for entry in entries
+        ]
     return _ok("\n".join(entries))
 
 

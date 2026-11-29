@@ -15,6 +15,8 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 
 ## Команды
 
+- `/readproject` — список read-only источников; `/readproject add <alias> <абсолютный путь>` — подключить; `/readproject remove <alias>` — отключить. Читать через `@alias/путь`.
+
 ### Основное
 
 | Команда | Действие |

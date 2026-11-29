@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import shutil
-from pathlib import Path
 from typing import Any
 
+from agent_coder.tools._read_target import resolve_read_target
 from agent_coder.tools._scope import in_scope
 from agent_coder.tools.list_files import SKIP_DIRS
 from agent_coder.tools.registry import (
@@ -39,21 +39,20 @@ async def _execute_result(
     if not rg:
         return _error("Ошибка: ripgrep (rg) не найден на сервере")
 
-    # Валидация path: только внутри workspace
     raw_path = (args.get("path") or ".").strip() or "."
-    if ctx.audit_scopes:
+    if ctx.audit_scopes and not raw_path.startswith("@"):
         if raw_path in (".", "./"):
             raw_path = ctx.audit_scopes[0]
         elif not in_scope(raw_path, ctx.audit_scopes):
             return _error(
                 f"Ошибка: путь {raw_path!r} вне области аудита {ctx.audit_scopes}"
             )
-    try:
-        base = Path(ctx.workspace).resolve()
-        target = (base / raw_path).resolve()
-        target.relative_to(base)
-    except (ValueError, OSError):
-        return _error(f"Ошибка: путь {raw_path!r} вне workspace")
+
+    route, error = resolve_read_target(ctx, raw_path)
+    if route is None:
+        return _error(f"Ошибка: {error}")
+    base = route.root
+    target = route.path
 
     cmd = [
         rg,
@@ -78,7 +77,7 @@ async def _execute_result(
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,
-        cwd=ctx.workspace,
+        cwd=base,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
@@ -93,6 +92,8 @@ async def _execute_result(
             pass
         return _error(f"search: таймаут {TIMEOUT_SEC}с (ripgrep не завершился)")
     stdout = out.decode("utf-8", errors="replace").strip()
+    if route.external and stdout:
+        stdout = stdout.replace(str(route.root), route.label)
     if not stdout:
         if proc.returncode == 1:
             return _ok(f"Ничего не найдено по запросу: {query!r}")

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from agent_coder.tools._read_target import resolve_read_target
 from agent_coder.tools._scope import in_scope
 from agent_coder.tools.registry import (
     Tool,
@@ -119,20 +120,17 @@ async def _execute_result(
     if not rel:
         return _read_error("Ошибка: не указан path")
 
-    full = _resolve(ctx.workspace, rel)
-    if full is None:
-        return _read_error(f"Ошибка: путь вне рабочей директории: {rel}")
+    route, error = resolve_read_target(ctx, rel)
+    if route is None:
+        return _read_error(f"Ошибка: {error}")
 
-    # M2: проверяем resolved-relative, а не сырой rel — иначе `bot/../.env`
-    # проходил сырую in_scope через prefix-match, хотя resolve давал `.env`.
+    full = route.path
     try:
-        resolved_rel = str(
-            Path(full).resolve().relative_to(Path(ctx.workspace).resolve())
-        )
+        resolved_rel = str(full.relative_to(route.root))
     except ValueError:
         return _read_error(f"Ошибка: путь вне рабочей директории: {rel}")
 
-    if not in_scope(str(resolved_rel), ctx.audit_scopes):
+    if not route.external and not in_scope(str(resolved_rel), ctx.audit_scopes):
         return _read_error(
             f"Ошибка: {rel!r} вне области аудита {ctx.audit_scopes}. "
             f"Читай только файлы из указанных путей."

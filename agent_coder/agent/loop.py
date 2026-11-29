@@ -1114,6 +1114,7 @@ class AgentLoop:
         ctx = ToolContext(
             workspace=self.session.workspace,
             audit_scopes=self.session.audit_scopes or None,
+            readonly_projects=self.session.readonly_projects,
             mode=self.session.mode,
             yolo=self.yolo,
             session_id=self.session.id,
@@ -1358,7 +1359,8 @@ class AgentLoop:
         # Стабильный system зависит только от режима, workspace и scopes.
         # Пересобираем лишь при смене ключа (AGENTS.md читается с диска
         # внутри system_prompt — не делаем это каждую итерацию).
-        key = (self.session.mode, self.session.workspace, tuple(scopes or ()))
+        readonly = tuple(sorted(self.session.readonly_projects.items()))
+        key = (self.session.mode, self.session.workspace, tuple(scopes or ()), readonly)
         if (
             key == self._system_key
             and self.session.messages
@@ -1370,6 +1372,16 @@ class AgentLoop:
             self.session.workspace,
             audit_scopes=scopes,
         )
+        if readonly:
+            sources = "\\n".join(f"- @{alias} → {path}" for alias, path in readonly)
+            prompt += (
+                "\\n\\n## Дополнительные проекты (только чтение)\\n"
+                f"{sources}\\n"
+                "Для чтения используй @alias/путь через read_file, read_files, "
+                "list_files или search. Не используй run_command для доступа "
+                "к этим проектам. Записывать и запускать проверки можно только "
+                "в основном workspace."
+            )
         self._system_key = key
         if (
             not self.session.messages

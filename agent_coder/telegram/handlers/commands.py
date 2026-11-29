@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import suppress
 from pathlib import Path
 
@@ -214,6 +215,101 @@ async def cmd_sessions(message: Message) -> None:
     await message.answer(
         "📚 <b>Последние сессии:</b>\n\nВыбери:",
         reply_markup=keyboards.sessions_keyboard(sessions),
+        parse_mode="HTML",
+    )
+
+
+# ---------- /readproject ----------
+
+
+@router.message(Command("readproject"))
+async def cmd_readproject(message: Message) -> None:
+    """Подключить/отключить дополнительный проект только для чтения."""
+    session = _get_active_session(message.chat.id)
+    if session is None:
+        await message.answer("Нет активной сессии. /projects — выбрать проект.")
+        return
+
+    parts = (message.text or "").split(maxsplit=3)
+    projects = session.readonly_projects
+
+    if len(parts) == 1:
+        if not projects:
+            await message.answer(
+                "Дополнительных read-only проектов нет.\\n"
+                "Подключить: <code>/readproject add alias /полный/путь</code>",
+                parse_mode="HTML",
+            )
+            return
+        listing = "\\n".join(
+            f"<code>@{html_escape(alias)}</code> — <code>{html_escape(path)}</code>"
+            for alias, path in sorted(projects.items())
+        )
+        await message.answer(
+            "Подключённые проекты только для чтения:\\n" + listing,
+            parse_mode="HTML",
+        )
+        return
+
+    action = parts[1].lower()
+    if action == "remove" and len(parts) == 3:
+        alias = parts[2].strip()
+        if alias not in projects:
+            await message.answer(f"Нет подключённого проекта @{html_escape(alias)}.")
+            return
+        del projects[alias]
+        session.save()
+        await message.answer(f"Отключён read-only проект @{html_escape(alias)}.")
+        return
+
+    if action != "add" or len(parts) != 4:
+        await message.answer(
+            "Использование:\\n"
+            "<code>/readproject add alias /полный/путь</code>\\n"
+            "<code>/readproject remove alias</code>\\n"
+            "<code>/readproject</code> — список",
+            parse_mode="HTML",
+        )
+        return
+
+    alias, raw_path = parts[2].strip(), parts[3].strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", alias):
+        await message.answer("Alias: латинские буквы, цифры, _ или -, до 40 символов.")
+        return
+
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        await message.answer("Укажи абсолютный путь к каталогу проекта.")
+        return
+    try:
+        path = path.resolve(strict=True)
+    except OSError:
+        await message.answer("Каталог не найден или недоступен.")
+        return
+    if not path.is_dir():
+        await message.answer("Путь должен указывать на каталог.")
+        return
+
+    allowed, reason = _workspace_allowed(path)
+    if not allowed:
+        await message.answer(f"Подключение запрещено: {html_escape(reason)}")
+        return
+
+    workspace = Path(session.workspace).expanduser().resolve()
+    if path == workspace or path in workspace.parents or workspace in path.parents:
+        await message.answer(
+            "Нельзя подключить каталог, совпадающий с основным проектом "
+            "или содержащий/находящийся внутри него."
+        )
+        return
+
+    projects[alias] = str(path)
+    session.save()
+    await message.answer(
+        f"Подключён <code>@{html_escape(alias)}</code> — "
+        f"<code>{html_escape(str(path))}</code>.\\n"
+        "Чтение: <code>@alias/путь/к/файлу</code>. "
+        "Запись и run_checks остаются в основном проекте.",
         parse_mode="HTML",
     )
 
