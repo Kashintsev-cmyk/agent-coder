@@ -129,7 +129,6 @@ async def test_failed_check_returns_error_status(monkeypatch, tmp_path) -> None:
     assert "1 failed" in result.output
 
 
-
 async def test_missing_project_venv_fails_without_running_checks(monkeypatch, tmp_path):
     from agent_coder.agent.prompts import Mode
     from agent_coder.tools import run_checks
