@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shlex
+from pathlib import Path
 from typing import Any
 
 from agent_coder.shell_runner import clean_env, run_shell
@@ -53,6 +55,22 @@ _SKIP_MARKERS = (
 )
 
 
+_PROJECT_BINARIES = {
+    "ruff": "ruff",
+    "pytest": "pytest",
+    "mypy": "mypy",
+    "python3": "python",
+}
+
+
+def _project_command(cmd: str, venv_bin: Path) -> str:
+    """Использовать исполняемый файл из .venv проверяемого проекта."""
+    executable, separator, arguments = cmd.partition(" ")
+    project_executable = venv_bin / _PROJECT_BINARIES[executable]
+    command = shlex.quote(str(project_executable))
+    return f"{command}{separator}{arguments}" if separator else command
+
+
 def _is_not_configured(result: Any) -> bool:
     """Инструмент не установлен/не настроен в аудируемом проекте.
 
@@ -66,20 +84,35 @@ def _is_not_configured(result: Any) -> bool:
 async def _execute_result(
     args: dict[str, Any], ctx: ToolContext
 ) -> ToolExecutionResult:
+    workspace = Path(ctx.workspace).resolve()
+    project_venv = workspace / ".venv"
+    if not project_venv.is_dir():
+        return ToolExecutionResult(
+            "Окружение проверок: .venv в корне проекта отсутствует "
+            f"({project_venv}). Проверки не запускались; PATH не использовался.",
+            ToolStatus.ERROR,
+            exit_code=1,
+        )
+
+    project_venv = project_venv.resolve()
+    venv_bin = project_venv / "bin"
     # Failed checks are errors, so the ACT completion gate cannot treat a
     # report containing failed tests/lint as successful verification.
-    parts: list[str] = []
+    parts: list[str] = [f"Окружение проверок проекта: {project_venv}"]
     failed = False
     for cmd, timeout, soft in _CHECKS:
+        project_cmd = _project_command(cmd, venv_bin)
+        env = clean_env()
+        env["PATH"] = f"{venv_bin}:{env.get('PATH', '')}".rstrip(":")
         result = await run_shell(
-            cmd,
-            cwd=ctx.workspace,
+            project_cmd,
+            cwd=workspace,
             timeout=timeout,
             max_bytes=MAX_OUTPUT,
             mask=True,
-            env=clean_env(),  # M3: untrusted subprocess без секретов бота
+            env=env,  # Секреты бота исключены; .venv проекта первая в PATH.
         )
-        header = f"$ {cmd}"
+        header = f"$ {project_cmd}"
         if result.timed_out:
             failed = True
             parts.append(f"{header}\nПрерван по таймауту ({timeout}с)")

@@ -99,7 +99,7 @@ def test_pytest_command_has_noconftest() -> None:
         assert "-p no:cacheprovider" in cmd, cmd
 
 
-async def test_failed_check_returns_error_status(monkeypatch) -> None:
+async def test_failed_check_returns_error_status(monkeypatch, tmp_path) -> None:
     from types import SimpleNamespace
 
     from agent_coder.agent.prompts import Mode
@@ -107,8 +107,10 @@ async def test_failed_check_returns_error_status(monkeypatch) -> None:
     from agent_coder.tools.registry import ToolContext, ToolStatus
 
     monkeypatch.setattr(run_checks, "_CHECKS", [("pytest", 10, False)])
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
 
     async def failed_command(*args, **kwargs):
+        assert str(tmp_path / ".venv" / "bin" / "pytest") in args[0]
         return SimpleNamespace(
             timed_out=False,
             error=None,
@@ -119,9 +121,29 @@ async def test_failed_check_returns_error_status(monkeypatch) -> None:
 
     monkeypatch.setattr(run_checks, "run_shell", failed_command)
     result = await run_checks._execute_result(
-        {}, ToolContext(workspace="/tmp", mode=Mode.ACT)
+        {}, ToolContext(workspace=str(tmp_path), mode=Mode.ACT)
     )
 
     assert result.status == ToolStatus.ERROR
     assert result.exit_code == 1
     assert "1 failed" in result.output
+
+
+
+async def test_missing_project_venv_fails_without_running_checks(monkeypatch, tmp_path):
+    from agent_coder.agent.prompts import Mode
+    from agent_coder.tools import run_checks
+    from agent_coder.tools.registry import ToolContext, ToolStatus
+
+    async def must_not_run(*args, **kwargs):
+        raise AssertionError("проверки не должны запускаться без .venv проекта")
+
+    monkeypatch.setattr(run_checks, "run_shell", must_not_run)
+    result = await run_checks._execute_result(
+        {}, ToolContext(workspace=str(tmp_path), mode=Mode.ACT)
+    )
+
+    assert result.status == ToolStatus.ERROR
+    assert result.exit_code == 1
+    assert ".venv" in result.output
+    assert "не запускались" in result.output
