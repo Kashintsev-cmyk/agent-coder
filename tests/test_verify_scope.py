@@ -104,6 +104,7 @@ async def test_verify_propagates_audit_scopes(monkeypatch, tmp_path):
     client = _ScriptClient([_reply_tool(), _reply_text()])
     session = _session(["bot/"])
     session.workspace = str(tmp_path)
+    (tmp_path / "AGENTS.md").write_text("LOCAL_VERIFY_RULE_XYZ", encoding="utf-8")
     res = await run_verify(client=client, session=session, registry=reg)
     assert res.ok, res.error
     assert reg.captured == [["bot/"]], reg.captured
@@ -111,6 +112,13 @@ async def test_verify_propagates_audit_scopes(monkeypatch, tmp_path):
     assert "--- COMMAND STYLE (builtin) ---" in system
     assert "собери минимально необходимый контекст" in system
     assert "Если пользователь указал конкретный файл" in system
+    assert "LOCAL_VERIFY_RULE_XYZ" in system
+    assert "Стандарт Python-проектов agent-coder" in system
+    assert (
+        system.index("LOCAL_VERIFY_RULE_XYZ")
+        < system.index("Стандарт Python-проектов agent-coder")
+        < system.index("# Единый командный стиль")
+    )
 
 
 @pytest.mark.asyncio

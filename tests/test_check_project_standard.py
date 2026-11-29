@@ -237,45 +237,118 @@ def test_ci_not_flagged_when_no_remote(tmp_path: Path) -> None:
     assert issues == []
 
 
-def test_ci_missing_quality_checks_flagged(tmp_path: Path) -> None:
-    import asyncio
-
-    wf = tmp_path / ".github" / "workflows"
-    wf.mkdir(parents=True)
-    (wf / "ci.yml").write_text("jobs:\n  test:\n    steps: []\n", encoding="utf-8")
-    data = asyncio.run(_run(tmp_path))
-    issues = {i["issue"] for i in data["issues"]}
-    assert {
-        "ci_coverage_missing",
-        "ci_bandit_missing",
-        "ci_pip_audit_missing",
-        "ci_build_missing",
-    }.issubset(issues)
-
-
-def test_ci_quality_checks_satisfy_profile(tmp_path: Path) -> None:
+def test_ci_missing_base_quality_checks_flagged(tmp_path: Path) -> None:
     import asyncio
 
     wf = tmp_path / ".github" / "workflows"
     wf.mkdir(parents=True)
     (wf / "ci.yml").write_text(
-        "pytest -q --cov --cov-report=term-missing\n"
-        "bandit -q -r .\n"
-        "pip-audit -r requirements-dev.txt\n"
-        "python -m build\n",
+        "jobs:" + chr(10) + "  test:" + chr(10) + "    steps: []" + chr(10),
         encoding="utf-8",
     )
     data = asyncio.run(_run(tmp_path))
     issues = {i["issue"] for i in data["issues"]}
-    assert not (
-        {
-            "ci_coverage_missing",
+    assert {
+        "ci_ruff_check_missing",
+        "ci_ruff_format_missing",
+        "ci_mypy_missing",
+        "ci_coverage_missing",
+    }.issubset(issues)
+    assert (
+        not {
             "ci_bandit_missing",
             "ci_pip_audit_missing",
             "ci_build_missing",
         }
         & issues
     )
+
+
+def test_ci_base_profile_satisfies_requirements(tmp_path: Path) -> None:
+    import asyncio
+
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_text(
+        chr(10).join(
+            [
+                "ruff check .",
+                "ruff format --check .",
+                "mypy",
+                "pytest -q --cov --cov-report=term-missing",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    data = asyncio.run(_run(tmp_path))
+    issues = {i["issue"] for i in data["issues"]}
+    assert (
+        not {
+            "ci_ruff_check_missing",
+            "ci_ruff_format_missing",
+            "ci_mypy_missing",
+            "ci_coverage_missing",
+        }
+        & issues
+    )
+
+
+def test_ci_extended_profile_checked_when_declared(tmp_path: Path) -> None:
+    import asyncio
+
+    (tmp_path / "requirements-dev.in").write_text(
+        chr(10).join(["bandit>=1.7", "pip-audit>=2.7", "build>=1.2"]),
+        encoding="utf-8",
+    )
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_text(
+        "jobs:" + chr(10) + "  test:" + chr(10) + "    steps: []" + chr(10),
+        encoding="utf-8",
+    )
+    data = asyncio.run(_run(tmp_path))
+    issues = {i["issue"] for i in data["issues"]}
+    assert {
+        "ci_bandit_missing",
+        "ci_pip_audit_missing",
+        "ci_build_missing",
+    }.issubset(issues)
+
+
+def test_ci_extended_profile_detected_from_pyproject_dev_group(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    pyproject = COMPLETE_PYPROJECT.replace(
+        'requires-python = ">=3.12"\n',
+        'requires-python = ">=3.12"\n\n'
+        "[project.optional-dependencies]\n"
+        'dev = ["bandit>=1.7", "pip-audit>=2.7", "build>=1.2"]\n',
+    )
+    (tmp_path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    for name in (
+        "requirements.in",
+        "requirements-dev.in",
+        "requirements-dev.txt",
+        ".gitignore",
+        "README.md",
+        "AGENTS.md",
+    ):
+        (tmp_path / name).write_text("", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_text("jobs:\n  test:\n    steps: []\n", encoding="utf-8")
+
+    data = asyncio.run(_run(tmp_path))
+    issues = {issue["issue"] for issue in data["issues"]}
+    assert {
+        "ci_bandit_missing",
+        "ci_pip_audit_missing",
+        "ci_build_missing",
+    }.issubset(issues)
 
 
 # --- path guards ---

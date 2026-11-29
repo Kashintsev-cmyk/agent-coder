@@ -151,7 +151,7 @@ def test_append_builtin_standard_adds_section() -> None:
     out = append_builtin_standard("base")
     assert out.startswith("base" + BUILTIN_HEADER)
     assert out.endswith(BUILTIN_FOOTER)
-    assert "Стандарт оформления" in out
+    assert "Стандарт Python-проектов agent-coder" in out
 
 
 def test_append_builtin_standard_skipped_when_empty(
@@ -163,14 +163,17 @@ def test_append_builtin_standard_skipped_when_empty(
     assert append_builtin_standard("base") == "base"
 
 
-def test_append_rules_prefers_agents_md(tmp_path: Path) -> None:
+def test_append_rules_combines_agents_md_and_builtin_standard(tmp_path: Path) -> None:
     _write_agents_md(tmp_path, "project-specific rule")
     out = append_rules("base", tmp_path)
     assert "project-specific rule" in out
-    assert "Стандарт оформления" not in out
+    assert "Стандарт Python-проектов agent-coder" in out
+    assert out.index("project-specific rule") < out.index(
+        "Стандарт Python-проектов agent-coder"
+    )
 
 
 def test_append_rules_uses_builtin_when_no_agents_md(tmp_path: Path) -> None:
     out = append_rules("base", tmp_path)
-    assert "Стандарт оформления" in out
+    assert "Стандарт Python-проектов agent-coder" in out
     assert "project-specific rule" not in out

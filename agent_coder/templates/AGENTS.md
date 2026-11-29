@@ -1,8 +1,9 @@
 # AGENTS.md — правила проекта
 
-Этот проект следует единому стандарту Python-проектов в
-/home/botuser/bots/. Стандарт и его применение описаны в agent-coder:
-agent_coder/rules/project_standard.md.
+Общий workflow и стандарт Python-проектов задаются agent-coder:
+`agent_coder/rules/command_style.md` и
+`agent_coder/rules/project_standard.md`. Этот файл добавляет только
+контекст и ограничения конкретного проекта.
 
 Файлы-шаблоны (pyproject-snippet.toml, ci-template.yml,
 requirements-dev-base.in) — в пакете agent_coder/templates/.
@@ -47,7 +48,7 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
 
 В PLAN/ACT доступен tool check_project_standard(workspace) —
 детерминированно возвращает список отклонений от стандарта.
-Используй его перед финальным отчётом и после правок.
+В ACT частоту вызова определяет системный промпт agent-coder.
 
 ## Что этот файл НЕ описывает
 

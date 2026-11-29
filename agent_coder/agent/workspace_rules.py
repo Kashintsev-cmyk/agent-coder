@@ -104,11 +104,9 @@ def append_builtin_standard(prompt: str) -> str:
 
 
 def append_rules(prompt: str, workspace: str | Path) -> str:
-    """Дополнить prompt правилами проекта.
+    """Добавить проектный контекст и встроенный стандарт.
 
-    Приоритет: workspace/AGENTS.md > builtin project_standard.md.
-    Если AGENTS.md есть (даже пустой) — builtin не подмешивается.
+    AGENTS.md дополняет стандарт, а не заменяет его.
     """
-    if load_agents_md(workspace) is not None:
-        return append_agents_md(prompt, workspace)
+    prompt = append_agents_md(prompt, workspace)
     return append_builtin_standard(prompt)

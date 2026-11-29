@@ -74,15 +74,18 @@ def test_builtin_standard_present_when_no_agents_md(tmp_path: Path) -> None:
     ws = str(tmp_path)
     out = system_prompt(Mode.PLAN, ws)
     assert "--- PROJECT STANDARD (builtin) ---" in out
-    assert "Стандарт оформления" in out
+    assert "Стандарт Python-проектов agent-coder" in out
 
 
-def test_builtin_standard_absent_when_agents_md_present(tmp_path: Path) -> None:
+def test_builtin_standard_and_agents_md_are_both_present(tmp_path: Path) -> None:
     _write(tmp_path, "project-specific rule")
     ws = str(tmp_path)
     out = system_prompt(Mode.PLAN, ws)
-    assert "--- PROJECT STANDARD (builtin) ---" not in out
+    assert "--- PROJECT STANDARD (builtin) ---" in out
     assert "project-specific rule" in out
+    assert out.index("project-specific rule") < out.index(
+        "--- PROJECT STANDARD (builtin) ---"
+    )
     assert "--- COMMAND STYLE (builtin) ---" in out
     assert "собери минимально необходимый контекст" in out
 
@@ -116,21 +119,31 @@ def test_truncated_through_prompt(tmp_path: Path) -> None:
             .encode("utf-8")
         )
     )
+    from agent_coder.agent.workspace_rules import BUILTIN_FOOTER, BUILTIN_HEADER
+
+    standard_path = Path(__file__).parents[1] / "agent_coder/rules/project_standard.md"
+    upper += len(BUILTIN_HEADER) + len(BUILTIN_FOOTER)
+    upper += len(standard_path.read_text(encoding="utf-8").rstrip().encode("utf-8"))
     assert len(out.encode("utf-8")) <= upper
 
 
-# AUDIT не подмешивает AGENTS.md, но получает общий командный стандарт.
-def test_audit_ignores_agents_md_and_has_command_style(tmp_path: Path) -> None:
+# AUDIT получает проектный контекст и общий командный стандарт.
+def test_audit_includes_agents_md_and_command_style(tmp_path: Path) -> None:
     _write(tmp_path, "SECRET_RULE_XYZ")
     ws = str(tmp_path)
     from agent_coder.agent.audit_prompt import build_audit_prompt
     from agent_coder.agent.prompts import _WORK_STATE_RULE
+    from agent_coder.agent.workspace_rules import append_rules
     from agent_coder.rules import append_command_style
 
-    expected = append_command_style(build_audit_prompt(workspace=ws))
-    assert system_prompt(Mode.AUDIT, ws) == expected + "\n\n" + _WORK_STATE_RULE
-    assert "SECRET_RULE_XYZ" not in system_prompt(Mode.AUDIT, ws)
-    assert "сохраняй и проверяй её exit code отдельно" in system_prompt(Mode.AUDIT, ws)
+    expected = build_audit_prompt(workspace=ws) + "\n\n" + _WORK_STATE_RULE
+    expected = append_rules(expected, ws)
+    expected = append_command_style(expected)
+    out = system_prompt(Mode.AUDIT, ws)
+    assert out == expected
+    assert "SECRET_RULE_XYZ" in out
+    assert "Стандарт Python-проектов agent-coder" in out
+    assert "сохраняй и проверяй её exit code отдельно" in out
 
 
 # (д) падение workspace_rules -> откат на base, для PLAN/ACT
@@ -161,6 +174,22 @@ def test_failure_falls_back_to_base(
     expected = expected + "\n\n" + _WORK_STATE_RULE
     expected = append_command_style(expected)
     assert out == expected
+
+
+@pytest.mark.parametrize("mode", [Mode.PLAN, Mode.ACT])
+def test_command_style_policy_is_appended_after_agents_md(
+    tmp_path: Path, mode: Mode
+) -> None:
+    from agent_coder.rules import load_command_style_standard
+
+    conflict = "Проектное правило с конфликтующим общим указанием."
+    _write(tmp_path, conflict)
+    out = system_prompt(mode, str(tmp_path))
+
+    assert conflict in out
+    assert out.index(conflict) < out.rindex("# Единый командный стиль")
+    assert out.rstrip().endswith("--- end COMMAND STYLE ---")
+    assert "check_project_standard" in load_command_style_standard()
 
 
 def test_work_state_rule_is_shared_across_modes() -> None:
@@ -270,28 +299,27 @@ def test_builtin_command_style_is_available_without_agents_md(
 
 
 def test_system_act_references_builtin_command_rules() -> None:
-    assert "Следуй встроенному командному стилю" in SYSTEM_ACT
-    assert (
-        "командному стилю workspace и правилам проверок из `AGENTS.md`"
-        not in SYSTEM_ACT
-    )
-    assert "объединяй независимые чтения и поиски" not in SYSTEM_ACT
-    assert "exit code" not in SYSTEM_ACT
-    assert "ruff check" not in SYSTEM_ACT
+    assert "встроенного командного стандарта" in SYSTEM_ACT
 
 
-def test_system_act_protects_user_changes_and_limits_git_publication() -> None:
-    assert "проверь имеющиеся незакоммиченные правки и учитывай их" in SYSTEM_ACT
-    assert (
-        "Не перезаписывай, не откатывай и не удаляй пользовательские изменения"
-        in SYSTEM_ACT
-    )
-    assert "если пользователь явно этого не попросил" in SYSTEM_ACT
+def test_system_act_keeps_act_specific_edit_safety() -> None:
+    assert "Перед правкой прочитай целевой файл" in SYSTEM_ACT
+    assert "`edit_file`" in SYSTEM_ACT
+    assert "незакоммиченные правки" in SYSTEM_ACT
+    assert "не удаляй пользовательские изменения" in SYSTEM_ACT
 
 
-def test_system_act_clarifies_high_impact_ambiguity() -> None:
-    assert "существенно влияет на результат, данные, безопасность" in SYSTEM_ACT
-    assert (
-        "Для безопасного,\n   обратимого выбора прими совместимое решение" in SYSTEM_ACT
-    )
-    assert "укажи допущение в отчёте" in SYSTEM_ACT
+def test_common_policy_lives_in_command_style() -> None:
+    from agent_coder.rules import load_command_style_standard
+
+    text = load_command_style_standard()
+    assert "При существенной неоднозначности" in text
+    assert "Не устанавливай и не обновляй зависимости" in text
+    assert "без явной просьбы пользователя" in text
+    assert "не выдавай непроверенный результат за проверенный" in text
+
+
+def test_work_state_policy_has_one_canonical_source() -> None:
+    from agent_coder.agent.prompts import _WORK_STATE_RULE
+
+    assert "Просьбу пользователя и рутинные шаги не записывай" in _WORK_STATE_RULE

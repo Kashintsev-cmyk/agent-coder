@@ -103,6 +103,7 @@ async def test_patch_propagates_audit_scopes(tmp_path):
     )
     session = _session(["bot/"])
     session.workspace = str(tmp_path)
+    (tmp_path / "AGENTS.md").write_text("LOCAL_PATCH_RULE_XYZ", encoding="utf-8")
     res = await run_patch(client=client, session=session, registry=reg)
     assert res.error == "", res.error
     assert sink, "tool не вызвался"
@@ -111,6 +112,13 @@ async def test_patch_propagates_audit_scopes(tmp_path):
     assert "--- COMMAND STYLE (builtin) ---" in system
     assert "собери минимально необходимый контекст" in system
     assert "Если пользователь указал конкретный файл" in system
+    assert "LOCAL_PATCH_RULE_XYZ" in system
+    assert "Стандарт Python-проектов agent-coder" in system
+    assert (
+        system.index("LOCAL_PATCH_RULE_XYZ")
+        < system.index("Стандарт Python-проектов agent-coder")
+        < system.index("# Единый командный стиль")
+    )
 
 
 @pytest.mark.asyncio

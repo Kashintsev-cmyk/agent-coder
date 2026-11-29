@@ -1,22 +1,23 @@
-# Стандарт оформления Python-проектов в /home/botuser/bots/
+# Стандарт Python-проектов agent-coder
 
-Применимо: создание нового проекта с нуля, правка существующего, аудит.
-Файлы-шаблоны (pyproject-snippet.toml, ci-template.yml,
-requirements-dev-base.in, .gitignore-base) —
-в пакете `agent_coder/templates/`.
-Создание проекта: `agent-coder scaffold --project <name>` (копирует всё сам).
+Стандарт применим к Python-проектам в любом workspace. Новые проекты
+создавай через `agent-coder scaffold --project <name>`: scaffold
+формирует полный стандартный профиль из шаблонов `agent_coder/templates/`.
+Каталог `/home/botuser/bots/` — только расположение по умолчанию для
+новых проектов; он не ограничивает применение стандарта.
 
-Если в workspace есть AGENTS.md — он главнее этого стандарта:
-в system prompt попадает только он, стандарт не подмешивается.
+`AGENTS.md` добавляет архитектуру, команды, доменные требования и
+более строгие ограничения проекта. Он не заменяет этот стандарт.
 
 ## Обязательные файлы (наличие = MAJOR при аудите)
 
 - pyproject.toml — [project], [tool.pytest.ini_options], [tool.ruff],
   [tool.ruff.lint], [tool.mypy], [tool.coverage.run]
 - requirements.in — прод-зависимости
-- requirements-dev.in — из agent_coder/templates/requirements-dev-base.in (scaffold копирует автоматически)
-- requirements-dev.txt — `uv pip compile --universal requirements-dev.in`
-  (pip-tools архивирован; uv читает `requires-python` из pyproject.toml)
+- Dev-зависимости: `[project.optional-dependencies].dev` либо
+  `requirements-dev.in` из `agent_coder/templates/`.
+- `requirements-dev.txt` — lock-файл для профиля requirements:
+  `uv pip compile --universal requirements-dev.in`.
 - .gitignore — из agent_coder/templates/.gitignore-base (scaffold копирует автоматически)
 - tests/ — pytest
 - README.md — запуск, структура, известные ограничения
@@ -104,8 +105,8 @@ scaffold.
 1. `agent-coder scaffold --project <name>` — скелет + шаблоны + git init.
 2. Проверить/дозаполнить README.md (описание проекта).
 3. Сгенерировать lock: `uv pip compile --universal requirements-dev.in`.
-4. Перед финальным отчётом вызвать check_project_standard(workspace),
-   устранить замечания, вызвать повторно — должно быть 0 отклонений.
+4. В ACT следуй общему workflow agent-coder для частоты вызова
+   `check_project_standard`.
 
 Аудит / приведение к стандарту:
 1. Вызвать check_project_standard(workspace).
@@ -116,5 +117,6 @@ scaffold.
 
 ## Что НЕ требует этого стандарта
 
-- Проекты под /home/botuser/bots/_shared-dev/ — отдельный репозиторий (legacy-справочник для weather-bot/futures_3.0). Стандарт agent-coder к нему не применяется.
-- Проекты с явным AGENTS.md, переопределяющим стандарт.
+Стандарт не зависит от имени каталога или наличия `AGENTS.md`.
+Для workspace без Python-кода checker вызывается только тогда, когда
+задача явно относится к созданию или настройке Python-проекта.

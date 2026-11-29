@@ -174,37 +174,39 @@ remote-helper'ов, с точным учётом стоимости каждой
 
 ### Правила workspace (AGENTS.md)
 
-Если в workspace есть файл `AGENTS.md`, его содержимое добавляется
-в конец system prompt для режимов `plan` и `act` — отдельной
-секцией `--- AGENTS.md ---` … `--- end AGENTS.md ---`. Файла нет —
-поведение не меняется. `audit` его не подхватывает (структурный
-промт аудитора).
+Если в workspace есть `AGENTS.md`, он добавляется отдельной секцией к
+system prompt режимов PLAN, ACT и AUDIT, а также к специальным prompt
+PATCH и VERIFY. Он содержит проектный контекст и ограничения, дополняет,
+но не заменяет встроенные стандарты agent-coder.
 
 - Лимит размера — 8192 байта; хвост обрезается с маркером
-  `[AGENTS.md truncated]`. Переопределяется
-  через `AGENT_CODER_AGENTS_MD_MAX_BYTES`.
-- Содержимое кэшируется по `mtime` и размеру: если файл не менялся,
-  повторные запросы его не перечитывают.
-- Ошибки чтения (нет прав, битый UTF-8) не роняют агент — system prompt
-  остаётся базовым.
+  `[AGENTS.md truncated]`. Переопределяется через
+  `AGENT_CODER_AGENTS_MD_MAX_BYTES`.
+- Содержимое кэшируется по `mtime` и размеру.
+- Ошибки чтения не добавляют локальную инструкцию; встроенный стандарт и
+  общий workflow продолжают добавляться.
 
-### Стандарт оформления проекта (builtin)
+### Встроенные стандарты agent-coder
 
-Агент знает стандарт Python-проектов в `/home/botuser/bots/`. Текст —
-`agent_coder/rules/project_standard.md` (~2 KB); попадает в system prompt
-для `plan` и `act`.
+Стандарт Python-проектов (`agent_coder/rules/project_standard.md`)
+применяется независимо от расположения проекта и наличия `AGENTS.md`.
+`/home/botuser/bots/` — каталог по умолчанию для новых проектов, созданных
+через `agent-coder scaffold`; он не ограничивает подключение к другим
+workspace.
 
-Приоритет: `workspace/AGENTS.md` > builtin. Если в workspace есть
-`AGENTS.md` (даже пустой) — вставляется только он, стандарт не
-подмешивается. Иначе — вставляется стандарт.
+Порядок prompt: контракт режима, проектный `AGENTS.md`, стандарт Python
+(когда применим), затем общий workflow из `command_style.md`. Специальные
+контракты AUDIT, PATCH и VERIFY сохраняют свои режимные правила.
 
-Проверка соответствия — tool `check_project_standard` (read-only):
-обязательные файлы, секции `pyproject.toml` (`testpaths`, `ruff`
-`line-length=88`, `select ⊇ {E, F, I}`, `coverage source != "app"`),
-`tests/`, CI при наличии git remote. Возвращает JSON
-`{score, majors, minors, issues}`. Доступен в `plan`, `audit`, `act`.
+Проверка соответствия — read-only tool `check_project_standard`.
+Она проверяет Python-стандарт и возвращает JSON
+`{score, majors, minors, issues}`. Для новых проектов scaffold создаёт
+полный стандартный профиль; существующие файлы агент не переписывает
+без необходимости.
 
-Шаблоны для копирования — в пакете `agent_coder/templates/` (см. `agent-coder scaffold --project <name>`).toml`, `ci-template.yml`, `requirements-dev-base.in`,
+Шаблоны scaffold находятся в `agent_coder/templates/`:
+`pyproject-snippet.toml`, `ci-template.yml`, `requirements-dev-base.in`,
+`.gitignore-base` и `AGENTS.md`.
 `.gitignore-base`, `AGENTS.md`.
 
 ## Инструменты

@@ -1,4 +1,4 @@
-"""Инструмент: проверка проекта на соответствие стандарту bots/.
+"""Инструмент проверки Python-проекта на соответствие стандарту agent-coder.
 
 Читает структуру проекта и pyproject.toml, возвращает JSON с issues.
 Ничего не пишет — правки делает вызывающий агент через write_file/
@@ -40,21 +40,6 @@ REQUIRED_FILES: tuple[str, ...] = (
 # Базовый профиль проверок; расширенные проверки описаны в project_standard.md.
 REQUIRED_RUFF_SELECT: frozenset[str] = frozenset(
     {"E", "F", "W", "I", "UP", "B", "C4", "SIM"}
-)
-
-# Инструменты и мета-репо: не проекты под стандартом bots/.
-# Проверка в _execute (tool), adapter _collect_issues не исключает —
-# agent-coder-migrate --project <name> может явно проверить.
-EXCLUDED_NAMES: frozenset[str] = frozenset(
-    {
-        "agent-coder",
-        "_shared-dev",
-        "_migrations",
-        "bot_template",
-        "_template",
-        "cline-sdk-sdk-v0.0.87",
-        "futures_3.0_audit",
-    }
 )
 
 
@@ -120,10 +105,21 @@ def _collect_issues(base: Path) -> list[dict[str, Any]]:
         project_early = {}
     deps_early = project_early.get("dependencies")
     has_project_deps = isinstance(deps_early, list) and bool(deps_early)
+    extras_early = project_early.get("optional-dependencies", {})
+    dev_early = extras_early.get("dev") if isinstance(extras_early, dict) else None
+    has_dev_group = isinstance(dev_early, list) and bool(dev_early)
 
-    # 1. Обязательные файлы и tests/
+    # Scaffold использует requirements-файлы; pyproject может объявлять extras.
     for name in REQUIRED_FILES:
         if name == "requirements.in" and has_project_deps:
+            continue
+        if name == "requirements-dev.in" and has_dev_group:
+            continue
+        if (
+            name == "requirements-dev.txt"
+            and has_dev_group
+            and not (base / "requirements-dev.in").is_file()
+        ):
             continue
         if not (base / name).is_file():
             issues.append(
@@ -349,19 +345,74 @@ def _collect_issues(base: Path) -> list[dict[str, Any]]:
         except OSError:
             ci_text = ""
         required_ci_checks = {
-            "ci_coverage_missing": "pytest -q --cov --cov-report=term-missing",
-            "ci_bandit_missing": "bandit -q -r .",
-            "ci_pip_audit_missing": "pip-audit -r requirements-dev.txt",
+            "ci_ruff_check_missing": "ruff check ." in ci_text,
+            "ci_ruff_format_missing": "ruff format --check ." in ci_text,
+            "ci_mypy_missing": bool(
+                re.search(
+                    r"(?m)^\s*(?:run:\s*)?(?:python(?:3)?\s+-m\s+)?mypy(?:\s|$)",
+                    ci_text,
+                )
+            ),
+            "ci_coverage_missing": (
+                "pytest" in ci_text
+                and "--cov" in ci_text
+                and "--cov-report=term-missing" in ci_text
+            ),
+        }
+
+        # Расширенный профиль проверяем, когда проект объявляет инструменты
+        # в requirements-dev.in или в [project.optional-dependencies].dev.
+        dev_requirements = base / "requirements-dev.in"
+        try:
+            dev_text = dev_requirements.read_text(encoding="utf-8")
+        except OSError:
+            dev_text = ""
+
+        project_data = pp.get("project", {}) if isinstance(pp, dict) else {}
+        optional = (
+            project_data.get("optional-dependencies", {})
+            if isinstance(project_data, dict)
+            else {}
+        )
+        dev_group = optional.get("dev", []) if isinstance(optional, dict) else []
+        if isinstance(dev_group, list):
+            dev_text += "\n" + "\n".join(str(item) for item in dev_group)
+
+        extended_checks = {
+            "ci_bandit_missing": (
+                re.search(r"(?m)^\s*bandit(?:[<=>\s]|$)", dev_text),
+                "bandit",
+            ),
+            "ci_pip_audit_missing": (
+                re.search(r"(?m)^\s*pip-audit(?:[<=>\s]|$)", dev_text),
+                "pip-audit",
+            ),
+            "ci_build_missing": (
+                re.search(r"(?m)^\s*build(?:[<=>\s]|$)", dev_text),
+                "python -m build",
+            ),
+        }
+        for issue, (declared, command) in extended_checks.items():
+            if declared:
+                required_ci_checks[issue] = command in ci_text
+
+        expected_checks = {
+            "ci_ruff_check_missing": "ruff check .",
+            "ci_ruff_format_missing": "ruff format --check .",
+            "ci_mypy_missing": "mypy",
+            "ci_coverage_missing": "pytest with coverage",
+            "ci_bandit_missing": "Bandit security scan",
+            "ci_pip_audit_missing": "pip-audit dependency scan",
             "ci_build_missing": "python -m build",
         }
-        for issue, command in required_ci_checks.items():
-            if command not in ci_text:
+        for issue, present in required_ci_checks.items():
+            if not present:
                 issues.append(
                     _issue(
                         ".github/workflows/ci.yml",
                         "minor",
                         issue,
-                        f"CI runs `{command}`",
+                        f"CI runs {expected_checks[issue]}",
                         "command not found",
                     )
                 )
@@ -453,20 +504,6 @@ async def _execute_result(
         )
     if not target.is_dir():
         return ToolExecutionResult(f"Не директория: {sub}", ToolStatus.ERROR)
-    if target.name in EXCLUDED_NAMES:
-        output = json.dumps(
-            {
-                "score": "skipped",
-                "majors": 0,
-                "minors": 0,
-                "issues": [],
-                "reason": f"{target.name} is a tool/meta repo, not a "
-                f"project under bots/ standard",
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        return ToolExecutionResult(output, ToolStatus.SUCCESS_NO_CHANGE)
     issues = await asyncio.to_thread(_collect_issues, target)
     output = json.dumps(_summarize(issues), ensure_ascii=False, indent=2)
     return ToolExecutionResult(output, ToolStatus.SUCCESS_NO_CHANGE)
@@ -480,7 +517,7 @@ async def _execute(args: dict[str, Any], ctx: ToolContext) -> str:
 check_project_standard_tool = Tool(
     name="check_project_standard",
     description=(
-        "Проверить соответствие Python-проекта стандарту bots/: "
+        "Проверить Python-проект на соответствие стандарту agent-coder: "
         "обязательные файлы, секции pyproject.toml, tests/, CI. "
         "Возвращает JSON: score, majors, minors, issues. Только чтение."
     ),
