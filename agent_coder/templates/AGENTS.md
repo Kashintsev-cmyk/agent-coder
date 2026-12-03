@@ -44,12 +44,6 @@ Bootstrap нового проекта: `agent-coder scaffold --project <name>`.
   или `sudo botctl restart <проект>-bot` (см. README проекта)
 - coverage source — имя пакета, не "app"
 
-## Проверка
-
-В PLAN/ACT доступен tool check_project_standard(workspace) —
-детерминированно возвращает список отклонений от стандарта.
-В ACT частоту вызова определяет системный промпт agent-coder.
-
 ## Что этот файл НЕ описывает
 
 - Специфику домена проекта (платежи, боты, API) — это ваши правила,

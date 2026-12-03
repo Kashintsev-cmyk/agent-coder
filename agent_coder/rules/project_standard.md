@@ -114,8 +114,6 @@ scaffold.
 1. `agent-coder scaffold --project <name>` — скелет + шаблоны + git init.
 2. Проверить/дозаполнить README.md (описание проекта).
 3. Сгенерировать lock: `uv pip compile --universal requirements-dev.in`.
-4. В ACT следуй общему workflow agent-coder для частоты вызова
-   `check_project_standard`.
 
 Аудит / приведение к стандарту:
 1. Вызвать check_project_standard(workspace).

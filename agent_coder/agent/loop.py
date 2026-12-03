@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import stat
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -26,6 +27,7 @@ from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import RouterState, router
 from agent_coder.llm.types import LLMError, ToolCall, Usage
+from agent_coder.log_safety import mask_secrets
 from agent_coder.tools.registry import (
     ToolContext,
     ToolExecutionResult,
@@ -672,7 +674,9 @@ class AgentLoop:
 
             assistant_msg = response.message
             await self._emit_reasoning(assistant_msg)
-            if assistant_msg.content:
+            # Ответ с tool calls — промежуточный прогресс. Ответ без них
+            # пока не показываем: ACT ещё должен пройти verification guard.
+            if assistant_msg.content and assistant_msg.tool_calls:
                 await _maybe_await(self.events.on_assistant_text, assistant_msg.content)
 
             assistant_history: dict[str, Any] = {
@@ -738,6 +742,10 @@ class AgentLoop:
                     task_state["verification_reminder_sent"] = True
                     self.session.save()
                     continue
+                if assistant_msg.content:
+                    await _maybe_await(
+                        self.events.on_assistant_text, assistant_msg.content
+                    )
                 self.session.save()
                 break  # B9.1: post-audit guard проверяется после for
 
@@ -1068,6 +1076,7 @@ class AgentLoop:
     async def _handle_tool_call(
         self, tc: ToolCall
     ) -> tuple[ToolExecutionResult, str | None]:
+        started_at = time.monotonic()
         await _maybe_await(self.events.on_tool_call, tc)
 
         tool = self.registry.get(tc.name)
@@ -1093,6 +1102,31 @@ class AgentLoop:
                 )
         else:
             outcome = await self._execute_tool(tc, tool)
+
+        command_fingerprint = None
+        if tc.name == "run_command":
+            command = tc.arguments.get("command")
+            if isinstance(command, str):
+                safe_command = mask_secrets(command)
+                command_fingerprint = hashlib.sha256(
+                    safe_command.encode("utf-8", errors="replace")
+                ).hexdigest()[:16]
+
+        logger.info(
+            "tool_call timestamp_ns=%d session_id=%s call_id=%s tool=%s "
+            "status=%s exit_code=%s duration_ms=%d changed_paths=%s "
+            "possible_mutation=%s command_fingerprint=%s",
+            time.time_ns(),
+            self.session.id,
+            tc.id,
+            tc.name,
+            getattr(outcome.status, "value", str(outcome.status)),
+            outcome.exit_code,
+            round((time.monotonic() - started_at) * 1000),
+            tuple(getattr(outcome, "changed_paths", ())),
+            bool(getattr(outcome, "possible_mutation", False)),
+            command_fingerprint or "-",
+        )
 
         read_file_path = None
         if tc.name == "read_file" and outcome.status not in (
@@ -1123,8 +1157,19 @@ class AgentLoop:
             model=self.session.model,
             on_usage=self._report_nested_usage,
         )
-        observe_workspace = (
-            tc.name in {"run_command", "git_commit"} and self.session.mode == Mode.ACT
+        safe_read_only_command = False
+        if tc.name == "run_command":
+            is_safe_call = getattr(tool, "is_safe_call", None)
+            if callable(is_safe_call):
+                try:
+                    safe_read_only_command = bool(is_safe_call(tc.arguments))
+                except Exception:
+                    # Ошибка классификатора — сохраняем осторожный snapshot.
+                    safe_read_only_command = False
+
+        observe_workspace = self.session.mode == Mode.ACT and (
+            tc.name == "git_commit"
+            or (tc.name == "run_command" and not safe_read_only_command)
         )
         before = _workspace_snapshot(ctx.workspace) if observe_workspace else None
         try:

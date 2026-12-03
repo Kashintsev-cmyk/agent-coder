@@ -417,3 +417,214 @@ async def test_run_command_without_workspace_mutation_needs_no_verification(
         "ПРОВЕРКА ИЗМЕНЕНИЙ" in str(message.get("content", ""))
         for message in session.messages
     )
+
+
+@pytest.mark.asyncio
+async def test_unverified_final_text_is_not_emitted_to_user() -> None:
+    session = _session()
+    shown_texts: list[str] = []
+    events = _events()
+    events.on_assistant_text = shown_texts.append
+
+    responses = [
+        ("edit_file", "", "updated"),
+        (None, "Исправления завершены.", ""),
+        ("run_checks", "", "checks done"),
+        (None, "Исправления внесены и проверены.", ""),
+    ]
+
+    class _SequenceClient:
+        def __init__(self) -> None:
+            self.index = 0
+
+        async def chat(self, messages, **kwargs):
+            name, content, _ = responses[self.index]
+            self.index += 1
+            tool_calls = (
+                [ToolCall(id=f"call-{self.index}", name=name, arguments={})]
+                if name
+                else []
+            )
+            return ChatResponse(
+                message=AssistantMessage(content=content, tool_calls=tool_calls),
+                usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
+            )
+
+    loop = AgentLoop(
+        client=_SequenceClient(),
+        registry=_Registry(),
+        session=session,
+        events=events,
+    )
+
+    result = await loop.run("исправь код")
+
+    assert not result.no_progress
+    assert shown_texts == ["Исправления внесены и проверены."]
+
+
+@pytest.mark.asyncio
+async def test_safe_run_command_skips_workspace_snapshots(
+    monkeypatch, tmp_path
+) -> None:
+    from agent_coder.tools.run_command import _is_safe_command
+
+    snapshots: list[str] = []
+
+    def record_snapshot(workspace):
+        snapshots.append(str(workspace))
+        return {}
+
+    monkeypatch.setattr(
+        "agent_coder.agent.loop._workspace_snapshot",
+        record_snapshot,
+    )
+
+    async def execute(args, ctx):
+        return ToolExecutionResult(
+            "read-only command done",
+            ToolStatus.SUCCESS_NO_CHANGE,
+            exit_code=0,
+        )
+
+    class _SafeCommand:
+        read_only = False
+        is_safe_call = staticmethod(_is_safe_command)
+        executor = staticmethod(execute)
+
+    loop = AgentLoop(
+        client=_Client([]),
+        registry=_Registry(),
+        session=_session(str(tmp_path)),
+        events=_events(),
+    )
+
+    outcome = await loop._execute_tool(
+        ToolCall(
+            id="safe-command",
+            name="run_command",
+            arguments={"command": "git status --short"},
+        ),
+        _SafeCommand(),
+    )
+
+    assert outcome.status == ToolStatus.SUCCESS_NO_CHANGE
+    assert snapshots == []
+
+
+@pytest.mark.parametrize("classifier_raises", [False, True])
+@pytest.mark.asyncio
+async def test_untrusted_run_command_keeps_workspace_snapshots(
+    monkeypatch, tmp_path, classifier_raises: bool
+) -> None:
+    from agent_coder.llm.types import ToolCall
+
+    snapshots: list[str] = []
+
+    def record_snapshot(workspace):
+        snapshots.append(str(workspace))
+        return {}
+
+    monkeypatch.setattr(
+        "agent_coder.agent.loop._workspace_snapshot",
+        record_snapshot,
+    )
+
+    async def execute(args, ctx):
+        return ToolExecutionResult(
+            "command completed",
+            ToolStatus.SUCCESS_EFFECT_UNKNOWN,
+            exit_code=0,
+        )
+
+    def classify(args):
+        if classifier_raises:
+            raise RuntimeError("classifier failed")
+        return False
+
+    class _UntrustedCommand:
+        read_only = False
+        is_safe_call = staticmethod(classify)
+        executor = staticmethod(execute)
+
+    loop = AgentLoop(
+        client=_Client([]),
+        registry=_Registry(),
+        session=_session(str(tmp_path)),
+        events=_events(),
+    )
+
+    outcome = await loop._execute_tool(
+        ToolCall(
+            id="untrusted-command",
+            name="run_command",
+            arguments={"command": "some command"},
+        ),
+        _UntrustedCommand(),
+    )
+
+    assert outcome.status == ToolStatus.SUCCESS_EFFECT_UNKNOWN
+    assert snapshots == [str(tmp_path), str(tmp_path)]
+
+
+@pytest.mark.asyncio
+async def test_tool_call_log_contains_safe_repeat_diagnostics(caplog, tmp_path) -> None:
+    import hashlib
+    import logging
+
+    command = "ruff check src/example.py OPENAI_API_KEY=sk-abcdefghijklmnop"
+    secret = "sk-abcdefghijklmnop"
+    secret_output = "SECRET_OUTPUT_DO_NOT_LOG"
+
+    class _LoggedCommand:
+        read_only = False
+        is_safe_call = staticmethod(lambda args: True)
+
+        def needs_approval(self, args):
+            return False
+
+        async def executor(self, args, ctx):
+            return ToolExecutionResult(
+                secret_output,
+                ToolStatus.SUCCESS_NO_CHANGE,
+                exit_code=0,
+                changed_paths=("data/state.json",),
+            )
+
+    class _CommandRegistry(_Registry):
+        def get(self, name):
+            if name == "run_command":
+                return _LoggedCommand()
+            return super().get(name)
+
+    session = _session(str(tmp_path))
+    loop = AgentLoop(
+        client=_Client([]),
+        registry=_CommandRegistry(),
+        session=session,
+        events=_events(),
+    )
+    call = ToolCall(
+        id="diagnostic-call",
+        name="run_command",
+        arguments={"command": command},
+    )
+
+    with caplog.at_level(logging.INFO, logger="agent_coder.agent.loop"):
+        await loop._handle_tool_call(call)
+        await loop._handle_tool_call(call)
+
+    from agent_coder.log_safety import mask_secrets
+
+    fingerprint = hashlib.sha256(mask_secrets(command).encode()).hexdigest()[:16]
+    assert caplog.text.count(f"command_fingerprint={fingerprint}") == 2
+    assert "timestamp_ns=" in caplog.text
+    assert "changed_paths=('data/state.json',)" in caplog.text
+    assert "session_id=" in caplog.text
+    assert "call_id=diagnostic-call" in caplog.text
+    assert "tool=run_command" in caplog.text
+    assert "status=success_no_change" in caplog.text
+    assert "exit_code=0" in caplog.text
+    assert "duration_ms=" in caplog.text
+    assert secret not in caplog.text
+    assert secret_output not in caplog.text

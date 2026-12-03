@@ -50,12 +50,17 @@ def test_templates_include_mypy() -> None:
     assert "mypy" in ci, "ci-template.yml must run mypy"
 
 
-def test_agents_template_defers_checker_cadence_to_agent_prompt() -> None:
+def test_agents_template_does_not_duplicate_checker_cadence() -> None:
     files = importlib.resources.files("agent_coder.templates")
     agents = files.joinpath("AGENTS.md").read_text(encoding="utf-8")
 
-    assert "частоту вызова определяет системный промпт agent-coder" in agents
-    assert "Используй его перед финальным отчётом и после правок." not in agents
+    assert "частоту вызова определяет системный промпт agent-coder" not in agents
+    from agent_coder.rules import load_command_style_standard
+
+    assert (
+        "В ACT для задач по Python-проекту запускай `check_project_standard`"
+        in load_command_style_standard()
+    )
 
 
 def test_templates_tracked_in_git() -> None:
