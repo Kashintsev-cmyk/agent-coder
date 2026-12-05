@@ -27,6 +27,19 @@ def _make_client() -> LLMClient:
     return LLMClient()
 
 
+@pytest.mark.asyncio
+async def test_start_disables_sdk_retries(monkeypatch):
+    from agent_coder.config import config
+
+    monkeypatch.setattr(config, "ROUTERAI_API_KEY", "test-key")
+    client = LLMClient()
+    await client.start()
+    try:
+        assert client.client.max_retries == 0
+    finally:
+        await client.close()
+
+
 # ---------- _parse_retry_after ----------
 
 

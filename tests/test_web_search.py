@@ -83,6 +83,32 @@ def test_extract_annotations_without_raw_returns_empty():
     assert ws._extract_annotations(_NoRaw()) == []
 
 
+@pytest.mark.parametrize(
+    "annotations",
+    [
+        "invalid",
+        [{"type": "url_citation", "url_citation": "invalid"}],
+        [{"type": "url_citation", "url_citation": {"url": []}}],
+    ],
+)
+def test_extract_annotations_ignores_malformed_data(annotations):
+    assert ws._extract_annotations(_FakeResponse("text", annotations)) == []
+
+
+def test_extract_annotations_handles_bad_dump_and_title():
+    class BadDump:
+        def model_dump(self):
+            raise ValueError("invalid")
+
+    annotations = [
+        BadDump(),
+        {"type": "url_citation", "url_citation": {"url": "https://a", "title": []}},
+    ]
+    assert ws._extract_annotations(_FakeResponse("text", annotations)) == [
+        {"url": "https://a", "title": "https://a"}
+    ]
+
+
 # --- _format --------------------------------------------------------------
 
 
@@ -189,6 +215,36 @@ async def test_execute_formats_search_result(monkeypatch):
     assert "свежие данные" in out
     assert "https://a.example" in out
     assert reported_usage == [Usage(input_tokens=123, output_tokens=7, cost=0.02)]
+
+
+@pytest.mark.asyncio
+async def test_execute_reports_usage_even_if_citation_parsing_fails(monkeypatch):
+    monkeypatch.setattr(ws.config, "ROUTERAI_API_KEY", "test-key")
+
+    class Client:
+        async def start(self):
+            pass
+
+        async def close(self):
+            pass
+
+        async def chat(self, messages, **kwargs):
+            return _FakeResponse("answer")
+
+    def fail(response):
+        raise ValueError("bad citations")
+
+    reported: list[Usage] = []
+
+    async def on_usage(usage: Usage) -> None:
+        reported.append(usage)
+
+    monkeypatch.setattr(ws, "LLMClient", Client)
+    monkeypatch.setattr(ws, "_extract_annotations", fail)
+    ctx = ws.ToolContext(workspace="/tmp", mode=None, model="model", on_usage=on_usage)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="bad citations"):
+        await ws._execute({"query": "test"}, ctx)
+    assert reported == [Usage(input_tokens=123, output_tokens=7, cost=0.02)]
 
 
 @pytest.mark.asyncio

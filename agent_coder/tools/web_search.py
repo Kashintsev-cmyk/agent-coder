@@ -63,7 +63,7 @@ def _extract_annotations(response: Any) -> list[dict[str, Any]]:
                 annotations = dump().get("annotations")
             except Exception:  # pragma: no cover — защита от чужой схемы
                 annotations = None
-    if not annotations:
+    if not isinstance(annotations, (list, tuple)):
         return []
 
     out: list[dict[str, Any]] = []
@@ -71,17 +71,25 @@ def _extract_annotations(response: Any) -> list[dict[str, Any]]:
     for item in annotations:
         if not isinstance(item, dict):
             dump = getattr(item, "model_dump", None)
-            item = dump() if callable(dump) else None
+            try:
+                item = dump() if callable(dump) else None
+            except Exception:
+                item = None
         if not isinstance(item, dict):
             continue
         if item.get("type") != "url_citation":
             continue
-        citation = item.get("url_citation") or {}
-        url = citation.get("url")
-        if not url or url in seen:
+        citation = item.get("url_citation")
+        if not isinstance(citation, dict):
             continue
+        url = citation.get("url")
+        if not isinstance(url, str) or not url or url in seen:
+            continue
+        title = citation.get("title")
         seen.add(url)
-        out.append({"url": url, "title": citation.get("title") or url})
+        out.append(
+            {"url": url, "title": title if isinstance(title, str) and title else url}
+        )
         if len(out) >= MAX_SOURCES:
             break
     return out
@@ -158,9 +166,9 @@ async def _execute_result(
             logger.debug("web_search: close() failed", exc_info=True)
 
     answer = response.message.content or ""
-    sources = _extract_annotations(response)
     if ctx.on_usage is not None:
         await ctx.on_usage(response.usage)
+    sources = _extract_annotations(response)
     return ToolExecutionResult(
         _format(query, answer, sources), ToolStatus.SUCCESS_NO_CHANGE
     )
