@@ -80,9 +80,22 @@ class ModelRouter:
         оплаты промпта. None — метаданных о модели нет.
         """
         info = self.info(model_id)
-        if info is None or not info.context:
+        if info is None:
             return None
-        by_context = int(info.context * config.CONTEXT_FILL_RATIO)
+        # RouterAI reports context_length per endpoint. Since the selected
+        # provider may vary, use the tightest known endpoint limit, bounded by
+        # the model-level context from /models. Endpoint data can still provide
+        # a usable limit when /models omits its aggregate context.
+        context = info.context
+        if info.endpoint_context_length > 0:
+            context = (
+                min(context, info.endpoint_context_length)
+                if context > 0
+                else info.endpoint_context_length
+            )
+        if context <= 0:
+            return None
+        by_context = int(context * config.CONTEXT_FILL_RATIO)
         if info.max_prompt_tokens > 0:
             return min(by_context, info.max_prompt_tokens)
         return by_context

@@ -141,6 +141,44 @@ def test_extract_provider_prices_empty():
     assert ModelCatalog._extract_provider_prices([]) == {}
 
 
+def test_merge_endpoints_uses_minimum_endpoint_context():
+    model = ModelInfo(
+        id="vendor/model",
+        name="Model",
+        context=1_000_000,
+        reasoning=False,
+    )
+    payload = {
+        "data": {
+            "endpoints": [
+                {"context_length": 800_000},
+                {"context_length": 400_000},
+                {"context_length": 0},
+                {"context_length": "invalid"},
+            ]
+        }
+    }
+
+    merged = ModelCatalog()._merge_endpoints(model, payload)
+
+    assert merged.context == 1_000_000
+    assert merged.endpoint_context_length == 400_000
+
+
+def test_merge_endpoints_without_endpoint_context_keeps_unknown():
+    model = ModelInfo(
+        id="vendor/model",
+        name="Model",
+        context=1_000_000,
+        reasoning=False,
+    )
+    merged = ModelCatalog()._merge_endpoints(
+        model, {"data": {"endpoints": [{"context_length": 0}]}}
+    )
+
+    assert merged.endpoint_context_length == 0
+
+
 def test_merge_endpoints_fills_provider_prices():
     """_merge_endpoints проставляет per-provider ставки в ModelInfo."""
     m = _deepseek_model()

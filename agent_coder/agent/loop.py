@@ -1096,7 +1096,11 @@ class AgentLoop:
         await _maybe_await(self.events.on_tool_call, tc)
 
         tool = self.registry.get(tc.name)
-        if tool is None:
+        if tc.argument_error:
+            outcome = ToolExecutionResult(
+                f"Ошибка: {tc.argument_error}", ToolStatus.ERROR
+            )
+        elif tool is None:
             outcome = ToolExecutionResult(
                 f"Ошибка: инструмент '{tc.name}' не найден",
                 ToolStatus.ERROR,

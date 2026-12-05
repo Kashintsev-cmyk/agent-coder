@@ -378,7 +378,10 @@ async def run_patch(
         )
 
         for tc in msg.tool_calls:
-            if tc.name not in tool_map:
+            if tc.argument_error:
+                result = f"Ошибка: {tc.argument_error}"
+                consecutive_errors += 1
+            elif tc.name not in tool_map:
                 result = (
                     f"Ошибка: инструмент '{tc.name}' недоступен в patch. "
                     f"Разрешены: {', '.join(PATCH_TOOLS)}."

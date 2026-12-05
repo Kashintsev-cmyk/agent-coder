@@ -84,6 +84,9 @@ class ModelInfo:
     tier_threshold: int | None = None
     tier_input_factor: float = 1.0
     tier_output_factor: float = 1.0
+    # Лимит контекста endpoint (endpoints.context_length). 0 — неизвестен;
+    # при маршрутизации учитывается минимум по доступным endpoint'ам.
+    endpoint_context_length: int = 0
     # Лимит выхода провайдера (endpoints.max_completion_tokens). 0 — неизвестен.
     max_completion_tokens: int = 0
     # Лимит ВХОДА провайдера (endpoints.max_prompt_tokens). 0 — неизвестен.

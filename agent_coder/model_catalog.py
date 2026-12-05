@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 # Версию бампаем при несовместимом изменении полей ModelInfo,
 # чтобы старый кэш не подсовывал дефолты вместо новых полей.
-_CACHE_VERSION = 6
+_CACHE_VERSION = 7
 _CACHE_FILENAME = "models.json"
 
 
@@ -457,6 +457,11 @@ class ModelCatalog:
             if isinstance(e.get("max_prompt_tokens"), int)
             and e["max_prompt_tokens"] > 0
         ]
+        context_limits = [
+            e["context_length"]
+            for e in eps
+            if isinstance(e.get("context_length"), int) and e["context_length"] > 0
+        ]
 
         return replace(
             info,
@@ -470,6 +475,9 @@ class ModelCatalog:
             tier_output_factor=tier_out,
             max_completion_tokens=min(completion_limits) if completion_limits else 0,
             max_prompt_tokens=min(prompt_limits) if prompt_limits else 0,
+            endpoint_context_length=(
+                min(context_limits) if context_limits else info.endpoint_context_length
+            ),
             tod_windows=self._extract_tod(eps),
             provider_prices=self._extract_provider_prices(eps),
         )

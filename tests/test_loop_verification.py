@@ -568,6 +568,29 @@ async def test_untrusted_run_command_keeps_workspace_snapshots(
 
 
 @pytest.mark.asyncio
+async def test_invalid_tool_arguments_are_not_executed(tmp_path):
+    class _NeverRun:
+        async def executor(self, args, ctx):
+            raise AssertionError("invalid call must not execute")
+
+    class _InvalidRegistry(_Registry):
+        def get(self, name):
+            return _NeverRun()
+
+    loop = AgentLoop(
+        client=_Client([]),
+        registry=_InvalidRegistry(),
+        session=_session(str(tmp_path)),
+        events=_events(),
+    )
+    outcome, _ = await loop._handle_tool_call(
+        ToolCall(id="invalid", name="run_checks", argument_error="invalid arguments")
+    )
+    assert outcome.status == ToolStatus.ERROR
+    assert "invalid arguments" in outcome.output
+
+
+@pytest.mark.asyncio
 async def test_tool_call_log_contains_safe_repeat_diagnostics(caplog, tmp_path) -> None:
     import hashlib
     import logging

@@ -106,6 +106,21 @@ def _tool_call(name: str) -> ToolCall:
 
 
 @pytest.mark.asyncio
+async def test_invalid_arguments_do_not_execute_patch_tool():
+    calls: list = []
+    reg = _Reg({"read_file": _FreeTool("read_file", calls)})
+    invalid = ToolCall(id="t1", name="read_file", argument_error="invalid arguments")
+    client = _ScriptedClient(
+        [
+            _FakeResponse("", tool_calls=[invalid]),
+            _FakeResponse("готово"),
+        ]
+    )
+    await run_patch(client=client, session=_session(), registry=reg, yolo=True)
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_approval_tool_rejected_without_yolo(monkeypatch):
     """Без yolo: approval-tool не исполняется, ошибка в tool-result."""
     import agent_coder.agent.patch as patch_mod

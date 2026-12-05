@@ -70,6 +70,30 @@ def test_max_input_tokens_respects_fill_ratio(fresh_router):
     )
 
 
+def test_max_input_tokens_respects_endpoint_context(monkeypatch, fresh_router):
+    """Берём меньший из model context и минимального endpoint context."""
+    from dataclasses import replace
+
+    from agent_coder.model_catalog import catalog
+
+    model_id = config.MODEL_IDS[0]
+    info = catalog.get(model_id)
+    assert info is not None
+
+    narrow_endpoint = replace(info, context=1_000_000, endpoint_context_length=500_000)
+    monkeypatch.setattr(catalog, "get", lambda mid: narrow_endpoint)
+    assert fresh_router.max_input_tokens(model_id) == int(
+        500_000 * config.CONTEXT_FILL_RATIO
+    )
+
+    # Endpoint limit выше агрегированного /models context не расширяет лимит.
+    wider_endpoint = replace(info, context=1_000_000, endpoint_context_length=1_200_000)
+    monkeypatch.setattr(catalog, "get", lambda mid: wider_endpoint)
+    assert fresh_router.max_input_tokens(model_id) == int(
+        1_000_000 * config.CONTEXT_FILL_RATIO
+    )
+
+
 def test_max_input_tokens_respects_provider_prompt_limit(monkeypatch, fresh_router):
     """max_prompt_tokens провайдера — жёстче, чем context*fill_ratio.
 

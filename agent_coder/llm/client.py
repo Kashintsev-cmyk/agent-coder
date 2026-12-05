@@ -226,6 +226,18 @@ def _build_request_kwargs(
     # приняли max_tokens без ошибки.
     limit = config.MAX_OUTPUT_TOKENS if max_tokens is None else max_tokens
     if limit and limit > 0:
+        # The load balancer may select any model endpoint. Keep a configured
+        # output cap within the tightest known provider limit; unknown metadata
+        # preserves the configured value.
+        try:
+            from agent_coder.model_catalog import catalog
+
+            info = catalog.get(model)
+        except Exception:  # pragma: no cover — catalog should be importable
+            info = None
+        endpoint_limit = getattr(info, "max_completion_tokens", 0)
+        if isinstance(endpoint_limit, int) and endpoint_limit > 0:
+            limit = min(limit, endpoint_limit)
         kwargs["max_tokens"] = limit
     return kwargs
 
@@ -392,14 +404,29 @@ class LLMClient:
 
         tool_calls: list[ToolCall] = []
         for tc in msg.tool_calls or []:
+            argument_error = ""
             try:
                 args = (
                     json.loads(tc.function.arguments) if tc.function.arguments else {}
                 )
             except json.JSONDecodeError as e:
                 logger.warning("Плохой JSON в tool_call %s: %s", tc.function.name, e)
-                args = {"_raw": tc.function.arguments, "_error": str(e)}
-            tool_calls.append(ToolCall(id=tc.id, name=tc.function.name, arguments=args))
+                argument_error = "Некорректный JSON аргументов инструмента"
+                args = {"_raw": tc.function.arguments, "_error": argument_error}
+            if not isinstance(args, dict):
+                logger.warning(
+                    "Аргументы tool_call %s не являются объектом", tc.function.name
+                )
+                argument_error = "Аргументы инструмента должны быть JSON-объектом"
+                args = {"_raw": tc.function.arguments, "_error": argument_error}
+            tool_calls.append(
+                ToolCall(
+                    id=tc.id,
+                    name=tc.function.name,
+                    arguments=args,
+                    argument_error=argument_error,
+                )
+            )
 
         assistant = AssistantMessage(
             content=strip_dsml(msg.content or ""),

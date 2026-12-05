@@ -14,6 +14,31 @@ from agent_coder.llm.types import LLMError
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("arguments", ["[]", "null", "42", '"text"', "{broken"])
+async def test_chat_marks_invalid_tool_arguments(monkeypatch, arguments):
+    tc = SimpleNamespace(
+        id="call-1", function=SimpleNamespace(name="run_checks", arguments=arguments)
+    )
+    message = SimpleNamespace(content=None, tool_calls=[tc], model_extra={})
+
+    async def create(**kwargs):
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
+
+    client = LLMClient()
+    monkeypatch.setattr(
+        client,
+        "_client",
+        SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        ),
+    )
+    response = await client.chat(messages=[], model="test/model")
+    call = response.message.tool_calls[0]
+    assert call.argument_error
+    assert call.arguments["_raw"] == arguments
+
+
+@pytest.mark.asyncio
 async def test_chat_rejects_response_without_choices(monkeypatch, caplog):
     async def create(**kwargs):
         return SimpleNamespace(
@@ -129,6 +154,39 @@ def test_minimal():
 def test_max_tokens_explicit_overrides_default():
     kw = _build_request_kwargs("m", [], max_tokens=1234)
     assert kw["max_tokens"] == 1234
+
+
+def test_max_tokens_explicit_is_capped_by_endpoint_limit(monkeypatch):
+    from agent_coder.model_catalog import catalog
+
+    monkeypatch.setattr(
+        catalog,
+        "get",
+        lambda model: SimpleNamespace(max_completion_tokens=131_072),
+    )
+    kw = _build_request_kwargs("known/model", [], max_tokens=200_000)
+    assert kw["max_tokens"] == 131_072
+
+
+def test_max_tokens_default_is_capped_by_endpoint_limit(monkeypatch):
+    from agent_coder.model_catalog import catalog
+
+    monkeypatch.setattr(config, "MAX_OUTPUT_TOKENS", 200_000)
+    monkeypatch.setattr(
+        catalog,
+        "get",
+        lambda model: SimpleNamespace(max_completion_tokens=131_072),
+    )
+    kw = _build_request_kwargs("known/model", [])
+    assert kw["max_tokens"] == 131_072
+
+
+def test_max_tokens_remains_uncapped_when_endpoint_limit_unknown(monkeypatch):
+    from agent_coder.model_catalog import catalog
+
+    monkeypatch.setattr(catalog, "get", lambda model: None)
+    kw = _build_request_kwargs("unknown/model", [], max_tokens=200_000)
+    assert kw["max_tokens"] == 200_000
 
 
 def test_max_tokens_zero_disables_limit():
