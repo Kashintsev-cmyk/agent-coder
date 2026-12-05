@@ -445,21 +445,24 @@ class ModelCatalog:
 
         tier_threshold, tier_in, tier_out = self._extract_tier(eps)
 
+        # Лимиты — по endpoint, которые балансировщик реально выбирает. Временно
+        # деприоритизированные (status < 0) учитываем, только если других нет.
+        limit_eps = self._routable_endpoints(eps)
         completion_limits = [
             e["max_completion_tokens"]
-            for e in eps
+            for e in limit_eps
             if isinstance(e.get("max_completion_tokens"), int)
             and e["max_completion_tokens"] > 0
         ]
         prompt_limits = [
             e["max_prompt_tokens"]
-            for e in eps
+            for e in limit_eps
             if isinstance(e.get("max_prompt_tokens"), int)
             and e["max_prompt_tokens"] > 0
         ]
         context_limits = [
             e["context_length"]
-            for e in eps
+            for e in limit_eps
             if isinstance(e.get("context_length"), int) and e["context_length"] > 0
         ]
 
@@ -481,6 +484,19 @@ class ModelCatalog:
             tod_windows=self._extract_tod(eps),
             provider_prices=self._extract_provider_prices(eps),
         )
+
+    @staticmethod
+    def _routable_endpoints(eps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Endpoint для расчёта лимитов модели.
+
+        ``status: 0`` — штатно; ``status < 0`` — провайдер временно понижен
+        маршрутизатором (llms-full.md:840). Понижённые исключаем, если есть
+        штатные. Если понижены все — берём все, чтобы лимит не пропал.
+        """
+        active = [
+            e for e in eps if not (isinstance(e.get("status"), int) and e["status"] < 0)
+        ]
+        return active or eps
 
     @staticmethod
     def _extract_provider_prices(

@@ -49,12 +49,9 @@
 
 ### Известные расхождения (чинить при касании)
 
-- **`--model` в CLI не ставит `model_manual=True`** (`__main__.py:334,339`):
-  явный `--model X` перекрывается роутером (`loop.run` → recommended),
-  если `MODEL_ROUTER_ENABLED=1`. В Telegram `setmodel` ставит флаг
-  (`session_menu.py:95`). Один и тот же «выбор модели пользователем» —
-  разное поведение. Фикс: в CLI при явном `--model` (≠ дефолт) ставить
-  `model_manual=True`.
+- ~~**`--model` в CLI не ставит `model_manual=True`**~~ — исправлено:
+  `__main__.py:658,669` передают `model_manual=args.model is not None`;
+  регресс-тест `tests/test_recommended_model.py` (проходит).
 
 Сверено с кодом 2026-10-19: `config.validate()` вызывается в обеих
 точках (`__main__.py:300`, `bot.py:111`) — расхождения нет.
