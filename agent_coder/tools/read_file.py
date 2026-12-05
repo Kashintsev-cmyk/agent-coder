@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from agent_coder.tools._read_target import resolve_read_target
-from agent_coder.tools._scope import in_scope
 from agent_coder.tools.registry import (
     Tool,
     ToolContext,
@@ -126,15 +125,9 @@ async def _execute_result(
 
     full = route.path
     try:
-        resolved_rel = str(full.relative_to(route.root))
+        full.relative_to(route.root)
     except ValueError:
         return _read_error(f"Ошибка: путь вне рабочей директории: {rel}")
-
-    if not route.external and not in_scope(str(resolved_rel), ctx.audit_scopes):
-        return _read_error(
-            f"Ошибка: {rel!r} вне области аудита {ctx.audit_scopes}. "
-            f"Читай только файлы из указанных путей."
-        )
 
     if not full.exists():
         return _read_error(f"Файл не найден: {rel}")

@@ -298,7 +298,7 @@ class LLMClient:
     ) -> ChatResponse:
         """Один вызов LLM с retry.
 
-        `source` — откуда вызов (loop/guard/verify/patch/compress) — для счётчиков.
+        `source` — откуда вызов (loop/compress) — для логов и счётчиков.
 
         `reasoning_effort` — none | minimal | low | medium | high | xhigh |
         max | ultra | None. При "none" или None параметр не передаётся

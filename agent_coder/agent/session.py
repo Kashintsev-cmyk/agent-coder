@@ -91,27 +91,11 @@ class Session:
     # видела «уже читал X» и не перечитывала целиком (сессия 6cc7d5bd:
     # 92 read_file, 37 уникальных, 55 повторов после сжатий = деньги).
     read_paths: dict[str, str] = field(default_factory=dict)
-    # B11.3: область аудита — относительные пути внутри workspace.
-    # Пусто = без ограничения. Заполняется из --scope / --scope-file,
-    # резолвится в __main__ на старте AUDIT. Переживает resume.
-    audit_scopes: list[str] = field(default_factory=list)
     # Дополнительные проекты, подключённые только для чтения: alias -> path.
     readonly_projects: dict[str, str] = field(default_factory=dict)
     # Состояние незавершённой задачи для продолжения между процессными волнами.
     # Пустой dict — активной задачи нет; это состояние входит в session JSON.
     task_state: dict[str, Any] = field(default_factory=dict)
-    # Результаты /verify (B9): история прогонов, append. Каждый элемент:
-    # {"text": str, "status": "confirmed|rejected|uncertain|unparsed",
-    #  "evidence": str, "reason": str, "model": str, "cost": float,
-    #  "ts": float, "run_id": str}. Не переживает compress в messages
-    # (это отдельное поле), но переживает compress истории.
-    verify_results: list[dict[str, Any]] = field(default_factory=list)
-    # Результаты /patch (B9.2): история прогонов, append. Каждый элемент:
-    # {"run_id": str, "ts": float, "model": str, "iterations": int,
-    #  "cost": float, "files_changed": list[str], "git_diff_stat": str,
-    #  "error": str, "budget_exceeded": bool}. Как verify_results —
-    # переживает compress истории (отдельное поле).
-    patch_results: list[dict[str, Any]] = field(default_factory=list)
     # Статистика сжатия истории (B5.1: только собираем)
     last_input_tokens: int = 0  # usage.input_tokens последнего запроса
     # Эвристическая оценка тех же messages, что дали last_input_tokens.
@@ -311,11 +295,19 @@ class Session:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Session:
         data = dict(data)
-        # B10.a: CHAT удалён, legacy-сессии грузятся как PLAN.
+        # Удалённые режимы CHAT и AI AUDIT сохраняем как безопасные
+        # совместимые режимы: CHAT → PLAN, AI AUDIT → ACT.
         _raw_mode = data.get("mode", "act")
         if _raw_mode == "chat":
             _raw_mode = "plan"
+        elif _raw_mode == "audit":
+            _raw_mode = "act"
         data["mode"] = Mode(_raw_mode)
+        # Отбросить поля удалённых AI audit/verify/patch функций из старых
+        # JSON-сессий до Session(**data), чтобы они не ломали загрузку.
+        data.pop("audit_scopes", None)
+        data.pop("verify_results", None)
+        data.pop("patch_results", None)
         data["total_usage"] = Usage(**data["total_usage"])
         if "title" not in data or not data["title"]:
             data["title"] = _make_default_title(data.get("messages", []))
@@ -338,12 +330,6 @@ class Session:
             data["work_state"] = {}
         if "read_paths" not in data:
             data["read_paths"] = {}
-        if "verify_results" not in data:
-            data["verify_results"] = []
-        if "patch_results" not in data:
-            data["patch_results"] = []
-        if "audit_scopes" not in data:
-            data["audit_scopes"] = []
         if "readonly_projects" not in data:
             data["readonly_projects"] = {}
         if "project" not in data:

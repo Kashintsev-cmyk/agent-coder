@@ -75,19 +75,6 @@ async def test_readonly_path_traversal_is_rejected(ctx):
 
 
 @pytest.mark.asyncio
-async def test_readonly_project_is_rejected_in_scoped_audit(projects):
-    main, peer = projects
-    ctx = ToolContext(
-        workspace=str(main),
-        mode=Mode.AUDIT,
-        audit_scopes=["src/"],
-        readonly_projects={"peer": str(peer)},
-    )
-    result = await read_file({"path": "@peer/module.py"}, ctx)
-    assert result.status == ToolStatus.ERROR
-
-
-@pytest.mark.asyncio
 async def test_telegram_command_adds_and_removes_readonly_project(
     monkeypatch, projects
 ):

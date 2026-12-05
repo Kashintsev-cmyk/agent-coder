@@ -153,9 +153,6 @@ from .runner import (
     _TaskRunner as _TaskRunner,
 )
 from .shared import (
-    _audit_reasoning_warning as _audit_reasoning_warning,
-)
-from .shared import (
     _get_active_session as _get_active_session,
 )
 from .shared import (
@@ -172,9 +169,6 @@ from .shared import (
 )
 from .shared import (
     shutdown as shutdown,
-)
-from .task import (
-    _generate_and_send_audit as _generate_and_send_audit,
 )
 from .task import (
     _run_task as _run_task,

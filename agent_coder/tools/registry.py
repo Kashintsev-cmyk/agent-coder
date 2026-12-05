@@ -83,9 +83,6 @@ class ToolContext:
     # по ним отвергается (только offset/limit). None — для tools/адаптеров,
     # которым state не нужен (patch, telegram).
     read_paths: dict[str, str] | None = None
-    # B11.3: область аудита (относительные пути от workspace). Только AUDIT;
-    # None/[] — без ограничений (ACT/PLAN/PATCH/VERIFY).
-    audit_scopes: list[str] | None = None
     # Явно подключённые проекты для файловых инструментов чтения.
     readonly_projects: dict[str, str] | None = None
     # Модель активной сессии — web_search использует её для поиска.
@@ -142,10 +139,10 @@ class ToolRegistry:
     def for_mode(self, mode: Mode) -> list[Tool]:
         """Набор инструментов под режим.
 
-        - PLAN / AUDIT: read-only + run_command (whitelisted-вызовы)
+        - PLAN: read-only + run_command (whitelisted-вызовы)
         - ACT: все инструменты
         """
-        if mode in (Mode.PLAN, Mode.AUDIT):
+        if mode == Mode.PLAN:
             out = [t for t in self._tools.values() if t.read_only]
             rc = self._tools.get("run_command")
             if rc and rc not in out:
@@ -157,7 +154,7 @@ class ToolRegistry:
         """Разрешён ли вызов инструмента в этом режиме."""
         if mode == Mode.ACT:
             return True
-        # Plan и Audit
+        # Plan
         if tool.read_only:
             return True
         if tool.name == "run_command" and tool.is_safe_call:

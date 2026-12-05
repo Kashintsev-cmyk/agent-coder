@@ -8,4 +8,3 @@ from enum import StrEnum
 class Mode(StrEnum):
     PLAN = "plan"
     ACT = "act"
-    AUDIT = "audit"

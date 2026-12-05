@@ -1,6 +1,6 @@
 """Смена режима НЕ сбрасывает историю сообщений.
 
-Баг: /mode, кнопка режима в меню сессии и CLI-команды /plan /act /audit
+Баг: /mode, кнопка режима в меню сессии и CLI-команды /plan /act
 очищали session.messages. Юзер терял контекст диалога, хотя режим влияет
 только на system prompt и набор инструментов — а system prompt
 пересобирается на каждом запуске (AgentLoop._refresh_system_prompt).
@@ -49,11 +49,11 @@ async def test_mode_command_keeps_messages(monkeypatch: pytest.MonkeyPatch) -> N
     s = _session_with_history(Mode.ACT)
     monkeypatch.setattr(commands, "_get_active_session", lambda chat_id: s)
 
-    await commands.cmd_mode(_msg("/mode audit"))
+    await commands.cmd_mode(_msg("/mode plan"))
 
     reloaded = Session.load(s.id)
     assert reloaded is not None
-    assert reloaded.mode == Mode.AUDIT
+    assert reloaded.mode == Mode.PLAN
     assert len(reloaded.messages) == 3
 
 
@@ -76,7 +76,7 @@ def test_cli_mode_slash_keeps_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli.ui, "print_success", lambda *a, **k: None)
     s = _session_with_history(Mode.ACT)
 
-    asyncio.run(cli._handle_slash("/audit", s))
+    asyncio.run(cli._handle_slash("/plan", s))
 
-    assert s.mode == Mode.AUDIT
+    assert s.mode == Mode.PLAN
     assert len(s.messages) == 3

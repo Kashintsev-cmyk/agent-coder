@@ -34,38 +34,6 @@ def parse_args() -> argparse.Namespace:
         "Явный --model ставит model_manual=True (роутер не перекрывает).",
     )
     p.add_argument("--plan", action="store_true", help="Plan-режим")
-    p.add_argument("--audit", action="store_true", help="Audit-режим: только чтение")
-    p.add_argument(
-        "--patch",
-        action="store_true",
-        help="One-shot /patch: починить confirmed findings (требует /verify)",
-    )
-    p.add_argument(
-        "--verify",
-        action="store_true",
-        help="One-shot /verify: прогнать work_state.findings через VERIFY_MODEL_ID",
-    )
-    p.add_argument(
-        "--resume-audit",
-        action="store_true",
-        help="Восстановить persistent audit state (.agent-coder/)",
-    )
-    p.add_argument(
-        "--fresh-audit",
-        action="store_true",
-        help="Сбросить .agent-coder/ и начать аудит с нуля",
-    )
-    p.add_argument(
-        "--scope",
-        action="append",
-        metavar="PATH",
-        help="B11.3: AUDIT только по пути (можно несколько; требует --audit)",
-    )
-    p.add_argument(
-        "--scope-file",
-        metavar="FILE",
-        help="B11.3: файл со списком путей, по одному в строке (требует --audit)",
-    )
     p.add_argument("--yolo", action="store_true", help="Без подтверждений")
     p.add_argument("--resume", metavar="ID", help="Возобновить сессию по ID")
     p.add_argument(
@@ -189,9 +157,6 @@ async def _handle_slash(line: str, session: Session) -> bool:
     elif cmd == "act":
         session.mode = Mode.ACT
         ui.print_success("Режим: act (можно менять)")
-    elif cmd == "audit":
-        session.mode = Mode.AUDIT
-        ui.print_success("Режим: audit (строгий аудитор, только чтение)")
     elif cmd == "cost":
         ui.print_total_usage(session.total_usage, session.request_count)
     elif cmd == "session":
@@ -241,87 +206,6 @@ async def _handle_slash(line: str, session: Session) -> bool:
                 ui.print_success("⚡ YOLO включён: опасные операции без подтверждения.")
             else:
                 ui.print_success("🔒 YOLO выключен: подтверждения включены.")
-    elif cmd == "verify":
-        from agent_coder.agent.verify import run_verify
-        from agent_coder.llm.client import LLMClient
-        from agent_coder.tools import build_registry
-
-        if not session.work_state or not any(session.work_state.values()):
-            ui.print_error("work_state пуст — сначала /audit или update_work_state")
-        else:
-            arg_model = arg.strip() if arg else ""
-            if arg_model and arg_model not in config.MODEL_IDS:
-                ui.print_error(f"Модель {arg_model} не в MODEL_IDS")
-            else:
-                used = arg_model or config.VERIFY_MODEL_ID
-                ui.print_info(f"Верифицирую work_state на {used}...")
-                client = LLMClient()
-                await client.start()
-                try:
-                    result = await run_verify(
-                        client=client,
-                        session=session,
-                        model=used,
-                        registry=build_registry(),
-                    )
-                finally:
-                    await client.close()
-                if result.error:
-                    ui.print_error(result.error)
-                else:
-                    ui.print_success(
-                        f"Готово: {result.iterations} итераций, {result.cost:.2f}₽"
-                    )
-                    for k, v in (result.counts or {}).items():
-                        ui.print_info(f"  {k}: {v}")
-    elif cmd == "patch":
-        from agent_coder.agent.patch import run_patch
-        from agent_coder.llm.client import LLMClient
-        from agent_coder.tools import build_registry
-
-        confirmed = [
-            v for v in session.verify_results if v.get("status") == "confirmed"
-        ]
-        if not confirmed:
-            ui.print_error("Нет confirmed findings — сначала /verify")
-        else:
-            arg_model = arg.strip() if arg else ""
-            if arg_model and arg_model not in config.MODEL_IDS:
-                ui.print_error(f"Модель {arg_model} не в MODEL_IDS")
-            else:
-                used = arg_model or config.PATCH_MODEL_ID
-                ui.print_info(f"Патчу {len(confirmed)} confirmed на {used}...")
-                client = LLMClient()
-                await client.start()
-                try:
-                    patch_result = await run_patch(
-                        client=client,
-                        session=session,
-                        model=used,
-                        registry=build_registry(),
-                        yolo=session.yolo,
-                    )
-                finally:
-                    await client.close()
-                if patch_result.error:
-                    ui.print_error(patch_result.error)
-                else:
-                    ui.print_success(
-                        f"Готово: {patch_result.iterations} итераций, {patch_result.cost:.2f}₽"
-                    )
-                    if patch_result.files_changed:
-                        ui.print_info(
-                            f"Изменено файлов: {len(patch_result.files_changed)}"
-                        )
-                        for fp in patch_result.files_changed:
-                            ui.print_info(f"  {fp}")
-                    if patch_result.git_diff_stat:
-                        ui.print_info(patch_result.git_diff_stat)
-                    if patch_result.budget_exceeded:
-                        ui.print_info(
-                            f"⚠ Бюджет patch исчерпан "
-                            f"({config.MAX_COST_PATCH:.0f}₽), правки частичные."
-                        )
     elif cmd == "clear":
         session.messages = []
         ui.print_success("История очищена (стоимость сохранена).")
@@ -337,7 +221,6 @@ def _print_help() -> None:
         "Режимы:\n"
         "  /plan          — Plan (только чтение)\n"
         "  /act           — Act (можно менять)\n"
-        "  /audit         — Audit (строгий аудитор)\n"
         "\n"
         "Сессия:\n"
         "  /session       — текущая сессия\n"
@@ -355,8 +238,6 @@ def _print_help() -> None:
         "  /yolo [on|off] — без подтверждений опасных операций\n"
         "\n"
         "Прочее:\n"
-        "  /verify [model] — проверить findings аудита (haiku-5.5)\n"
-        "  /patch [model]  — починить confirmed findings (deepseek)\n"
         "  /history       — последние сообщения\n"
         "  /help          — справка\n"
         "  /exit          — выход"
@@ -425,187 +306,6 @@ def _reasoning_picker(session: Session) -> None:
     ui.print_success(f"Reasoning: {level}")
 
 
-def _validate_audit_flags(args) -> str | None:
-    """Валидация audit-флагов (B11.2b, B11.3).
-
-    None — ОК, иначе текст ошибки. --resume-audit / --fresh-audit /
-    --scope / --scope-file без --audit бессмысленны; взаимоисключающие
-    пары: resume↔fresh, scope↔scope-file.
-    """
-    resume = getattr(args, "resume_audit", False)
-    fresh = getattr(args, "fresh_audit", False)
-    scope = getattr(args, "scope", None) or []
-    scope_file = getattr(args, "scope_file", None)
-    if resume and fresh:
-        return "--resume-audit и --fresh-audit взаимоисключающие"
-    if (resume or fresh) and not getattr(args, "audit", False):
-        return "--resume-audit / --fresh-audit требуют --audit"
-    if (scope or scope_file) and not getattr(args, "audit", False):
-        return "--scope / --scope-file требуют --audit"
-    if scope and scope_file:
-        return "--scope и --scope-file взаимоисключающие"
-    if getattr(args, "patch", False) and (
-        getattr(args, "audit", False) or getattr(args, "plan", False)
-    ):
-        return "--patch несовместим с --audit/--plan"
-    return None
-
-
-def _resolve_scopes(
-    workspace: str,
-    args,
-    *,
-    current: list[str] | None = None,
-) -> tuple[list[str] | None, str | None]:
-    """B11.3: --scope/--scope-file → относительные пути внутри workspace.
-
-    Возвращает (scopes, error). Если флаги не заданы — (current, None).
-    Пути резолвятся; выход за workspace и несуществующие — ошибка.
-    """
-    raw = list(getattr(args, "scope", None) or [])
-    scope_file = getattr(args, "scope_file", None)
-    if scope_file is None and not raw:
-        return list(current or []), None
-    if scope_file is not None:
-        try:
-            text = Path(scope_file).read_text(encoding="utf-8")
-        except OSError as exc:
-            return None, f"--scope-file: {exc}"
-        for line in text.splitlines():
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            raw.append(s)
-    ws = Path(workspace).resolve()
-    out: list[str] = []
-    for item in raw:
-        p = Path(item)
-        resolved = p.resolve() if p.is_absolute() else (ws / p).resolve()
-        try:
-            rel = resolved.relative_to(ws)
-        except ValueError:
-            return None, f"--scope: путь вне workspace: {item}"
-        if not resolved.exists():
-            return None, f"--scope: не существует: {item}"
-        rel_str = rel.as_posix()
-        if rel_str in ("", ".") or rel_str in out:
-            continue
-        out.append(rel_str)
-    return out, None
-
-
-def _start_audit(workspace: str, session, *, fresh: bool) -> dict:
-    """Старт AUDIT: prepare + merge в session (B11.2b).
-
-    ``fresh=True`` — старый .agent-coder/audit-<slug>/ архивируется с
-    timestamp (--fresh-audit), findings сохраняются (B11.2c). Иначе —
-    load существующего state. Findings/todo мержатся через
-    WorkStateHandle.update (дедуп B9.4), coverage — в read_paths.
-    """
-    from agent_coder.agent import audit_storage as _audit_storage
-    from agent_coder.agent.work_state import WorkStateHandle
-
-    loaded = _audit_storage.prepare(workspace, fresh=fresh)
-    # R15: всего .py в scope — для прогресса «покрыто X/Y».
-    loaded["total_files"] = _audit_storage._count_py_files(
-        workspace, session.audit_scopes or None
-    )
-    handle = WorkStateHandle(session.work_state)
-    if loaded["findings"]:
-        handle.update({"findings+": loaded["findings"]})
-    if loaded["todo"]:
-        handle.update({"todo+": loaded["todo"]})
-    session.work_state = handle.get()
-    if loaded["coverage"]:
-        session.read_paths.update(loaded["coverage"])
-    covered = len(loaded["coverage"])
-    remaining = max(0, loaded["total_files"] - covered)
-    ui.print_info(
-        f"AUDIT state: findings={len(loaded['findings'])}, "
-        f"coverage={covered}/{loaded['total_files']} "
-        f"(осталось {remaining}), todo={len(loaded['todo'])}"
-    )
-    return loaded
-
-
-async def _run_patch_cli(args, session) -> int:
-    """One-shot /patch: confirmed findings через PATCH_MODEL_ID (B9.2g).
-
-    Без REPL: загружает сессию (--resume/--continue/latest), берёт
-    verify_results со status=confirmed, зовёт run_patch. Результат
-    дописывается в session.patch_results. Используется benchmark'ом и
-    из терминала: `agent-coder --patch --cwd na_shtile --model deepseek/deepseek-v4.1-flash`.
-    """
-    from agent_coder.agent.patch import run_patch
-    from agent_coder.llm.client import LLMClient
-
-    confirmed = [
-        v for v in (session.verify_results or []) if v.get("status") == "confirmed"
-    ]
-    if not confirmed:
-        ui.print_error("нет confirmed findings — сначала /verify")
-        return 2
-    model = args.model or config.PATCH_MODEL_ID
-    ui.print_info(f"Патчу {len(confirmed)} confirmed на {model}...")
-    client = LLMClient()
-    await client.start()
-    try:
-        result = await run_patch(
-            client,
-            session,
-            model=args.model or "",
-            yolo=getattr(args, "yolo", False) or session.yolo,
-        )
-    finally:
-        close = getattr(client, "close", None)
-        if close is not None:
-            await close()
-    ui.print_info(
-        f"patch: {result.iterations} iter, {result.cost:.2f}₽, "
-        f"files={len(result.files_changed)}, "
-        f"error={result.error or 'нет'}"
-    )
-    if result.error:
-        ui.print_error(result.error)
-        return 1
-    return 0
-
-
-async def _run_verify_cli(args, session) -> int:
-    """One-shot /verify: прогнать work_state.findings через VERIFY_MODEL_ID.
-
-    Без REPL: загружает сессию (--resume/--continue/latest), зовёт
-    run_verify. Результат дописывается в session.verify_results.
-    Используется benchmark'ом и из терминала.
-    """
-    from agent_coder.agent.verify import run_verify
-    from agent_coder.llm.client import LLMClient
-
-    findings = (session.work_state or {}).get("findings") or []
-    if not findings:
-        ui.print_error("work_state пуст — сначала /audit или update_work_state")
-        return 2
-    model = args.model or config.VERIFY_MODEL_ID
-    ui.print_info(f"Верифицирую {len(findings)} findings на {model}...")
-    client = LLMClient()
-    await client.start()
-    try:
-        result = await run_verify(client, session, model=args.model or "")
-    finally:
-        close = getattr(client, "close", None)
-        if close is not None:
-            await close()
-    ui.print_info(
-        f"verify: {result.iterations} iter, {result.cost:.2f}₽, "
-        f"confirmed={result.counts.get('confirmed', 0)}, "
-        f"error={result.error or 'нет'}"
-    )
-    if result.error:
-        ui.print_error(result.error)
-        return 1
-    return 0
-
-
 def main() -> int:
     args = parse_args()
 
@@ -615,13 +315,6 @@ def main() -> int:
     )
 
     config.validate()
-    if args.audit and args.plan:
-        ui.print_error("--audit и --plan нельзя использовать одновременно")
-        return 2
-    _audit_err = _validate_audit_flags(args)
-    if _audit_err:
-        ui.print_error(_audit_err)
-        return 2
     # --max-iterations применяется ко всем режимам, ТОЛЬКО если указан явно.
     # Иначе уважаем MAX_ITERATIONS_PLAN/ACT/AUDIT из .env.
     if args.max_iterations is not None:
@@ -630,7 +323,6 @@ def main() -> int:
             return 2
         config.MAX_ITERATIONS_PLAN = args.max_iterations
         config.MAX_ITERATIONS_ACT = args.max_iterations
-        config.MAX_ITERATIONS_AUDIT = args.max_iterations
 
     workspace = str(Path(args.cwd).resolve())
     if not Path(workspace).is_dir():
@@ -642,8 +334,6 @@ def main() -> int:
         if session is None:
             ui.print_error(f"Сессия не найдена: {args.resume}")
             return 2
-        if args.audit:
-            session.mode = Mode.AUDIT
         elif args.plan:
             session.mode = Mode.PLAN
         ui.print_info(f"Возобновлена сессия {session.id}: {session.title}")
@@ -651,7 +341,7 @@ def main() -> int:
         session = Session.latest(workspace=workspace)
         if session is None:
             ui.print_error(f"Нет сессий для {workspace}. Создаю новую.")
-            mode = Mode.AUDIT if args.audit else (Mode.PLAN if args.plan else Mode.ACT)
+            mode = Mode.PLAN if args.plan else Mode.ACT
             session = Session.new(
                 workspace=workspace,
                 model=args.model or config.DEFAULT_MODEL_ID,
@@ -662,7 +352,7 @@ def main() -> int:
         else:
             ui.print_info(f"Продолжаем сессию {session.id}: {session.title}")
     else:
-        mode = Mode.AUDIT if args.audit else (Mode.PLAN if args.plan else Mode.ACT)
+        mode = Mode.PLAN if args.plan else Mode.ACT
         session = Session.new(
             workspace=workspace,
             model=args.model or config.DEFAULT_MODEL_ID,
@@ -670,23 +360,6 @@ def main() -> int:
             mode=mode,
             project=args.project,
         )
-
-    if args.verify:
-        return asyncio.run(_run_verify_cli(args, session))
-
-    if args.patch:
-        return asyncio.run(_run_patch_cli(args, session))
-
-    audit_loaded = None
-    if args.audit and session.mode == Mode.AUDIT:
-        scopes, scope_err = _resolve_scopes(
-            workspace, args, current=session.audit_scopes
-        )
-        if scope_err:
-            ui.print_error(scope_err)
-            return 2
-        session.audit_scopes = scopes or []
-        audit_loaded = _start_audit(workspace, session, fresh=args.fresh_audit)
 
     try:
         if args.task:
@@ -696,14 +369,6 @@ def main() -> int:
     except KeyboardInterrupt:
         ui.print_info("\nПрервано.")
         rc = 130
-
-    if audit_loaded is not None:
-        try:
-            from agent_coder.agent import audit_storage as _audit_storage
-
-            _audit_storage.save(workspace, session, audit_loaded)
-        except Exception as exc:
-            ui.print_error(f"audit save: {exc}")
 
     return rc
 

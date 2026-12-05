@@ -42,12 +42,11 @@ FIELDS: tuple[str, ...] = (
     "open_questions",
 )
 
-# SSOT dynamic-context policy shared by PLAN/ACT/AUDIT. State stays complete
-# in Session; these profiles only control its prompt projection and priority.
+# State stays complete in Session; PLAN/ACT profiles only control its
+# prompt projection and priority.
 PROMPT_FIELDS_BY_MODE: dict[str, tuple[str, ...]] = {
     "plan": ("user_requests", "findings", "todo", "open_questions"),
     "act": FIELDS,
-    "audit": ("user_requests", "findings", "open_questions", "todo"),
 }
 PROMPT_CONTEXT_MAX_CHARS = 12_000
 PROMPT_CONTEXT_WORK_STATE_CHARS = int(PROMPT_CONTEXT_MAX_CHARS * 0.70)

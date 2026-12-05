@@ -7,7 +7,6 @@ import shutil
 from typing import Any
 
 from agent_coder.tools._read_target import resolve_read_target
-from agent_coder.tools._scope import in_scope
 from agent_coder.tools.list_files import SKIP_DIRS
 from agent_coder.tools.registry import (
     Tool,
@@ -40,14 +39,6 @@ async def _execute_result(
         return _error("Ошибка: ripgrep (rg) не найден на сервере")
 
     raw_path = (args.get("path") or ".").strip() or "."
-    if ctx.audit_scopes and not raw_path.startswith("@"):
-        if raw_path in (".", "./"):
-            raw_path = ctx.audit_scopes[0]
-        elif not in_scope(raw_path, ctx.audit_scopes):
-            return _error(
-                f"Ошибка: путь {raw_path!r} вне области аудита {ctx.audit_scopes}"
-            )
-
     route, error = resolve_read_target(ctx, raw_path)
     if route is None:
         return _error(f"Ошибка: {error}")

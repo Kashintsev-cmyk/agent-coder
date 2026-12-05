@@ -75,6 +75,20 @@ class TestRoundtrip:
         restored = Session.from_dict(data)
         assert restored.reasoning_effort  # подставлен дефолт
 
+    def test_legacy_audit_session_ignores_removed_ai_fields(self):
+        data = _mk_session().to_dict()
+        data["mode"] = "audit"
+        data["audit_scopes"] = ["src/"]
+        data["verify_results"] = [{"status": "confirmed"}]
+        data["patch_results"] = [{"files_changed": ["src/a.py"]}]
+
+        restored = Session.from_dict(data)
+
+        assert restored.mode == Mode.ACT
+        assert not hasattr(restored, "audit_scopes")
+        assert not hasattr(restored, "verify_results")
+        assert not hasattr(restored, "patch_results")
+
 
 class TestSaveLoad:
     def test_save_and_load(self):

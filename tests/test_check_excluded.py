@@ -13,7 +13,7 @@ from agent_coder.tools.registry import ToolContext
 
 
 def _ctx(workspace: str) -> ToolContext:
-    return ToolContext(workspace=workspace, mode=Mode.AUDIT)
+    return ToolContext(workspace=workspace, mode=Mode.ACT)
 
 
 @pytest.mark.parametrize(

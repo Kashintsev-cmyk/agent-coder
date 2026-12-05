@@ -30,7 +30,6 @@ def test_registered_and_allowed_in_plan_audit() -> None:
     tool = reg.get("run_checks")
     assert tool is not None
     assert reg.is_call_allowed(Mode.PLAN, tool, {})
-    assert reg.is_call_allowed(Mode.AUDIT, tool, {})
     assert tool in reg.for_mode(Mode.PLAN)
 
 

@@ -46,9 +46,7 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 | `/delete [id]` | Удалить сессию |
 | `/model` | Выбрать модель (кнопки) |
 | `/reasoning` | Уровень reasoning (модели с support) |
-| `/mode plan\|act\|audit` | Сменить режим |
-| `/verify [model]` | Верифицировать findings аудита (дефолт glm-5.3, LLM) |
-| `/patch [model]` | Починить confirmed findings (дефолт deepseek, LLM) |
+| `/mode plan\|act` | Сменить режим |
 | `/cost` | Стоимость и число запросов сессии |
 | `/balance` | Баланс RouterAI |
 
@@ -88,7 +86,7 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 |---|---|---|
 | `plan` | read-only + safe `run_command` | планирование |
 | `act` | все инструменты | правки, коммиты |
-| `audit` | read-only, промпт аудитора, `run_command` ограничен `--scope`, Markdown-отчёт | аудит проекта |
+| `/audit` | Серверное read-only меню диагностики, без LLM | диагностика проекта |
 
 ## Approval
 
@@ -103,7 +101,7 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 - **🌐 Web search** — toggle (у моделей с поддержкой).
 - **⚡ Tier** — `default → flex → priority`.
 - **📏 Verbosity** — многословность.
-- **Plan / Act / Audit**, **Стоимость**, **Новая**, **История**, **Удалить**.
+- **Plan / Act**, **Стоимость**, **Новая**, **История**, **Удалить**.
 
 ## Приём задач
 

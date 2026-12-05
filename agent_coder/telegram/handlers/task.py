@@ -526,8 +526,6 @@ async def _run_task(
 
             # Задача завершена нормально
             if not result.limit_reached:
-                if session.mode == Mode.AUDIT:
-                    await _generate_and_send_audit(bot, chat_id, session)
                 return
 
             # В ACT продолжаем автоматически только если эта волна дала
@@ -604,53 +602,3 @@ async def _run_task(
             except Exception as e:
                 logger.warning("client.close() failed: %s", e)
         _running.pop(chat_id, None)
-
-
-async def _generate_and_send_audit(bot: Bot, chat_id: int, session: Session) -> None:
-    """Генерирует .md отчёт и отправляет его в чат."""
-    from aiogram.types import FSInputFile
-
-    from agent_coder.llm.types import format_cost
-    from agent_coder.reports.audit_saver import save_audit_report
-
-    try:
-        md_path = save_audit_report(session, also_in_workspace=True)
-    except Exception as e:
-        logger.exception("audit report generation failed")
-        await bot.send_message(
-            chat_id,
-            f"⚠️ Не удалось сохранить отчёт: <code>{html_escape(str(e))}</code>",
-            parse_mode="HTML",
-        )
-        return
-
-    size_kb = max(1, md_path.stat().st_size // 1024)
-    u = session.total_usage
-
-    # Серая плашка со статистикой
-    block = (
-        "<blockquote>"
-        f"⏱ {session.request_count} запросов · 💰 {format_cost(u.cost)}\n"
-        f"🔢 {u.input_tokens} in / {u.output_tokens} out"
-        + (f" · 💾 {u.cache_read_tokens} кэш" if u.cache_read_tokens else "")
-        + "</blockquote>"
-    )
-
-    text = (
-        f"✅ <b>Аудит завершён</b>\n\n"
-        f"📄 MD: {size_kb} KB\n"
-        f"📁 <code>{md_path}</code>\n\n"
-        f"📋 Дублировано в проект: <code>AUDIT_REPORT.md</code>\n\n"
-        f"{block}"
-    )
-    await bot.send_message(chat_id, text, parse_mode="HTML")
-
-    try:
-        await bot.send_document(
-            chat_id,
-            FSInputFile(str(md_path)),
-            caption=f"🔒 {session.title[:80]}",
-        )
-    except Exception as e:
-        logger.warning("send_document failed: %s", e)
-        await bot.send_message(chat_id, f"⚠️ MD не отправился: {e}")

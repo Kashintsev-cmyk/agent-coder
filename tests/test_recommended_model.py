@@ -7,8 +7,6 @@ deepseek-v4-flash (от прошлого режима). UI показывал de
 
 from __future__ import annotations
 
-import pytest
-
 from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
@@ -32,45 +30,19 @@ def test_recommended_map_covers_all_modes() -> None:
         )
 
 
-def test_audit_recommended_is_luna() -> None:
-    """Текущая рекомендуемая модель для аудита — GPT-6 Luna.
-
-    Исторический audit-бенчмарк 2026-11-03 сравнивал haiku-5.5 с
-    v4.1-flash: weather-bot 37 файлов, 29.34₽ / 60 findings / 0 BLOCKER
-    vs haiku 11.30₽ / 40 findings / 1 BLOCKER + 5 MAJOR, ×2.6 дешевле и
-    ×2.5 быстрее. Текущая рекомендация позже переключена на Luna.
-    """
-    assert config.RECOMMENDED_MODEL_BY_MODE["audit"] == "openai/gpt-6-luna"
-    # argon остаётся в FIT["audit"] — виден в UI как 🎯 audit.
-    # 2026-11-03: Argon удалён из MODEL_IDS (210/1052 ₽, не использовался).
-    # Заменяем конкретную проверку на инвариант: audit-режим покрыт хотя бы
-    # одной моделью, и RECOMMENDED["audit"] ∈ MODEL_IDS ∩ FIT.
-    audit_fit = [m for m, modes in config.MODEL_MODE_FIT.items() if "audit" in modes]
-    assert audit_fit, "ни одна модель не подходит для audit"
-    assert config.RECOMMENDED_MODEL_BY_MODE["audit"] in audit_fit
-
-
 def test_apply_on_mode_change_sets_recommended() -> None:
-    """ACT → AUDIT: модель становится рекомендованной GPT-6 Luna."""
+    """ACT → PLAN: применяется рекомендация режима PLAN."""
     s = _session(Mode.ACT, model="anthropic/claude-sonnet-5.5")
-    s.mode = Mode.AUDIT
+    s.mode = Mode.PLAN
     _apply_recommended_model(s)
-    assert s.model == "openai/gpt-6-luna"
-
-
-def test_apply_on_audit_to_act_returns_to_coding() -> None:
-    """AUDIT → ACT: модель возвращается к coding-рекомендации."""
-    s = _session(Mode.AUDIT, model="deepseek/deepseek-v4.1-flash")
-    s.mode = Mode.ACT
-    _apply_recommended_model(s)
-    assert s.model == config.RECOMMENDED_MODEL_BY_MODE["act"]
+    assert s.model == config.RECOMMENDED_MODEL_BY_MODE["plan"]
 
 
 def test_manual_choice_not_overridden() -> None:
     """model_manual=True — рекомендация НЕ перекрывает ручной выбор."""
     s = _session(Mode.ACT, model="anthropic/claude-sonnet-5.5")
     s.model_manual = True
-    s.mode = Mode.AUDIT
+    s.mode = Mode.PLAN
     _apply_recommended_model(s)
     assert s.model == "anthropic/claude-sonnet-5.5"  # выбор пользователя
 
@@ -98,20 +70,14 @@ def test_models_keyboard_marks_fit() -> None:
         for row in kb.inline_keyboard
         if row and row[0].callback_data.startswith("info:")
     ]
-    assert any("🎯 act/plan/audit" in t for t in texts), (
-        "нет пометки 🎯 act/plan/audit (deepseek-v4-flash)"
+    assert any("🎯 act/plan" in t for t in texts), (
+        "нет пометки 🎯 act/plan (deepseek-v4-flash)"
     )
-    # 2026-11-03: Argon (единственная audit-only модель) удалён из MODEL_IDS.
-    # Заменяем проверку «есть audit-only» на инвариант: audit-режим покрыт
-    # хотя бы одной моделью, и RECOMMENDED["audit"] ∈ MODEL_IDS ∩ FIT.
-    audit_models = [m for m, modes in config.MODEL_MODE_FIT.items() if "audit" in modes]
-    assert audit_models, "ни одна модель не подходит для audit"
-    assert config.RECOMMENDED_MODEL_BY_MODE["audit"] in audit_models
 
 
 def test_model_mode_fit_valid() -> None:
     """MODEL_MODE_FIT: все модели ∈ MODEL_IDS, режимы — известные."""
-    known = {"act", "plan", "audit"}
+    known = {"act", "plan"}
     for mid, modes in config.MODEL_MODE_FIT.items():
         assert mid in config.MODEL_IDS, f"{mid!r} не в MODEL_IDS"
         for m in modes:
@@ -139,74 +105,3 @@ def test_session_new_model_manual_kwarg() -> None:
         mode=Mode.ACT,
     )
     assert default.model_manual is False
-
-
-@pytest.mark.asyncio
-async def test_cli_audit_run_uses_recommended_not_group() -> None:
-    """CLI-путь: run() ставит recommended Luna, не audit-модель (kimi).
-
-    Регресс сессии 95190cc2: /audit в CLI шёл напрямую через роутер
-    и брал первую модель legacy audit-группы — kimi (27.51₽ за
-    21 итерацию). A10 применялся только к Telegram
-    (_apply_recommended_model). После B1 recommended — часть
-    router.resolve, обе точки согласованы.
-    """
-    from agent_coder.agent.loop import AgentLoop, LoopEvents
-    from agent_coder.llm.types import AssistantMessage, ChatResponse, Usage
-
-    class _EmptyRegistry:
-        def openai_schemas(self, mode):
-            return []
-
-        def get(self, name):
-            return None
-
-        def is_call_allowed(self, mode, tool, args):
-            return True
-
-    def _events() -> LoopEvents:
-        async def request_approval(tc):
-            return True
-
-        return LoopEvents(
-            on_assistant_text=lambda *a: None,
-            on_tool_call=lambda *a: None,
-            on_tool_result=lambda *a: None,
-            on_usage=lambda *a: None,
-            on_error=lambda *a: None,
-            request_approval=request_approval,
-        )
-
-    class _RecordingClient:
-        """Запоминает модель, с которой его вызвали; отвечает финалом."""
-
-        def __init__(self):
-            self.models: list[str] = []
-
-        async def chat(self, messages, *, model, **kwargs):
-            self.models.append(model)
-            return ChatResponse(
-                message=AssistantMessage(content="готово", tool_calls=[]),
-                usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
-            )
-
-    # Сессия в AUDIT с kimi (как после старого бага) — run() должен
-    # переключить на recommended до первого запроса к LLM.
-    s = Session.new(
-        workspace="/tmp", model="moonshotai/kimi-k2.7-code", mode=Mode.AUDIT
-    )
-    s.messages = [{"role": "system", "content": "S"}]
-    client = _RecordingClient()
-    loop = AgentLoop(
-        session=s,
-        client=client,  # type: ignore[arg-type]
-        registry=_EmptyRegistry(),  # type: ignore[arg-type]
-        events=_events(),
-    )
-    await loop.run("аудит модуля")
-
-    assert client.models == ["openai/gpt-6-luna"], (
-        f"CLI-аудит должен идти на recommended (Luna), не на группе "
-        f"(kimi); фактически: {client.models}"
-    )
-    assert s.model == "openai/gpt-6-luna"

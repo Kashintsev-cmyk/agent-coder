@@ -23,12 +23,12 @@ def fresh_router():
 
 def test_resolve_manual_overrides_everything(fresh_router):
     manual = config.MODEL_IDS[-1]
-    assert fresh_router.resolve("audit", manual_model=manual) == manual
+    assert fresh_router.resolve("plan", manual_model=manual) == manual
     assert fresh_router.resolve("act", manual_model=manual) == manual
 
 
 def test_resolve_uses_recommended_for_all_modes(fresh_router):
-    for mode in ("act", "plan", "audit"):
+    for mode in ("act", "plan"):
         rec = config.RECOMMENDED_MODEL_BY_MODE[mode]
         assert fresh_router.resolve(mode) == rec
 
@@ -51,9 +51,9 @@ def test_resolve_falls_back_when_recommended_does_not_fit(monkeypatch, fresh_rou
 
 def test_resolve_router_disabled_returns_none(monkeypatch, fresh_router):
     monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", False)
-    assert fresh_router.resolve("audit") is None
+    assert fresh_router.resolve("unknown-mode") is None
     # Ручной выбор работает и при выключенном роутере.
-    assert fresh_router.resolve("audit", manual_model="x/y") == "x/y"
+    assert fresh_router.resolve("unknown-mode", manual_model="x/y") == "x/y"
 
 
 # --- проверка размера контекста ---
@@ -110,12 +110,16 @@ def test_max_input_tokens_respects_provider_prompt_limit(monkeypatch, fresh_rout
     info = catalog.get(model_id)
     assert info is not None
 
-    capped = replace(info, context=1_050_000, max_prompt_tokens=500_000)
+    capped = replace(
+        info, context=1_050_000, endpoint_context_length=0, max_prompt_tokens=500_000
+    )
     monkeypatch.setattr(catalog, "get", lambda mid: capped)
     assert fresh_router.max_input_tokens(model_id) == 500_000
 
     # Провайдерский лимит шире context*fill_ratio → действует context-правило.
-    high = replace(info, context=1_050_000, max_prompt_tokens=922_000)
+    high = replace(
+        info, context=1_050_000, endpoint_context_length=0, max_prompt_tokens=922_000
+    )
     monkeypatch.setattr(catalog, "get", lambda mid: high)
     assert fresh_router.max_input_tokens(model_id) == int(
         1_050_000 * config.CONTEXT_FILL_RATIO
@@ -131,7 +135,9 @@ def test_max_input_tokens_ignores_unknown_prompt_limit(monkeypatch, fresh_router
     model_id = config.MODEL_IDS[0]
     info = catalog.get(model_id)
     assert info is not None
-    unknown = replace(info, context=1_000_000, max_prompt_tokens=0)
+    unknown = replace(
+        info, context=1_000_000, endpoint_context_length=0, max_prompt_tokens=0
+    )
     monkeypatch.setattr(catalog, "get", lambda mid: unknown)
     assert fresh_router.max_input_tokens(model_id) == int(
         1_000_000 * config.CONTEXT_FILL_RATIO
@@ -227,12 +233,12 @@ def test_next_on_error_non_fallback_error_returns_none(fresh_router):
 
 def test_next_on_error_auto_uses_resolve(fresh_router):
     """manual=None → base = resolve(mode) = recommended → next = chain[1]."""
-    rec = config.RECOMMENDED_MODEL_BY_MODE["audit"]
+    rec = config.RECOMMENDED_MODEL_BY_MODE["plan"]
     state = RouterState(manual_model=None)
-    assert fresh_router.resolve("audit") == rec  # база для fallback
-    nxt = fresh_router.next_on_error(state, "audit", _rate_limit_error())
+    assert fresh_router.resolve("plan") == rec  # база для fallback
+    nxt = fresh_router.next_on_error(state, "plan", _rate_limit_error())
     assert nxt is not None
-    chain = fresh_router.chain_for(rec, "audit", state.input_tokens)
+    chain = fresh_router.chain_for(rec, "plan", state.input_tokens)
     assert nxt == chain[1]
 
 

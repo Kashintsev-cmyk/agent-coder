@@ -322,6 +322,6 @@ def test_web_search_available_in_plan_and_audit():
     from agent_coder.tools import build_registry
 
     registry = build_registry()
-    for mode in (Mode.PLAN, Mode.AUDIT):
+    for mode in (Mode.PLAN, Mode.ACT):
         names = {t.name for t in registry.for_mode(mode)}
         assert "web_search" in names, f"web_search недоступен в {mode}"

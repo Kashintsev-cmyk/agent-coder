@@ -20,7 +20,6 @@ from aiogram import Bot, F, Router
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.telegram import state as tg_state
-from agent_coder.telegram.renderer import html_escape
 
 logger = logging.getLogger(__name__)
 
@@ -112,22 +111,3 @@ def _get_active_session(chat_id: int) -> Session | None:
     if not sid:
         return None
     return Session.load(sid)
-
-
-def _audit_reasoning_warning(session: Session) -> str:
-    """Текст-предупреждение, если audit-режим на модели без reasoning.
-
-    Возвращает "" если модель поддерживает reasoning или неизвестна как
-    reasoning-способная — только явное отсутствие reasoning даёт warning.
-    """
-    from agent_coder.model_catalog import catalog
-
-    m = catalog.get(session.model)
-    if m is not None and m.reasoning:
-        return ""
-    name = html_escape(m.name if m else session.model)
-    return (
-        f"\n\n⚠️ <b>Модель {name} не поддерживает reasoning.</b>\n"
-        f"Аудит без thinking будет поверхностным. Для глубокого анализа "
-        f"выбери модель с бейджем ⚙/🧠 (например, Claude Sonnet или DeepSeek Flash)."
-    )

@@ -122,7 +122,7 @@ def test_tool_icon_known_and_fallback():
     assert tool_icon("totally-made-up") == "🔧"
 
 
-# --- render_result_* (унификация итога /verify, /patch) ---
+# --- Общие форматтеры результата серверных операций ---
 
 
 def test_render_result_header():

@@ -152,10 +152,10 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         tools=True,
         reasoning_effort=True,
         web_search_builtin=False,
-        # 2026-11-03: DEFAULT + PATCH + audit fallback. Цены сверены с API.
+        # Цены сверены с API; модель остаётся fallback для PLAN/ACT.
         input_price=3.82,
         output_price=15.28,
-        tag="default, patch, audit fallback",
+        tag="default model",
     ),
     "z-ai/glm-5.3-flash": ModelInfo(
         id="z-ai/glm-5.3-flash",
@@ -281,7 +281,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         tier_threshold=100_000,
         tier_input_factor=5.0,
         tier_output_factor=5.0,
-        tag="chat_bot fast-tier; audit/verify/summary",
+        tag="chat_bot fast-tier; summary",
     ),
     "openai/gpt-6-luna-pro": ModelInfo(
         id="openai/gpt-6-luna-pro",
@@ -409,7 +409,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         verbosity=False,
         input_price=210.93,
         output_price=1054.63,
-        tag="аудит (second-pass security)",
+        tag="ручной /model",
     ),
     # 2026-11-03: дешёвые fallback'и из каталога RouterAI (probe OK).
     "qwen/qwen3.7-flash": ModelInfo(

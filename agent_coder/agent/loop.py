@@ -435,15 +435,9 @@ class AgentLoop:
         max_iter = {
             Mode.PLAN: config.MAX_ITERATIONS_PLAN,
             Mode.ACT: config.MAX_ITERATIONS_ACT,
-            Mode.AUDIT: config.MAX_ITERATIONS_AUDIT,
         }.get(self.session.mode, config.MAX_ITERATIONS)
 
         soft = compression.soft_limit(self.session)
-        # B9.1: число новых уникальных read_file путей в AUDIT после
-        # последнего фактического изменения work_state. Напоминания идут
-        # на порогах 5, 10, ... файлов.
-        audit_files_since_ws_update: set[str] = set()
-        next_audit_reminder_at = 5
         # Общий счётчик «сколько раз state реально менялся» (метрика).
         work_state_updates = 0
 
@@ -529,17 +523,6 @@ class AgentLoop:
             # (update_work_state в прошлой итерации) — модель должна видеть
             # актуальные факты, иначе смысл structured memory теряется.
             self._refresh_system_prompt()
-
-            # B9.1: reminder только в AUDIT, по числу новых уникальных
-            # read_file-путей с последнего фактического изменения work_state.
-            # Вызовы из одного ответа модели учитываются все при обработке
-            # tool_calls ниже; повторы не увеличивают набор.
-            if (
-                self.session.mode == Mode.AUDIT
-                and len(audit_files_since_ws_update) >= next_audit_reminder_at
-            ):
-                self._inject_work_state_reminder(len(audit_files_since_ws_update))
-                next_audit_reminder_at += 5
 
             # Запомнить длину messages ПЕРЕД запросом: на следующей итерации
             # messages[last_llm_messages_len:] — то, чего LLM ещё не видел
@@ -788,38 +771,15 @@ class AgentLoop:
                 tool = self.registry.get(tc.name)
                 if tool is None or not getattr(tool, "read_only", False):
                     act_read_only_iteration = False
-                ws_before_tool = json.dumps(
-                    self.session.work_state, sort_keys=True, ensure_ascii=False
-                )
                 tool_outcome, read_file_path = await self._handle_tool_call(tc)
                 tool_statuses.append(tool_outcome.status)
                 tool_results.append(str(self.session.messages[-1].get("content") or ""))
-                ws_changed_by_tool = (
-                    json.dumps(
-                        self.session.work_state, sort_keys=True, ensure_ascii=False
-                    )
-                    != ws_before_tool
-                )
-                if ws_changed_by_tool and self.session.mode == Mode.AUDIT:
-                    audit_files_since_ws_update.clear()
-                    next_audit_reminder_at = 5
-                if self.session.mode == Mode.AUDIT and read_file_path is not None:
-                    audit_files_since_ws_update.add(Path(read_file_path).as_posix())
                 read_succeeded = tool_outcome.status not in (
                     ToolStatus.ERROR,
                     ToolStatus.REJECTED,
                 )
                 if not read_succeeded:
                     act_read_only_iteration = False
-                if (
-                    read_succeeded
-                    and self.session.mode == Mode.AUDIT
-                    and tc.name == "read_files"
-                ):
-                    for key in _read_path_keys(tc):
-                        audit_files_since_ws_update.add(
-                            Path(key.removeprefix("read_file:")).as_posix()
-                        )
                 # Новый путь означает новый охват и в ACT тоже; повторное чтение
                 # того же пути не продвигает цикл.
                 if read_succeeded:
@@ -1064,18 +1024,6 @@ class AgentLoop:
                 successful_checks=successful_checks,
             )
 
-        # B9.1: post-audit guard — только AUDIT, только если findings пуст,
-        # только если были read_file. Одна принудительная итерация
-        # «запиши findings, не читай». Возвращает (work_state_inc, LoopResult|None).
-        ws_inc, guard_result = await self._post_audit_guard(
-            start_cost=start_cost,
-            iteration=iteration,
-            consecutive_errors=consecutive_errors,
-        )
-        work_state_updates += ws_inc
-        if guard_result is not None:
-            return guard_result
-
         self.session.end_task()
         self.session.save()
         return LoopResult(
@@ -1167,7 +1115,6 @@ class AgentLoop:
     async def _execute_tool(self, tc: ToolCall, tool: Any) -> ToolExecutionResult:
         ctx = ToolContext(
             workspace=self.session.workspace,
-            audit_scopes=self.session.audit_scopes or None,
             readonly_projects=self.session.readonly_projects,
             mode=self.session.mode,
             yolo=self.yolo,
@@ -1249,149 +1196,6 @@ class AgentLoop:
         )
         self.session.save()
 
-    def _inject_work_state_reminder(self, new_files: int) -> None:
-        """B9.1: напомнить AUDIT записать findings после новых чтений."""
-        self.session.add_message(
-            {
-                "role": "user",
-                "content": (
-                    "[НАПОМИНАНИЕ B9.1] С прошлого изменения work_state ты прочитал "
-                    f"{new_files} новых уникальных файлов через read_file. "
-                    "Вызови update_work_state с findings СЕЙЧАС, до следующего "
-                    "read_file. Если проблем не нашёл — запиши это в open_questions."
-                ),
-            }
-        )
-
-    async def _post_audit_guard(
-        self,
-        *,
-        start_cost: float,
-        iteration: int,
-        consecutive_errors: int,
-    ) -> tuple[int, LoopResult | None]:
-        """B9.1: принудительная итерация «запиши findings, не читай».
-
-        Триггер: AUDIT-loop завершился естественно (break), но
-        work_state["findings"] пуст, а read_paths непуст. Добавляем
-        user-reminder и один client.chat, ловим update_work_state.
-
-        Возвращает (work_state_increment, terminal_LoopResult_или_None).
-        increment = 1, если findings появились; иначе 0. LoopResult
-        возвращается только при превышении бюджета задачи.
-        """
-        if self.session.mode != Mode.AUDIT:
-            return 0, None
-        ws = self.session.work_state or {}
-        if ws.get("findings"):
-            return 0, None
-        # Модель уже явно зафиксировала итог («проблем не нашёл» → open_questions):
-        # дополнительный запрос не нужен.
-        if ws.get("open_questions"):
-            return 0, None
-        if not self.session.read_paths:
-            return 0, None
-        # Pre-check: не лезем, если бюджет уже на грани.
-        if self.session.total_usage.cost - start_cost > config.MAX_COST_PER_TASK:
-            return 0, None
-        if self.session.total_usage.cost > config.MAX_COST_PER_SESSION:
-            return 0, None
-
-        self.session.add_message(
-            {
-                "role": "user",
-                "content": (
-                    "[ПРИНУДИТЕЛЬНО B9.1] Аудит завершён, но findings пуст, "
-                    f"а ты прочитал файлов: {len(self.session.read_paths)}. "
-                    "Вызови update_work_state с findings СЕЙЧАС. НЕ читай "
-                    "файлы. Если проблем не нашёл — запиши это в "
-                    "open_questions."
-                ),
-            }
-        )
-        self.session.save()
-
-        ws_before = json.dumps(
-            self.session.work_state, sort_keys=True, ensure_ascii=False
-        )
-
-        request_messages, stable_count = self._request_payload()
-        try:
-            response = await self.client.chat(
-                messages=request_messages,
-                model=self.session.model,
-                tools=self.registry.openai_schemas(self.session.mode),
-                reasoning_effort=self.session.reasoning_effort,
-                service_tier=self.session.service_tier or config.SERVICE_TIER,
-                verbosity=self.session.verbosity or None,
-                temperature=config.TEMPERATURE,
-                session_id=self.session.id,
-                stable_count=stable_count,
-                source="guard",
-            )
-        except Exception as e:
-            logger.warning("post-audit guard: LLM error: %s", e)
-            return 0, None
-
-        self.session.add_usage(response.usage)
-        await _maybe_await(self.events.on_usage, response.usage)
-
-        task_cost = self.session.total_usage.cost - start_cost
-        ws_after_usage = json.dumps(
-            self.session.work_state, sort_keys=True, ensure_ascii=False
-        )
-        inc = 0 if ws_after_usage == ws_before else 1
-
-        if task_cost > config.MAX_COST_PER_TASK:
-            msg = (
-                f"post-audit guard: бюджет задачи исчерпан "
-                f"{task_cost:.1f}₽ (лимит {config.MAX_COST_PER_TASK:.0f}₽)"
-            )
-            await _maybe_await(self.events.on_error, msg)
-            self.session.save()
-            return inc, LoopResult(
-                iterations_used=iteration + 1,
-                consecutive_errors=consecutive_errors,
-                cost_limit_reached=True,
-                error_message=msg,
-                task_cost=task_cost,
-                work_state_updates=inc,
-            )
-
-        assistant_msg = response.message
-        await self._emit_reasoning(assistant_msg)
-        if assistant_msg.content:
-            await _maybe_await(self.events.on_assistant_text, assistant_msg.content)
-
-        assistant_history: dict[str, Any] = {
-            "role": "assistant",
-            "content": assistant_msg.content or "",
-        }
-        if assistant_msg.tool_calls:
-            assistant_history["tool_calls"] = [
-                {
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {
-                        "name": tc.name,
-                        "arguments": json.dumps(tc.arguments, ensure_ascii=False),
-                    },
-                }
-                for tc in assistant_msg.tool_calls
-            ]
-        self.session.add_message(assistant_history)
-
-        if assistant_msg.tool_calls:
-            for tc in assistant_msg.tool_calls:
-                await self._handle_tool_call(tc)
-
-        self.session.save()
-        ws_final = json.dumps(
-            self.session.work_state, sort_keys=True, ensure_ascii=False
-        )
-        inc = 0 if ws_final == ws_before else 1
-        return inc, None
-
     async def _emit_reasoning(self, msg: Any) -> None:
         """Показать рассуждения модели, если провайдер их отдал.
 
@@ -1418,14 +1222,11 @@ class AgentLoop:
         return WorkStateHandle(self.session.work_state)
 
     def _refresh_system_prompt(self) -> None:
-        # B11.3: audit_scopes — только у AUDIT-сессии; [] → None, чтобы
-        # не инжектить пустой блок «Область аудита».
-        scopes = getattr(self.session, "audit_scopes", None) or None
-        # Стабильный system зависит только от режима, workspace и scopes.
+        # Стабильный system зависит от режима и workspace.
         # Пересобираем лишь при смене ключа (AGENTS.md читается с диска
         # внутри system_prompt — не делаем это каждую итерацию).
         readonly = tuple(sorted(self.session.readonly_projects.items()))
-        key = (self.session.mode, self.session.workspace, tuple(scopes or ()), readonly)
+        key = (self.session.mode, self.session.workspace, readonly)
         if (
             key == self._system_key
             and self.session.messages
@@ -1435,7 +1236,6 @@ class AgentLoop:
         prompt = system_prompt(
             self.session.mode,
             self.session.workspace,
-            audit_scopes=scopes,
         )
         if readonly:
             sources = "\\n".join(f"- @{alias} → {path}" for alias, path in readonly)

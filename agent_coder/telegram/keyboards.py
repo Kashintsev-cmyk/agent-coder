@@ -321,11 +321,6 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     )
     rows.append(
         [
-            InlineKeyboardButton(text="🔒 Audit", callback_data=f"mode:audit:{sid}"),
-        ]
-    )
-    rows.append(
-        [
             InlineKeyboardButton(text="💰 Стоимость", callback_data=f"cost:{sid}"),
             InlineKeyboardButton(text="🔄 Новая", callback_data="sessions"),
         ]

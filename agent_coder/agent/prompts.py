@@ -54,28 +54,23 @@ SYSTEM_ACT = """\
 """
 
 
-# Общее правило structured memory для всех режимов с инструментами
-# (PLAN/ACT/AUDIT). Специфика режима — в его SYSTEM_*, это правило —
-# инвариант: факты должны переживать сжатие истории, иначе модель
-# ищет заново (подтверждено на реальных сессиях, A5/A7).
+# Общее правило structured memory для режимов PLAN/ACT. Факты должны
+# переживать сжатие истории, иначе модель ищет заново.
 _WORK_STATE_RULE = """\
-## Structured memory (правило для всех режимов)
+## Structured memory (правило для PLAN/ACT)
 
-После значимых шагов в ACT и AUDIT — нашёл причину проблемы, сделал
-правку, прогнал тесты или закрыл секцию аудита — вызывай
-`update_work_state`, чтобы сохранить результат в `findings`/`done`.
+После значимых шагов — нашёл причину проблемы, сделал правку или
+прогнал тесты — вызывай `update_work_state`, чтобы сохранить результат
+в `findings`/`done`.
 Иначе при сжатии истории (compress) эти факты потеряются, и ты будешь
 искать заново.
 
-В ACT объединяй факты и следующий шаг одного смыслового этапа в один вызов.
+Объединяй факты и следующий шаг одного смыслового этапа в один вызов.
 Не вызывай `update_work_state` повторно, чтобы переформулировать или
 дополнить только что записанный факт; обновляй его, лишь если появились
 новые сведения или изменился статус.
 
-В AUDIT — особо жёстко; после КАЖДОГО turn: «не батчи на конец аудита».
-Единое правило и порядок пачек — в `audit_standard.md`.
-
-В PLAN — короткие исследовательские запросы не требуют записи `todo`.
+В PLAN короткие исследовательские запросы не требуют записи `todo`.
 Используй `update_work_state` только если нужно сохранить существенный план
 незавершённой многошаговой задачи для продолжения после сжатия истории.
 Не записывай каждый промежуточный вывод.
@@ -115,32 +110,24 @@ def _with_rules(base: str, workspace: str) -> str:
 def system_prompt(
     mode: Mode,
     workspace: str,
-    audit_scopes: list[str] | None = None,
 ) -> str:
     """Собрать СТАБИЛЬНЫЙ system prompt для главного агента.
 
-    Единый принцип: PLAN/ACT/AUDIT получают _WORK_STATE_RULE (structured
+    Единый принцип: PLAN/ACT получают _WORK_STATE_RULE (structured
     memory — инвариант, факты должны переживать compress). Специфика режима —
-    в его SYSTEM_* / audit_standard.md, не здесь.
+    в SYSTEM_PLAN / SYSTEM_ACT, не здесь.
 
-    Каждый режим получает проектный контекст и общий workflow. Контракт
-    режима остаётся в SYSTEM_* или специальном стандарте.
+    Каждый режим получает проектный контекст и общий workflow; контракт
+    режима задаётся соответствующим SYSTEM_* шаблоном.
 
     Внутрь НЕ входят волатильные блоки [WORK_STATE] и [ПРОЧИТАННЫЕ ФАЙЛЫ]:
     они меняются почти каждую итерацию, а system — это начало запроса.
     Любая правка в нём сбивает OpenAI prefix-кэш на всём контексте.
     Их отдаёт volatile_block() и loop добавляет в хвост запроса.
 
-    audit_scopes — B11.3: относительные пути из --scope/--scope-file.
-    Только для AUDIT: встраивается блок «Область аудита» в audit_standard.
     """
-    if mode == Mode.AUDIT:
-        from agent_coder.agent.audit_prompt import build_audit_prompt
-
-        base = build_audit_prompt(workspace=workspace, scopes=audit_scopes)
-    else:
-        template = SYSTEM_PLAN if mode == Mode.PLAN else SYSTEM_ACT
-        base = template.format(workspace=workspace)
+    template = SYSTEM_PLAN if mode == Mode.PLAN else SYSTEM_ACT
+    base = template.format(workspace=workspace)
 
     base = base + "\n\n" + _WORK_STATE_RULE
     return _with_rules(base, workspace)

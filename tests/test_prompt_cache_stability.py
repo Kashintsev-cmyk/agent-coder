@@ -39,7 +39,7 @@ def test_system_prompt_takes_no_volatile_arguments() -> None:
 
 def test_system_prompt_is_deterministic() -> None:
     """Два вызова с теми же аргументами дают байт-идентичный текст."""
-    for mode in (Mode.PLAN, Mode.ACT, Mode.AUDIT):
+    for mode in (Mode.PLAN, Mode.ACT):
         assert system_prompt(mode, "/tmp/ws") == system_prompt(mode, "/tmp/ws")
 
 
@@ -79,20 +79,19 @@ def test_prompt_context_projects_fields_by_mode() -> None:
 
     plan = render_prompt_context(state, None, Mode.PLAN)
     act = render_prompt_context(state, None, Mode.ACT)
-    audit = render_prompt_context(state, None, Mode.AUDIT)
 
     assert "request" in plan and "finding" in plan and "next step" in plan
     assert "completed" not in plan
     assert "completed" in act
-    assert "finding" in audit and "question" in audit
-    assert "completed" not in audit
+    assert "finding" in act and "question" in act
+    assert "completed" in act
 
 
 def test_dynamic_prompt_context_obeys_total_budget() -> None:
     state = {"findings": [f"finding {index}: " + "x" * 450 for index in range(100)]}
     paths = {f"src/file_{index}.py": "digest " + "y" * 180 for index in range(60)}
 
-    context = render_prompt_context(state, paths, Mode.AUDIT)
+    context = render_prompt_context(state, paths, Mode.PLAN)
 
     assert len(context) <= PROMPT_CONTEXT_MAX_CHARS
     assert "[WORK_STATE]" in context

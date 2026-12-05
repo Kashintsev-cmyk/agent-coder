@@ -127,25 +127,6 @@ def test_truncated_through_prompt(tmp_path: Path) -> None:
     assert len(out.encode("utf-8")) <= upper
 
 
-# AUDIT получает проектный контекст и общий командный стандарт.
-def test_audit_includes_agents_md_and_command_style(tmp_path: Path) -> None:
-    _write(tmp_path, "SECRET_RULE_XYZ")
-    ws = str(tmp_path)
-    from agent_coder.agent.audit_prompt import build_audit_prompt
-    from agent_coder.agent.prompts import _WORK_STATE_RULE
-    from agent_coder.agent.workspace_rules import append_rules
-    from agent_coder.rules import append_command_style
-
-    expected = build_audit_prompt(workspace=ws) + "\n\n" + _WORK_STATE_RULE
-    expected = append_rules(expected, ws)
-    expected = append_command_style(expected)
-    out = system_prompt(Mode.AUDIT, ws)
-    assert out == expected
-    assert "SECRET_RULE_XYZ" in out
-    assert "Стандарт Python-проектов agent-coder" in out
-    assert "сохраняй и проверяй её exit code отдельно" in out
-
-
 # (д) падение workspace_rules -> откат на base, для PLAN/ACT
 @pytest.mark.parametrize(
     "mode,template",
@@ -193,13 +174,13 @@ def test_command_style_policy_is_appended_after_agents_md(
 
 
 def test_work_state_rule_is_shared_across_modes() -> None:
-    """Единое правило structured memory инжектится в PLAN/ACT/AUDIT."""
+    """Единое правило structured memory инжектится в PLAN и ACT."""
     from agent_coder.agent.prompts import _WORK_STATE_RULE
 
     assert "update_work_state" in _WORK_STATE_RULE
-    assert "В ACT объединяй факты" in _WORK_STATE_RULE
+    assert "Объединяй факты и следующий шаг" in _WORK_STATE_RULE
     assert "Не вызывай `update_work_state` повторно" in _WORK_STATE_RULE
-    for mode in (Mode.PLAN, Mode.ACT, Mode.AUDIT):
+    for mode in (Mode.PLAN, Mode.ACT):
         assert "update_work_state" in system_prompt(mode, "/tmp")
 
 
@@ -288,7 +269,7 @@ def test_command_style_uses_scoped_checks_and_explicit_publication() -> None:
     assert "Не объединяй независимые изменения" in command_style
 
 
-@pytest.mark.parametrize("mode", [Mode.PLAN, Mode.ACT, Mode.AUDIT])
+@pytest.mark.parametrize("mode", [Mode.PLAN, Mode.ACT])
 def test_builtin_command_style_is_available_without_agents_md(
     tmp_path: Path, mode: Mode
 ) -> None:
