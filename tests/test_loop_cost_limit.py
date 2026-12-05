@@ -136,5 +136,6 @@ async def test_429_stops_without_rotation(monkeypatch) -> None:
     )
     res = await loop.run("задача")
     assert res.provider_error
-    assert "недоступен" in res.error_message
+    assert "Ошибка запроса к LLM" in res.error_message
+    assert "429 rate limit" in res.error_message
     assert client.calls == 1  # без ротации модели

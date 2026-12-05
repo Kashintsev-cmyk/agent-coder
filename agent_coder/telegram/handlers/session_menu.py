@@ -201,7 +201,7 @@ async def cb_tier_toggle(query: CallbackQuery) -> None:
     if cur not in TIER_CYCLE:
         cur = "default"
     nxt = TIER_CYCLE[(TIER_CYCLE.index(cur) + 1) % len(TIER_CYCLE)]
-    session.service_tier = nxt
+    session.set_service_tier(nxt)
     session.save()
     with suppress(Exception):
         await query.message.edit_reply_markup(

@@ -132,6 +132,12 @@ class Session:
     # repr/compare/init выключены: это флаг происхождения, не данные.
     _light: bool = field(default=False, repr=False, compare=False, init=False)
 
+    def set_service_tier(self, tier: str) -> None:
+        """Явный выбор тарифа сессии; пустой — конфигурация по умолчанию."""
+        if tier not in ("", "default", "flex", "priority"):
+            raise ValueError("Допустимые тарифы: default, flex, priority")
+        self.service_tier = tier
+
     @classmethod
     def new(
         cls,

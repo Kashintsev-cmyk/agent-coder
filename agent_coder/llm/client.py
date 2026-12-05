@@ -332,25 +332,11 @@ class LLMClient:
         )
 
         self.calls[source] += 1
-        try:
-            response = await self._with_retry(
-                lambda: self.client.chat.completions.create(**kwargs),
-                op_name=f"chat({model})",
-                source=source,
-            )
-        except Exception:
-            # flex строго возвращает ошибку, если нет мощностей. Пробуем
-            # один раз с default — пользователь не увидит провала.
-            if service_tier == "flex":
-                logger.warning("flex упал — повторяю запрос с service_tier=default")
-                kwargs.pop("service_tier", None)
-                response = await self._with_retry(
-                    lambda: self.client.chat.completions.create(**kwargs),
-                    op_name=f"chat({model})[flex→default]",
-                    source=source,
-                )
-            else:
-                raise
+        response = await self._with_retry(
+            lambda: self.client.chat.completions.create(**kwargs),
+            op_name=f"chat({model})",
+            source=source,
+        )
 
         choices = getattr(response, "choices", None)
         if not choices:
@@ -384,7 +370,7 @@ class LLMClient:
         # Per-request usage: нужен для замера кэша до/после compress
         # (итоговые суммы в сессии не позволяют разделить эффекты).
         # id нужен для сверки стоимости через GET /generation?id=...
-        # service_tier — чтобы видеть фолбэк flex→default в логе.
+        # service_tier — фактический тариф ответа.
         logger.info(
             "LLM ← model=%s id=%s tier=%s in=%d out=%d cache_read=%d cache_write=%d reasoning=%d cost=%.4f provider=%s",
             model,

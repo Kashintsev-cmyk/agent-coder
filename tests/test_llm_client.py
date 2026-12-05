@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from openai import APIConnectionError, APIError, APITimeoutError, RateLimitError
 
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient, _apply_cache_anchor, _build_request_kwargs
@@ -40,6 +42,77 @@ async def test_chat_rejects_response_without_choices(monkeypatch, caplog):
     assert "choices_type=NoneType" in diagnostic
     assert "provider_error" in diagnostic
     assert "PRIVATE_RESPONSE_BODY" not in diagnostic
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 401, 402, 403, 429, 503])
+async def test_flex_errors_never_switch_to_default(monkeypatch, status):
+    request = httpx.Request("POST", "https://api.example/chat/completions")
+    calls = []
+    monkeypatch.setattr(config, "MAX_RETRIES", 2)
+
+    async def no_sleep(_delay):
+        pass
+
+    monkeypatch.setattr("asyncio.sleep", no_sleep)
+
+    async def create(**kwargs):
+        calls.append(kwargs.copy())
+        response = httpx.Response(status, request=request)
+        if status == 429:
+            raise RateLimitError("rate limited", response=response, body=None)
+        error = APIError("provider error", request=request, body=None)
+        error.status_code = status
+        raise error
+
+    client = LLMClient()
+    monkeypatch.setattr(
+        client,
+        "_client",
+        SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        ),
+    )
+    expected = LLMError if status == 402 else APIError
+    with pytest.raises(expected) as exc_info:
+        await client.chat(messages=[], model="test/model", service_tier="flex")
+    assert len(calls) == (2 if status in (429, 503) else 1)
+    assert all(call["service_tier"] == "flex" for call in calls)
+    assert client.calls["unknown"] == 1
+    assert client.attempts["unknown"] == len(calls)
+    if status == 402:
+        assert exc_info.value.code == 402
+        assert isinstance(exc_info.value.__cause__, APIError)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [APIConnectionError, APITimeoutError])
+async def test_flex_network_retry_preserves_tier(monkeypatch, error_type):
+    request = httpx.Request("POST", "https://api.example/chat/completions")
+    calls = []
+    monkeypatch.setattr(config, "MAX_RETRIES", 2)
+
+    async def no_sleep(_delay):
+        pass
+
+    monkeypatch.setattr("asyncio.sleep", no_sleep)
+
+    async def create(**kwargs):
+        calls.append(kwargs.copy())
+        raise error_type(request=request)
+
+    client = LLMClient()
+    monkeypatch.setattr(
+        client,
+        "_client",
+        SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        ),
+    )
+    with pytest.raises(error_type):
+        await client.chat(messages=[], model="test/model", service_tier="flex")
+    assert len(calls) == 2
+    assert all(call["service_tier"] == "flex" for call in calls)
 
 
 def test_minimal():

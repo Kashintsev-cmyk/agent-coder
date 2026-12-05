@@ -143,7 +143,8 @@ async def run_repl(args: argparse.Namespace, session: Session) -> int:
             if not line:
                 continue
 
-            if line.startswith("/"):
+            continuation = line.lower() == "/continue"
+            if line.startswith("/") and not continuation:
                 if await _handle_slash(line, session):
                     break
                 continue
@@ -156,7 +157,9 @@ async def run_repl(args: argparse.Namespace, session: Session) -> int:
                 yolo=args.yolo or session.yolo,
             )
             try:
-                await loop.run(line)
+                await loop.run(
+                    "продолжи" if continuation else line, continuation=continuation
+                )
             except KeyboardInterrupt:
                 ui.print_info("Прервано.")
             session.save()
@@ -213,6 +216,17 @@ async def _handle_slash(line: str, session: Session) -> bool:
                 session.__dict__.update(other.__dict__)
                 ui.print_success(f"Переключено на {session.id}: {session.title}")
                 ui.print_current_session(session)
+    elif cmd == "tier":
+        if not arg:
+            ui.print_info(f"Тариф: {session.service_tier or config.SERVICE_TIER}")
+        else:
+            try:
+                session.set_service_tier(arg.strip().lower())
+            except ValueError as exc:
+                ui.print_error(str(exc))
+            else:
+                session.save()
+                ui.print_success(f"Тариф: {session.service_tier}")
     elif cmd == "model":
         _model_picker(session)
     elif cmd == "reasoning":
@@ -335,6 +349,8 @@ def _print_help() -> None:
         "\n"
         "Настройки:\n"
         "  /model         — выбрать модель\n"
+        "  /tier [default|flex|priority] — тариф сессии\n"
+        "  /continue      — продолжить незавершённую задачу\n"
         "  /reasoning     — уровень thinking\n"
         "  /yolo [on|off] — без подтверждений опасных операций\n"
         "\n"

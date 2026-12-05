@@ -18,6 +18,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from openai import APIConnectionError, APITimeoutError, RateLimitError
+
 from agent_coder.agent import compression, history_archive, tool_extract
 from agent_coder.agent.cache_guard import CacheGuard
 from agent_coder.agent.prompts import Mode, system_prompt, volatile_block
@@ -70,6 +72,7 @@ class LoopResult:
     cache_guard_tripped: bool = False  # вышли: кеш провайдера пропал (CacheGuard)
     no_progress: bool = False  # вышли по MAX_ITERATIONS_NO_PROGRESS
     provider_error: bool = False  # LLM-провайдер недоступен (не ротируем)
+    tier_hint: bool = False  # flex может быть одной из причин временной ошибки
     work_state_updates: int = 0  # B9.1: сколько раз state реально менялся
     files_changed: bool = False  # было ли изменение файлов за этот запуск
     new_work_state_facts: bool = False  # появились ли новые факты за этот запуск
@@ -581,10 +584,22 @@ class AgentLoop:
                 # при loop'е множила расход: каждая итерация × 3 модели.
                 # Сессия сохранена — пользователь продолжит кнопкой.
                 msg_text = (
-                    f"LLM-провайдер недоступен ({type(e).__name__}: {e}). "
-                    f"Сессия сохранена — нажми ▶️ Продолжить, чтобы "
-                    f"попробовать снова."
+                    f"Ошибка запроса к LLM ({type(e).__name__}: {e}). "
+                    "Сессия сохранена; задачу можно продолжить вручную."
                 )
+                tier_hint = (
+                    self.session.service_tier or config.SERVICE_TIER
+                ) == "flex" and (
+                    isinstance(e, (APIConnectionError, APITimeoutError, RateLimitError))
+                    or getattr(e, "status_code", 0) in (500, 502, 503, 504)
+                )
+                if tier_hint:
+                    msg_text += (
+                        " Если flex недоступен, можно явно выбрать default "
+                        "(он может стоить дороже) или попробовать позже. "
+                        "Причина ошибки не обязательно связана с тарифом. "
+                        "CLI: /tier default, затем /continue; Telegram: /current."
+                    )
                 logger.warning("LLM провайдер: %s", msg_text)
                 await _maybe_await(self.events.on_error, msg_text)
                 self.session.save()
@@ -592,6 +607,7 @@ class AgentLoop:
                     iterations_used=iteration,
                     consecutive_errors=consecutive_errors,
                     provider_error=True,
+                    tier_hint=tier_hint,
                     error_message=msg_text,
                     task_cost=self.session.total_usage.cost - start_cost,
                 )

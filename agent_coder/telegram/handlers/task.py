@@ -503,7 +503,25 @@ async def _run_task(
             # Провайдер недоступен / бюджет исчерпан / нет прогресса —
             # events.on_error уже отправил текст, автопродолжение НЕ делаем
             # (иначе снова жжём токены на заведомо проблемной задаче).
-            if result.provider_error or result.cost_limit_reached or result.no_progress:
+            if result.provider_error:
+                try:
+                    guidance = (
+                        "Задача сохранена. Если хочешь сменить тариф, открой /current "
+                        "и выбери ⚡; default может стоить дороже. "
+                        if result.tier_hint
+                        else "Задача сохранена. "
+                    )
+                    await bot.send_message(
+                        chat_id,
+                        guidance + "Продолжить вручную:",
+                        reply_markup=keyboards.continue_keyboard(
+                            session.id, str(session.task_state.get("id", ""))
+                        ),
+                    )
+                except Exception as e:
+                    logger.warning("provider-error continue message failed: %s", e)
+                return
+            if result.cost_limit_reached or result.no_progress:
                 return
 
             # Задача завершена нормально
