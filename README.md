@@ -223,12 +223,20 @@ workspace.
 | `run_command` | Shell в workspace. Whitelist read-only + pipe — без вопросов; safe `sed -n`/`awk`/`rg`/`diff` в pipe — тоже; read-only группы: контрольные суммы (`md5sum`/`sha1/224/256/384/512sum`/`b2sum`/`cksum`), система (`lscpu`/`lsmem`/`lsmod`/`lspci`/`lsusb`), процессы (`pidof`), текст (`strings`/`paste`/`fold`), утилиты (`whereis`/`type`/`basename`/`dirname`); `git diff`/`blame` — **заблокированы** (выводят содержимое, для diff есть tool `git_diff`); остальное (`rm`, `kill`, `sudo`, `env`, `;`) — через approval. В AUDIT c `--scope` пути чтения ограничены областью аудита. Таймаут 300 с | по команде |
 | `run_checks` | `ruff check --no-cache .` + `pytest -p no:cacheprovider -q` — без кэш-файлов в проекте | нет |
 | `check_project_standard` | Проверка проекта на соответствие стандарту (scaffold: pyproject, AGENTS.md, CI, tests) | нет |
-| `search_history` | Поиск по истории прошлых сессий | нет |
+| `search_history` | Поиск по архиву текущей сессии; `offset` позволяет прочитать следующий фрагмент найденного сообщения | нет |
 | `update_work_state` | Обновление work-state проекта (TODO/deferred, вне git) | нет |
 | `git_status` | `git status --porcelain --branch` | нет |
 | `git_diff` | Diff изменений | нет |
 | `git_log` | Последние N коммитов (1–50) | нет |
 | `git_commit` | Коммит того, что в индексе | да |
+
+При выполнении `run_command` агент получает результат целиком до 64 000 символов
+(переменные `TOOL_MAX_CHARS_RUN_COMMAND` / `TOOL_MAX_CHARS` меняют предел).
+Сам shell отдельно ограничивает stdout и stderr по 30 000 байт; обрезанные
+на этом этапе данные в архив не попадают. Более длинный результат инструмента
+сокращается, а его доступная часть сохраняется в архиве текущей сессии;
+`search_history` с уникальным запросом и `offset` позволяет читать её частями,
+не выполняя команду повторно. При сжатии истории вывод сокращается отдельно.
 
 `read_file`, `write_file`, `edit_file`, `list_files`, `search` — только внутри
 workspace (path traversal защищён).

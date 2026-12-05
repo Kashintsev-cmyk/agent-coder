@@ -16,7 +16,7 @@ from agent_coder.tools.registry import (
 )
 
 TIMEOUT_SEC = 300
-MAX_OUTPUT = 30_000
+MAX_OUTPUT = 64_000
 
 
 # --- Whitelist безопасных read-only команд ---
@@ -855,7 +855,7 @@ run_command_tool = Tool(
         "Pipe (|) разрешён только между "
         "read-only частями. Всё остальное (например, rm, kill, redirects, `;` "
         "и sudo кроме указанного docker) требует approval. Таймаут 300 секунд. "
-        "Вывод ограничен 30000 байт на поток."
+        "Вывод ограничен 64000 байт на поток."
     ),
     parameters={
         "type": "object",

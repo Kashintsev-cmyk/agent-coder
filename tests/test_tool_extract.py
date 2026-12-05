@@ -24,6 +24,50 @@ def test_unknown_tool_fallback() -> None:
     assert out.endswith("x")
 
 
+def test_run_command_output_within_limit_is_unchanged() -> None:
+    body = [f"bootstrap line {i}" for i in range(200)]
+    result = "\n".join(["$ bash bootstrap.sh", "exit code: 0", *body])
+    assert (
+        tool_extract.extract(
+            "run_command", {"command": "bash bootstrap.sh"}, result, 4096
+        )
+        == result
+    )
+
+
+def test_run_command_limit_override_and_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TOOL_MAX_CHARS_RUN_COMMAND", "300")
+    result = "\n".join(["$ bash bootstrap.sh", "exit code: 0"] + ["line"] * 200)
+    args = {"command": "bash bootstrap.sh"}
+    for_summary = tool_extract.extract(
+        "run_command", args, result, 4096, for_summary=True
+    )
+    assert len(for_summary) <= 300
+    assert "скрыто" in for_summary
+    out = tool_extract.extract("run_command", {}, result, 4096)
+    assert len(out) <= 300
+    assert "скрыто" in out
+
+
+def test_run_command_summary_still_compresses_short_output() -> None:
+    result = "\n".join(["$ bash bootstrap.sh", "exit code: 0"] + ["line"] * 200)
+    args = {"command": "bash bootstrap.sh"}
+    assert tool_extract.extract("run_command", args, result, 4096) == result
+    assert "скрыто" in tool_extract.extract(
+        "run_command", args, result, 4096, for_summary=True
+    )
+
+
+@pytest.mark.parametrize("command", ["pytest", "git status", "bash script.sh", "x | y"])
+def test_run_command_output_over_limit_is_compressed(command: str) -> None:
+    result = "$ command\nexit code: 0\n" + "\n".join(f"line {i}" for i in range(10000))
+    out = tool_extract.extract("run_command", {"command": command}, result, 4096)
+    assert len(out) <= 64000
+    assert "скрыто" in out
+
+
 def test_run_command_keeps_exit_code_and_errors() -> None:
     lines = [f"line {i}" for i in range(200)]
     lines[100] = "error: something failed"
@@ -74,7 +118,7 @@ def test_run_command_long_header_truncated() -> None:
     """Многострочный '$ cmd' (heredoc) обрезается до 200 симв."""
     long_cmd = "$ python3 - <<'PYEOF' " + "x" * 5000
     result = long_cmd + "\nexit code: 0\n--- stdout ---\nok"
-    out = tool_extract.extract("run_command", {}, result, 4096)
+    out = tool_extract.extract("run_command", {}, result, 4096, for_summary=True)
     assert "exit code: 0" in out
     assert "[команда сокращена]" in out
     assert len(out) <= 4096
@@ -231,7 +275,9 @@ def test_run_command_pytest_still_head_tail() -> None:
     """pytest-лог — не листинг: head/tail, середина вырезана (как было)."""
     body = [f"line{i}" for i in range(200)]
     result = "\n".join(["$ pytest", "exit code: 0", "--- stdout ---", *body])
-    out = tool_extract.extract("run_command", {"command": "pytest"}, result, 4096)
+    out = tool_extract.extract(
+        "run_command", {"command": "pytest"}, result, 4096, for_summary=True
+    )
     assert "line0" in out and "line199" in out
     assert "line100" not in out
 
@@ -240,7 +286,9 @@ def test_run_command_listing_capped_at_100() -> None:
     """Листинг > LISTING_MAX — режется с маркером (страховка от гиганта)."""
     body = [f"file{i:04d}.py" for i in range(300)]
     result = "\n".join(["$ find .", "exit code: 0", "--- stdout ---", *body])
-    out = tool_extract.extract("run_command", {"command": "find ."}, result, 4096)
+    out = tool_extract.extract(
+        "run_command", {"command": "find ."}, result, 4096, for_summary=True
+    )
     assert "file0000.py" in out
     assert "file0099.py" in out
     assert "file0299.py" not in out

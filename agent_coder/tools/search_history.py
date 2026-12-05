@@ -24,7 +24,7 @@ MAX_MATCHES = 30
 TIMEOUT_SEC = 30
 
 
-def _format_match(line: str) -> str:
+def _format_match(line: str, query: str = "", offset: int | None = None) -> str:
     """JSONL-строку → читаемый фрагмент для агента."""
     import json
 
@@ -38,7 +38,12 @@ def _format_match(line: str) -> str:
     if tcs:
         names = ", ".join((tc.get("function") or {}).get("name", "?") for tc in tcs)
         text = (text + f"\n[вызвал: {names}]").strip()
-    return f"[{role}] {text[:600]}"
+    position = text.find(query) if query else -1
+    start = max(0, offset) if offset is not None else max(0, position - 200)
+    snippet = text[start : start + 540]
+    prefix = f"[offset {start}/{len(text)}] "
+    suffix = "…" if start + len(snippet) < len(text) else ""
+    return f"[{role}] {prefix}{snippet}{suffix}"
 
 
 async def _execute_result(
@@ -47,6 +52,14 @@ async def _execute_result(
     query = args.get("query", "").strip()
     if not query:
         return ToolExecutionResult("Ошибка: пустой query", ToolStatus.ERROR)
+
+    offset = args.get("offset")
+    if offset is not None and (
+        not isinstance(offset, int) or isinstance(offset, bool) or offset < 0
+    ):
+        return ToolExecutionResult(
+            "Ошибка: offset должен быть неотрицательным целым", ToolStatus.ERROR
+        )
 
     path = history_archive.archive_path(ctx.session_id)
     if not path.exists():
@@ -110,7 +123,7 @@ async def _execute_result(
         lines = lines[:MAX_MATCHES] + [f"... (обрезано на {MAX_MATCHES})"]
     # Без --line-number каждая строка вывода rg — это JSONL-строка целиком
     return ToolExecutionResult(
-        "\n\n".join(_format_match(line) for line in lines),
+        "\n\n".join(_format_match(line, query, offset) for line in lines),
         ToolStatus.SUCCESS_NO_CHANGE,
     )
 
@@ -126,11 +139,17 @@ search_history_tool = Tool(
         "Поиск по архиву сжатой истории этой сессии. Когда старая часть "
         "диалога сжимается в резюме, исходные сообщения сохраняются в архив. "
         "Если резюме не содержит нужной детали (точные числа, код, пути) — "
-        "найди их здесь. Поиск подстроки, без regex."
+        "найди их здесь. Поиск подстроки, без regex. offset позволяет читать "
+        "следующий фрагмент найденных сообщений, не повторяя команду."
     ),
     parameters={
         "type": "object",
         "properties": {
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Смещение в символах внутри найденного сообщения",
+            },
             "query": {
                 "type": "string",
                 "description": "Что искать (подстрока, напр. имя файла или функции)",

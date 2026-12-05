@@ -32,12 +32,9 @@ ERROR_LINE_RE = re.compile(r"Traceback|FAIL|(?i:\berror\b)")
 EXIT_CODE_RE = re.compile(r"exit code:\s*(-?\d+)")
 DEF_LINE_RE = re.compile(r"│ (?:def |class |import |from )")
 
-# read_file — контракт offset/limit, extract его НЕ трогает (см. _NO_EXTRACT).
-# Из метрики сжатия исключаем: это не «несжатие», а другой контракт.
-# read_file — контракт offset/limit; list_files — контракт «покажи файлы».
-# Оба extract НЕ трогает (см. _NO_EXTRACT), это не «несжатие», а другой
-# контракт. Из метрики сжатия исключаем.
-_NON_COMPRESSIBLE = frozenset({"read_file", "list_files"})
+# read_file/list_files — контракты чтения, run_command намеренно передаёт
+# умеренный вывод целиком; их исключаем из метрики сжатия.
+_NON_COMPRESSIBLE = frozenset({"read_file", "list_files", "run_command"})
 
 
 def _compressible(rows: list[dict]) -> list[dict]:

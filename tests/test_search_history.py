@@ -44,6 +44,26 @@ async def test_finds_in_archive(ctx):
 
 
 @pytest.mark.asyncio
+async def test_match_in_middle_of_long_tool_result(ctx):
+    _seed(
+        "s1", [{"role": "tool", "content": "a" * 1200 + " UNIQUE_MARKER " + "b" * 1200}]
+    )
+    out = await search_history_tool.executor({"query": "UNIQUE_MARKER"}, ctx)
+    assert "UNIQUE_MARKER" in out.output
+    assert len(out.output) < 650
+
+
+@pytest.mark.asyncio
+async def test_offset_reads_other_parts_of_archived_result(ctx):
+    _seed("s1", [{"role": "tool", "content": "anchor " + "a" * 900 + " end_marker"}])
+    out = await search_history_tool.executor({"query": "anchor", "offset": 850}, ctx)
+    assert "end_marker" in out.output
+    assert "offset 850/" in out.output
+    invalid = await search_history_tool.executor({"query": "anchor", "offset": -1}, ctx)
+    assert invalid.status == ToolStatus.ERROR
+
+
+@pytest.mark.asyncio
 async def test_no_match(ctx):
     _seed("s1", [{"role": "user", "content": "что-то другое"}])
     out = await search_history_tool.executor({"query": "несуществующее"}, ctx)

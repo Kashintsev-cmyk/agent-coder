@@ -26,7 +26,7 @@ Extractor = Callable[[str, dict[str, Any], int], str]
 
 DEFAULT_MAX_CHARS = 4096
 DEFAULT_LIMITS: dict[str, int] = {
-    "run_command": 4096,
+    "run_command": 64000,
     "git_diff": 2048,
     "git_status": 2048,
     "git_log": 2048,
@@ -260,12 +260,8 @@ EXTRACTORS: dict[str, Extractor] = {
     "search_history": _fmt_search_history,
 }
 
-# tools, для которых formatter применяется всегда (не только при превышении):
-# - run_command: хотим резать даже средние логи (30–60 строк) — хвост лога
-#   почти никогда не несёт новых фактов, а volume копится;
-# - git_diff: тело выкидываем даже для коротких diff'ов;
-# - search/search_history: лимитируют количество хитов/строк, а не объём,
-#   поэтому применяются всегда.
+# В живом цикле run_command передаётся целиком в пределах лимита;
+# для больших результатов и резюме применяется formatter.
 # read_file/list_files СОЗНАТЕЛЬНО НЕ входят: это контракты (offset/limit
 # и «покажи файлы») — вырезать нельзя (иначе модель перечитывает → loop).
 # Они в _NO_EXTRACT, где formatter вообще не вызывается.
@@ -319,6 +315,10 @@ def extract(
     if tool_name in _NO_EXTRACT and not for_summary:
         return result
     limit = _resolve_limit(tool_name, max_chars)
+    if for_summary and tool_name == "run_command":
+        limit = min(limit, DEFAULT_MAX_CHARS)
+    if tool_name == "run_command" and not for_summary and len(result) <= limit:
+        return result
     formatter = EXTRACTORS.get(tool_name)
     if formatter is not None and (tool_name in _ALWAYS_APPLY or len(result) > limit):
         return formatter(result, args, limit)
