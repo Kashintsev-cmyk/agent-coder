@@ -10,8 +10,6 @@ logger = logging.getLogger(__name__)
 
 STANDARD_PATH = Path(__file__).parent / "project_standard.md"
 COMMAND_STYLE_STANDARD_PATH = Path(__file__).parent / "command_style.md"
-AUDIT_STANDARD_PATH = Path(__file__).parent / "audit_standard.md"
-VERIFY_STANDARD_PATH = Path(__file__).parent / "verify_standard.md"
 COMMAND_STYLE_HEADER = "\n\n--- COMMAND STYLE (builtin) ---\n\n"
 COMMAND_STYLE_FOOTER = "\n--- end COMMAND STYLE ---\n"
 
@@ -45,24 +43,4 @@ def load_project_standard() -> str:
         return STANDARD_PATH.read_text(encoding="utf-8")
     except OSError as e:
         logger.warning("project_standard.md: не удалось прочитать: %s", e)
-        return ""
-
-
-@lru_cache(maxsize=1)
-def load_audit_standard() -> str:
-    """Вернуть текст встроенного audit-промта или '' при ошибке чтения."""
-    try:
-        return AUDIT_STANDARD_PATH.read_text(encoding="utf-8")
-    except OSError as e:
-        logger.warning("audit_standard.md: не удалось прочитать: %s", e)
-        return ""
-
-
-@lru_cache(maxsize=1)
-def load_verify_standard() -> str:
-    """Вернуть текст встроенного verify-промта (B9) или '' при ошибке."""
-    try:
-        return VERIFY_STANDARD_PATH.read_text(encoding="utf-8")
-    except OSError as e:
-        logger.warning("verify_standard.md: не удалось прочитать: %s", e)
         return ""

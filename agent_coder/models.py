@@ -281,7 +281,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         tier_threshold=100_000,
         tier_input_factor=5.0,
         tier_output_factor=5.0,
-        tag="chat_bot fast-tier; audit/verify/summary",
+        tag="chat_bot fast-tier; summary",
     ),
     "openai/gpt-6-luna-pro": ModelInfo(
         id="openai/gpt-6-luna-pro",

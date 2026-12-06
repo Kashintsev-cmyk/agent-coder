@@ -654,7 +654,7 @@ def _is_safe_command(args: dict[str, Any]) -> bool:
 
     # B9.2g.2 (BLOCKER): hard-block ДО pipe-split. Раньше `rm -rf / | cat`
     # проходил pipe-ветку (она не звала _HARD_BLOCK), а _execute блокировал
-    # только после того, как is_call_allowed в PLAN/AUDIT уже вернул True.
+    # только после того, как is_call_allowed в PLAN уже вернул True.
     if _HARD_BLOCK.search(cmd) or _is_destructive_rm(cmd):
         return False
 

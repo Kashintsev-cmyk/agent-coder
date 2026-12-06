@@ -86,13 +86,13 @@ def test_prompt_includes_read_paths() -> None:
     tail = volatile_block(None, {"x.py": "x.py (5): def foo"})
     assert "[ПРОЧИТАННЫЕ ФАЙЛЫ]" in tail
     assert "x.py" in tail
-    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал" not in system_prompt(Mode.AUDIT, "/tmp")
+    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал" not in system_prompt(Mode.PLAN, "/tmp")
 
 
 def test_prompt_without_read_paths_no_block() -> None:
-    """Без read_paths блока нет (правило в audit_standard.md упоминает
+    """Без read_paths блока нет (правило в общем системном промпте упоминает
     название — проверяем специфичную строку блока, не подстроку)."""
-    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал" not in system_prompt(Mode.AUDIT, "/tmp")
+    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал" not in system_prompt(Mode.PLAN, "/tmp")
     assert volatile_block(None, None) == ""
 
 
@@ -192,7 +192,7 @@ class _ReadOnceClient:
 @pytest.mark.asyncio
 async def test_loop_records_read_paths() -> None:
     """После read_file в session.read_paths появляется digest."""
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.AUDIT)
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
     s.messages = [{"role": "system", "content": "S"}]
     loop = AgentLoop(
         client=_ReadOnceClient(), registry=_Registry(), session=s, events=_events()
@@ -245,7 +245,7 @@ async def test_compress_resets_seen_paths(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.AUDIT)
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
     s.messages = [{"role": "system", "content": "S"}]
     s.last_input_tokens = 10**9  # compress сработает на первой итерации
     client = _AlwaysSameRead()

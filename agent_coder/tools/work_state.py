@@ -96,6 +96,6 @@ update_work_state_tool = Tool(
     requires_approval=False,
     # read_only=True по конвенции проекта: tool не трогает workspace
     # (меняет только память сессии, обратимо через 'field-'), поэтому
-    # доступен в PLAN/AUDIT — structured memory нужна планировщику.
+    # доступен в PLAN — structured memory нужна планировщику.
     read_only=True,
 )

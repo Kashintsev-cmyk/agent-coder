@@ -99,7 +99,6 @@ def test_request_payload_projects_work_state_for_each_mode() -> None:
     for mode, show_done in (
         (Mode.PLAN, False),
         (Mode.ACT, True),
-        (Mode.AUDIT, False),
     ):
         session = Session(
             id=f"test-{mode.value}",
@@ -262,7 +261,7 @@ class _ScriptedClient:
 
 
 def _audit_session() -> Session:
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.AUDIT)
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
     s.messages = [{"role": "system", "content": "S"}]
     return s
 
@@ -271,20 +270,6 @@ def _act_session() -> Session:
     s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
     s.messages = [{"role": "system", "content": "S"}]
     return s
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 @pytest.mark.asyncio
@@ -337,7 +322,7 @@ async def test_plan_does_not_inject_reminder_after_seven_reads(monkeypatch) -> N
 
 @pytest.mark.asyncio
 async def test_plan_guard_not_triggered(monkeypatch) -> None:
-    """B9.1e: guard в PLAN не срабатывает (только AUDIT)."""
+    """PLAN не добавляет audit-specific reminder."""
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_PLAN", 50)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 100)
 

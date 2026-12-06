@@ -23,12 +23,12 @@ def fresh_router():
 
 def test_resolve_manual_overrides_everything(fresh_router):
     manual = config.MODEL_IDS[-1]
-    assert fresh_router.resolve("audit", manual_model=manual) == manual
+    assert fresh_router.resolve("plan", manual_model=manual) == manual
     assert fresh_router.resolve("act", manual_model=manual) == manual
 
 
 def test_resolve_uses_recommended_for_all_modes(fresh_router):
-    for mode in ("act", "plan", "audit"):
+    for mode in ("act", "plan"):
         rec = config.RECOMMENDED_MODEL_BY_MODE[mode]
         assert fresh_router.resolve(mode) == rec
 
@@ -51,9 +51,9 @@ def test_resolve_falls_back_when_recommended_does_not_fit(monkeypatch, fresh_rou
 
 def test_resolve_router_disabled_returns_none(monkeypatch, fresh_router):
     monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", False)
-    assert fresh_router.resolve("audit") is None
+    assert fresh_router.resolve("plan") is None
     # Ручной выбор работает и при выключенном роутере.
-    assert fresh_router.resolve("audit", manual_model="x/y") == "x/y"
+    assert fresh_router.resolve("plan", manual_model="x/y") == "x/y"
 
 
 # --- проверка размера контекста ---
@@ -233,12 +233,13 @@ def test_next_on_error_non_fallback_error_returns_none(fresh_router):
 
 def test_next_on_error_auto_uses_resolve(fresh_router):
     """manual=None → base = resolve(mode) = recommended → next = chain[1]."""
-    rec = config.RECOMMENDED_MODEL_BY_MODE["audit"]
+    mode = "act"
+    rec = config.RECOMMENDED_MODEL_BY_MODE[mode]
     state = RouterState(manual_model=None)
-    assert fresh_router.resolve("audit") == rec  # база для fallback
-    nxt = fresh_router.next_on_error(state, "audit", _rate_limit_error())
+    assert fresh_router.resolve(mode) == rec  # база для fallback
+    nxt = fresh_router.next_on_error(state, mode, _rate_limit_error())
     assert nxt is not None
-    chain = fresh_router.chain_for(rec, "audit", state.input_tokens)
+    chain = fresh_router.chain_for(rec, mode, state.input_tokens)
     assert nxt == chain[1]
 
 

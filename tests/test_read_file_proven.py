@@ -15,7 +15,7 @@ from agent_coder.tools.registry import ToolContext
 def _ctx(tmp_path, read_paths=None) -> ToolContext:
     return ToolContext(
         workspace=str(tmp_path),
-        mode=Mode.AUDIT,
+        mode=Mode.PLAN,
         read_paths=read_paths,
     )
 

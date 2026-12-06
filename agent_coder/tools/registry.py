@@ -81,10 +81,10 @@ class ToolContext:
     work_state: Any | None = None  # WorkStateHandle; Any — без цикла импортов
     # R13: уже прочитанные файлы {path: digest}. read_file с полным чтением
     # по ним отвергается (только offset/limit). None — для tools/адаптеров,
-    # которым state не нужен (patch, telegram).
+    # которым state не нужен (например, telegram).
     read_paths: dict[str, str] | None = None
-    # B11.3: область аудита (относительные пути от workspace). Только AUDIT;
-    # None/[] — без ограничений (ACT/PLAN/PATCH/VERIFY).
+    # Legacy path scope: относительные пути от workspace, независимо от режима;
+    # None/[] — без дополнительного ограничения области.
     audit_scopes: list[str] | None = None
     # Явно подключённые проекты для файловых инструментов чтения.
     readonly_projects: dict[str, str] | None = None
@@ -142,10 +142,10 @@ class ToolRegistry:
     def for_mode(self, mode: Mode) -> list[Tool]:
         """Набор инструментов под режим.
 
-        - PLAN / AUDIT: read-only + run_command (whitelisted-вызовы)
         - ACT: все инструменты
+        - любой не-ACT режим: read-only + run_command (whitelisted-вызовы)
         """
-        if mode in (Mode.PLAN, Mode.AUDIT):
+        if mode != Mode.ACT:
             out = [t for t in self._tools.values() if t.read_only]
             rc = self._tools.get("run_command")
             if rc and rc not in out:

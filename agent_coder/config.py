@@ -123,7 +123,7 @@ def _recommended_from_fit(
             (mid for mid in model_ids if mode in fit.get(mid, [])),
             default,
         )
-        for mode in ("act", "plan", "audit")
+        for mode in ("act", "plan")
     }
 
 
@@ -189,9 +189,9 @@ class Config:
     MODEL_MODE_FIT: ClassVar[dict[str, list[str]]] = {
         # chat_bot fast-tier models. Keep the established mode winners while
         # exposing the same exact IDs as its runtime selector.
-        "deepseek/deepseek-v4.1-flash-1017": ["act", "plan", "audit"],
-        "anthropic/claude-haiku-5.5": ["act", "audit"],
-        "openai/gpt-6-luna": ["plan", "act", "audit"],
+        "deepseek/deepseek-v4.1-flash-1017": ["act", "plan"],
+        "anthropic/claude-haiku-5.5": ["act"],
+        "openai/gpt-6-luna": ["plan", "act"],
         "deepseek/deepseek-v4-pro-0813": ["plan", "act"],
         "openai/gpt-6.1-terra": ["plan", "act"],
         "anthropic/claude-sonnet-5.5": [],
@@ -208,61 +208,12 @@ class Config:
         MODEL_IDS, MODEL_MODE_FIT, DEFAULT_MODEL_ID
     )
 
-    # 2026-11-03 (weather-bot benchmark): audit — haiku-5.5.
-    # v4.1-flash (B9.2g, 2026-10-23) давал широкий MINOR-охват, но
-    # пропускал BLOCKER/MAJOR: weather-bot 37 файлов, 29.34₽ / 60 findings
-    # / 0 BLOCKER vs haiku 11.30₽ / 40 findings / 1 BLOCKER + 5 MAJOR,
-    # ×2.6 дешевле и ×2.5 быстрее. Precision выше: не подтверждает
-    # by-design (README-проверка). Coverage 55% < 90% — рецепт «второй
-    # прогон на непрочитанные файлы» (~16-18₽ за 90%, ×1.7 дешевле v4.1).
-    # v4.1-flash остаётся в MODEL_MODE_FIT["audit"] для широкого MINOR-аудита.
-    #
-    # GLOBAL: применяется ко ВСЕМ проектам (agent_coder, na_shtile,
-    # weather-bot, futures_3.0) — один агент, любой проект. Обоснование
-    # выше — из benchmark weather-bot (2026-11-03, `fccd8f8`).
-    # TODO: re-verify on na_shtile/futures (пока свой benchmark не гонялся).
-    # Если per-project RECOMMENDED понадобится — выносить в отдельную
-    # структуру с benchmark'ом, не менять этот словарь точечно.
-    RECOMMENDED_MODEL_BY_MODE["audit"] = "openai/gpt-6-luna"
     # ACT winner (benchmark 6×3, 2026-10-24): haiku-5.5 — best
     # bootstrap signal (2/6 hard pass, 0 hard fails, fastest).
     # NOTE: fixture has testpaths bug (benchmark_target.py root
     # tests not collected) — 4/6 tasks soft-pass unverified.
     # Re-run after fixture fix; revision possible.
     RECOMMENDED_MODEL_BY_MODE["act"] = "openai/gpt-6-luna"
-
-    # /verify: модель-верификатор по умолчанию. Не наследует
-    # session.model/model_manual: цель verify — ДЕШЁВЫЙ фильтр ложных
-    # findings. Для дорогой проверки — /verify <model_id> явно.
-    # B9.2g verify-bench 2026-10-22: winner haiku-5.5.
-    # 1.05₽/34 findings, 0 FP/FN на консенсусе, 0 галлюцинаций (audit-A 19/19).
-    # glm-5.3 — 27.37₽ (26×) — заменён. glm-5.3-flash исключён (галлюцинации).
-    VERIFY_MODEL_ID: str = os.getenv("VERIFY_MODEL_ID", "anthropic/claude-haiku-5.5")
-    # Отдельный бюджет на verify, не съедает MAX_COST_PER_TASK.
-    MAX_COST_VERIFY: float = _env_float("MAX_COST_VERIFY", "50.0")
-
-    # /patch (B9.2): модель-исполнитель по confirmed findings. Механическая
-    # задача — дешёвая модель. /patch <model> — override. Бюджет отдельный,
-    # не съедает MAX_COST_PER_TASK (как MAX_COST_VERIFY).
-    # B9.2g: glm-5.3 вместо deepseek v4-flash. В /verify glm следовал
-    # промпту (7 итераций, 29 вердиктов); deepseek не тянет архитектурные
-    # findings (B9.2: 3 прогона, 17.4₽, 2 BLOCKER не починены, ручной фикс).
-    # B9.2g patch-bench 2026-10-22: winner deepseek-v4.1-flash
-    # (patch-01 na_shtile: 1.88₽/50 строк/20 iter/108s). kimi не гонять
-    # (50₽/патч), mimo удаляет код, qwen 0 files. env PATCH_MODEL_ID
-    # для override (в .env не задан — дефолт из этой строки).
-    PATCH_MODEL_ID: str = os.getenv(
-        "PATCH_MODEL_ID", "deepseek/deepseek-v4.1-flash-1017"
-    )
-    MAX_COST_PATCH: float = _env_float("MAX_COST_PATCH", "50.0")
-    # Потолок итераций /patch: обычно 5-15 на 10-15 findings. 30 — с запасом.
-    MAX_PATCH_ITERATIONS: int = _env_int("MAX_PATCH_ITERATIONS", "60")
-    # B9.2e: patch — механическая задача, reasoning="low" (medium даёт
-    # 10-15K reasoning-токенов на сложных finding'ах без действия).
-    PATCH_REASONING_EFFORT: str = os.getenv("PATCH_REASONING_EFFORT", "low")
-    # Таймаут одного LLM-вызова в patch (сек). Без него при зависшем
-    # провайдере цикл ждёт бесконечно.
-    PATCH_CHAT_TIMEOUT: float = _env_float("PATCH_CHAT_TIMEOUT", "180.0")
 
     # Model catalog (кэш метаданных моделей из RouterAI)
     # TTL дискового кэша каталога моделей, часы (минимум 1)
@@ -363,7 +314,6 @@ class Config:
     MAX_ITERATIONS: int = int(os.getenv("MAX_ITERATIONS", "200"))
     MAX_ITERATIONS_PLAN: int = int(os.getenv("MAX_ITERATIONS_PLAN", "100"))
     MAX_ITERATIONS_ACT: int = int(os.getenv("MAX_ITERATIONS_ACT", "200"))
-    MAX_ITERATIONS_AUDIT: int = int(os.getenv("MAX_ITERATIONS_AUDIT", "200"))
 
     # Авто-продолжение: сколько раз бот сам шлёт "продолжи", если агент
     # остановился на лимите, но задача не завершена.
@@ -478,19 +428,8 @@ class Config:
                         f"RECOMMENDED_MODEL_BY_MODE[{mode_name!r}]={mid!r} "
                         f"не подходит для режима (нет в MODEL_MODE_FIT[{mid!r}])"
                     )
-            # VERIFY_MODEL_ID ∈ MODEL_IDS и подходит для audit.
-            if cls.VERIFY_MODEL_ID not in seen:
-                errors.append(
-                    f"VERIFY_MODEL_ID={cls.VERIFY_MODEL_ID!r} не входит в MODEL_IDS"
-                )
-            elif "audit" not in cls.MODEL_MODE_FIT.get(cls.VERIFY_MODEL_ID, []):
-                errors.append(
-                    f"VERIFY_MODEL_ID={cls.VERIFY_MODEL_ID!r} не подходит "
-                    f"для audit (нет в MODEL_MODE_FIT[VERIFY_MODEL_ID])"
-                )
-
             # MODEL_MODE_FIT: ключи ∈ MODEL_IDS, режимы — известные.
-            known_modes = {"act", "plan", "audit"}
+            known_modes = {"act", "plan"}
             for mid, modes in cls.MODEL_MODE_FIT.items():
                 if mid not in seen:
                     errors.append(

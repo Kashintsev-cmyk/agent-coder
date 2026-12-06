@@ -746,7 +746,7 @@ class AgentLoop:
                         self.events.on_assistant_text, assistant_msg.content
                     )
                 self.session.save()
-                break  # B9.1: post-audit guard проверяется после for
+                break  # завершённый ответ после проверок ACT
 
             # Прогресс: снимок work_state до tool-calls, чтобы отличить
             # «читаю одно и то же» (loop на read_file) от реальной работы.
@@ -1058,7 +1058,7 @@ class AgentLoop:
             output = (
                 f"Ошибка: инструмент '{tc.name}' недоступен в {mode_name}-режиме "
                 f"с такими аргументами. "
-                f"{'В Plan/Audit разрешены только read-only команды.' if mode_name in ('plan', 'audit') else ''}"
+                f"{'В Plan разрешены только read-only команды.' if mode_name == 'plan' else ''}"
             )
             outcome = ToolExecutionResult(output, ToolStatus.REJECTED)
         elif tool.needs_approval(tc.arguments) and not self.yolo:
@@ -1223,8 +1223,7 @@ class AgentLoop:
         return WorkStateHandle(self.session.work_state)
 
     def _refresh_system_prompt(self) -> None:
-        # B11.3: audit_scopes — только у AUDIT-сессии; [] → None, чтобы
-        # не инжектить пустой блок «Область аудита».
+        # Legacy audit_scopes может ограничивать область workspace; [] → None.
         scopes = getattr(self.session, "audit_scopes", None) or None
         # Стабильный system зависит только от режима, workspace и scopes.
         # Пересобираем лишь при смене ключа (AGENTS.md читается с диска

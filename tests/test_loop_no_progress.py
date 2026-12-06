@@ -292,7 +292,7 @@ async def test_list_files_path_is_progress(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.AUDIT)
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())

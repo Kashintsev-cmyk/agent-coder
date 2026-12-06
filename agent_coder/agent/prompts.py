@@ -54,15 +54,14 @@ SYSTEM_ACT = """\
 """
 
 
-# Общее правило structured memory для всех режимов с инструментами
-# (PLAN/ACT/AUDIT). Специфика режима — в его SYSTEM_*, это правило —
+# Общее правило structured memory для PLAN и ACT. Это правило —
 # инвариант: факты должны переживать сжатие истории, иначе модель
 # ищет заново (подтверждено на реальных сессиях, A5/A7).
 _WORK_STATE_RULE = """\
 ## Structured memory (правило для всех режимов)
 
-После значимых шагов в ACT и AUDIT — нашёл причину проблемы, сделал
-правку, прогнал тесты или закрыл секцию аудита — вызывай
+После значимых шагов в ACT — нашёл причину проблемы, сделал
+правку или прогнал тесты — вызывай
 `update_work_state`, чтобы сохранить результат в `findings`/`done`.
 Иначе при сжатии истории (compress) эти факты потеряются, и ты будешь
 искать заново.
@@ -71,9 +70,6 @@ _WORK_STATE_RULE = """\
 Не вызывай `update_work_state` повторно, чтобы переформулировать или
 дополнить только что записанный факт; обновляй его, лишь если появились
 новые сведения или изменился статус.
-
-В AUDIT — особо жёстко; после КАЖДОГО turn: «не батчи на конец аудита».
-Единое правило и порядок пачек — в `audit_standard.md`.
 
 В PLAN — короткие исследовательские запросы не требуют записи `todo`.
 Используй `update_work_state` только если нужно сохранить существенный план
@@ -119,12 +115,9 @@ def system_prompt(
 ) -> str:
     """Собрать СТАБИЛЬНЫЙ system prompt для главного агента.
 
-    Единый принцип: PLAN/ACT/AUDIT получают _WORK_STATE_RULE (structured
-    memory — инвариант, факты должны переживать compress). Специфика режима —
-    в его SYSTEM_* / audit_standard.md, не здесь.
+    PLAN и ACT используют общее правило structured memory.
 
-    Каждый режим получает проектный контекст и общий workflow. Контракт
-    режима остаётся в SYSTEM_* или специальном стандарте.
+    Каждый режим получает проектный контекст и общий workflow.
 
     Внутрь НЕ входят волатильные блоки [WORK_STATE] и [ПРОЧИТАННЫЕ ФАЙЛЫ]:
     они меняются почти каждую итерацию, а system — это начало запроса.
@@ -132,15 +125,20 @@ def system_prompt(
     Их отдаёт volatile_block() и loop добавляет в хвост запроса.
 
     audit_scopes — B11.3: относительные пути из --scope/--scope-file.
-    Только для AUDIT: встраивается блок «Область аудита» в audit_standard.
+    Legacy-параметр со списком относительных путей workspace.
     """
-    if mode == Mode.AUDIT:
-        from agent_coder.agent.audit_prompt import build_audit_prompt
+    template = SYSTEM_PLAN if mode == Mode.PLAN else SYSTEM_ACT
+    base = template.format(workspace=workspace)
 
-        base = build_audit_prompt(workspace=workspace, scopes=audit_scopes)
-    else:
-        template = SYSTEM_PLAN if mode == Mode.PLAN else SYSTEM_ACT
-        base = template.format(workspace=workspace)
+    if audit_scopes:
+        scope_lines = "\n".join(f"- `{scope}`" for scope in audit_scopes)
+        base += (
+            "\n\n## Ограниченная область файлов\n"
+            "Работай только с перечисленными относительными путями внутри "
+            "workspace. Фактический доступ дополнительно ограничен "
+            "проверками инструментов.\n"
+            f"{scope_lines}"
+        )
 
     base = base + "\n\n" + _WORK_STATE_RULE
     return _with_rules(base, workspace)

@@ -144,7 +144,7 @@ remote-helper'ов, с точным учётом стоимости каждой
 
 | Команда | Действие |
 |---|---|
-| `/plan`, `/act`, `/audit` | Сменить режим |
+| `/plan`, `/act` | Сменить режим |
 | `/cost` | Стоимость и число запросов |
 | `/session` | Информация о текущей сессии |
 | `/sessions` | Список сессий (до 20, свежие сверху) |
@@ -154,8 +154,6 @@ remote-helper'ов, с точным учётом стоимости каждой
 | `/clear` | Очистить историю (стоимость сохраняется) |
 | `/model` | Выбрать модель |
 | `/reasoning` | Уровень reasoning |
-| `/verify [model]` | Проверить findings аудита на модели-фильтре |
-| `/patch [model]` | Починить confirmed findings (дефолт deepseek) |
 | `/help`, `/exit`, `/quit`, `/q` | Справка / выход |
 
 ## Режимы
@@ -164,13 +162,12 @@ remote-helper'ов, с точным учётом стоимости каждой
 |---|---|---|
 | `plan` | read-only инструменты + whitelist-команды | `MAX_ITERATIONS_PLAN` (100) |
 | `act` | всё: запись, правки, любые команды, git-коммит | `MAX_ITERATIONS_ACT` (200) |
-| `audit` | как `plan`, но с промптом строгого аудитора; в Telegram — Markdown-отчёт | `MAX_ITERATIONS_AUDIT` (200) |
 
-По умолчанию — `act`. В `plan`/`audit` попытки изменить файлы
+По умолчанию — `act`. В `plan` попытки изменить файлы
 отбиваются на уровне реестра инструментов.
 
-**История сообщений при смене режима:**
-- Любой переход между `plan`/`act`/`audit` — история **очищается**
+**История сообщений при смене режима** сохраняется при переходах
+между `plan` и `act`.
 
 ### Правила workspace (AGENTS.md)
 
@@ -362,9 +359,6 @@ Haiku как победителя и DeepSeek Flash как fallback.
 | `MAX_HISTORY_TOKENS` | `90000` | Порог по умолчанию; используется, если для модели нет override |
 | `MODEL_HISTORY_TOKEN_LIMITS` | curated-набор (см. `.env.example`) | Необязательные overrides `model_id=tokens,...`. Явный override — готовое решение и не зажимается через `60% context`; для модели без override порог = `min(60% context, MAX_HISTORY_TOKENS)`, для неизвестной — `MAX_HISTORY_TOKENS`. Пустое значение = `MAX_HISTORY_TOKENS` для всех. Модель должна быть в `MODEL_IDS` |
 | `SUMMARY_MODEL` | `openai/gpt-6-luna` | Модель для резюме старых сообщений |
-| `VERIFY_MODEL_ID` | `anthropic/claude-haiku-5.5` | Модель для `/verify` |
-| `PATCH_MODEL_ID` | `deepseek/deepseek-v4.1-flash-1017` | Модель для `/patch` |
-| `MAX_COST_VERIFY` | `50.0` | Отдельный бюджет verify, ₽ |
 | `SESSION_RETENTION_DAYS` | `30` | Удаление сессий без активности (вместе с файлами), дней |
 | `MEDIA_RETENTION_DAYS` | `30` | Retention медиа-вложений, дней |
 
@@ -377,7 +371,6 @@ Haiku как победителя и DeepSeek Flash как fallback.
 | `MAX_ITERATIONS` | `200` | Fallback-лимит |
 | `MAX_ITERATIONS_PLAN` | `100` | Plan |
 | `MAX_ITERATIONS_ACT` | `200` | Act |
-| `MAX_ITERATIONS_AUDIT` | `200` | Audit |
 | `MAX_COST_PER_TASK` | `200.0` | Максимальные расходы на одну задачу, ₽ |
 | `MAX_COST_PER_SESSION` | `300.0` | Максимальные расходы на сессию, ₽ |
 | `LOG_LEVEL` | `INFO` | Зарезервировано |
@@ -405,7 +398,6 @@ Haiku как победителя и DeepSeek Flash как fallback.
 | `CACHE_GUARD_MIN_INPUT` | `20000` | Защита кеша: проверяются только запросы с input ≥ N токенов |
 | `CACHE_GUARD_RATIO` | `0.5` | Защита кеша: «плохой» запрос, если cache_read < RATIO × input предыдущего |
 | `CACHE_GUARD_STREAK` | `2` | Защита кеша: стоп после N плохих запросов подряд |
-| `PATCH_REASONING_EFFORT` | `low` | Reasoning-уровень для `/patch` (экономия токенов) |
 | `SESSIONS_DIR` | `<base>/sessions` | Каталог сессий (state, история, медиа) |
 | `WORK_STATE_DEDUP` | `1` | Дедуп findings по «файл:строка» в work-state (0 — выкл) |
 
@@ -418,7 +410,7 @@ Haiku как победителя и DeepSeek Flash как fallback.
 
 **Команды:** `/start`, `/help`, `/projects`, `/new <name>`, `/clone <url>`,
 `/ghnew <name>`, `/migrate <name>`, `/sessions`, `/current`, `/history`,
-`/delete [id]`, `/model`, `/reasoning`, `/mode plan|act|audit`,
+`/delete [id]`, `/model`, `/reasoning`, `/mode plan|act`,
 `/cost`, `/balance`, `/server`, `/audit`, `/cancel`, `/yolo [on|off]`.
 
 > `/new <name>` создаёт проект **по стандарту** (scaffold: pyproject,
@@ -466,7 +458,7 @@ LLM — бесплатно, сгруппированы по категориям
 | Сессии (история, стоимость, настройки) | `sessions/<id>.json` |
 | Индекс метаданных | `sessions/index.json` |
 | Медиа-вложения | `sessions/media/<id>/` |
-| Audit-отчёты (Markdown) | `sessions/audits/` |
+| Старые audit-отчёты (не удаляются автоматически) | `sessions/audits/` |
 | Экспорт истории | `sessions/history/` |
 | Активная сессия Telegram | `sessions/telegram_state.json` |
 | `.env` | корень репозитория |
@@ -489,14 +481,13 @@ ID сессии — 8 hex-символов.
     ├── github_api.py        # create_repo, whoami (через httpx)
     ├── log_safety.py        # маскирование секретов
     ├── shell_runner.py      # единый subprocess с таймаутом и killpg
-    ├── audit_ops.py         # read-only проверки проекта
     ├── server_ops.py        # read-only команды диагностики
     ├── agent/
     │   ├── loop.py          # агентный цикл
     │   ├── session.py       # история, стоимость, save/load
     │   ├── session_index.py # sidecar-индекс
     │   ├── compression.py   # сжатие истории
-    │   └── prompts.py       # системные промпты (PLAN/ACT/AUDIT)
+    │   └── prompts.py       # системные промпты (PLAN/ACT)
     ├── llm/
     │   ├── client.py        # AsyncOpenAI + retry
     │   └── types.py         # Usage, ToolCall, format_cost

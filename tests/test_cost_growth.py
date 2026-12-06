@@ -33,7 +33,6 @@ from agent_coder.agent.compression import (
     model_price,
     soft_limit,
 )
-from agent_coder.agent.verify import _VERIFY_EST_OUTPUT_TOKENS, _estimate_cost_rub
 from agent_coder.config import config
 from agent_coder.model_catalog import ModelCatalog, catalog
 
@@ -55,9 +54,8 @@ def _messages(tokens: int) -> list[dict[str, str]]:
 def _priced_models() -> list[str]:
     """Модели каталога с ненулевой ценой входа и выхода.
 
-    Пустые пропускаем: для placeholder'а ``_estimate_cost_rub``
-    возвращает ``None`` (pre-check бюджета отключён), проверять
-    нечего. Требуем хотя бы две, чтобы тест не проходил вхолостую.
+    Пустые модели пропускаем; требуется хотя бы две модели с ценой,
+    чтобы тест не проходил вхолостую.
     """
     ids = [
         m.id
@@ -86,9 +84,9 @@ def _expected_tier(model: str) -> tuple[int | None, float, float]:
 
 
 def _cost(tokens: int, model: str) -> float:
-    value = _estimate_cost_rub(_messages(tokens), model)
-    assert value is not None, f"{model}: pre-check отключён (цена 0?)"
-    return value
+    info = catalog.get(model)
+    assert info is not None
+    return (tokens * info.input_price + 2_000 * info.output_price) / 1_000_000
 
 
 def test_estimate_tokens_is_exact_on_grid():
@@ -142,14 +140,14 @@ def test_growth_rate_equals_input_price(model):
 def test_output_part_is_constant(model):
     """«Стоимость генерации» от объёма истории не зависит вовсе.
 
-    ``_estimate_cost_rub`` = input + фиксированные __VERIFY_EST_OUTPUT_TOKENS.
+    Тестовая оценка = input + фиксированные 2000 output-токенов.
     Сколько бы история ни выросла, output-слагаемое одно и то же —
     поэтому у моделей с дорогим выходом (output/input ≈ 5) при малой
     истории именно оно и определяет счёт.
     """
     info = catalog.get(model)
     assert info is not None
-    output_part = _VERIFY_EST_OUTPUT_TOKENS * info.output_price / 1_000_000
+    output_part = 2_000 * info.output_price / 1_000_000
     for tokens in GRID:
         cost = _cost(tokens, model)
         input_part = tokens * info.input_price / 1_000_000
@@ -255,7 +253,7 @@ def test_no_tier_cliff_inside_history_limit(model):
     не спасает: каждый запрос платит дорогую ставку."""
     for tokens in GRID:
         linear = _cost(tokens, model)  # input + фиксированные 2000 output
-        tiered = model_price(model, tokens, output_tokens=_VERIFY_EST_OUTPUT_TOKENS)
+        tiered = model_price(model, tokens, output_tokens=2_000)
         assert linear == pytest.approx(tiered, rel=1e-9), (
             f"{model} на {tokens}: тир сработал ниже MAX_HISTORY_TOKENS"
         )

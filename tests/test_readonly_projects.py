@@ -79,7 +79,7 @@ async def test_readonly_project_is_rejected_in_scoped_audit(projects):
     main, peer = projects
     ctx = ToolContext(
         workspace=str(main),
-        mode=Mode.AUDIT,
+        mode=Mode.PLAN,
         audit_scopes=["src/"],
         readonly_projects={"peer": str(peer)},
     )
