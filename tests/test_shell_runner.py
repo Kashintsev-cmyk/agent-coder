@@ -110,3 +110,17 @@ async def test_kills_process_group_on_timeout():
     # Спавним дочерний процесс и вешаем родителя — killpg должен убить оба
     r = await run_shell("sleep 100 & sleep 100", timeout=1)
     assert r.timed_out
+
+
+
+@pytest.mark.asyncio
+async def test_timeout_preserves_output_written_before_timeout():
+    r = await run_shell("printf before-timeout; sleep 10", timeout=0.2)
+    assert r.timed_out
+    assert "before-timeout" in r.stdout
+
+
+@pytest.mark.asyncio
+async def test_preserves_trailing_whitespace():
+    r = await run_shell("printf 'tail  \\n'", timeout=5, max_bytes=0)
+    assert r.stdout == "tail  \n"

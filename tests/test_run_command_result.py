@@ -56,3 +56,51 @@ async def test_successful_mutating_command_effect_is_unverified(monkeypatch, tmp
 
     assert result.status == ToolStatus.SUCCESS_EFFECT_UNKNOWN
     assert result.exit_code == 0
+
+
+
+@pytest.mark.asyncio
+async def test_timeout_preserves_partial_stdout_and_stderr(monkeypatch, tmp_path):
+    async def fake_run_shell(*args, **kwargs):
+        return ShellResult(
+            returncode=-1,
+            stdout="partial stdout",
+            stderr="partial stderr",
+            timed_out=True,
+            error="таймаут",
+        )
+
+    monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
+    result = await run_command._execute(
+        {"command": "long-running-command"},
+        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+    )
+
+    assert result.status == ToolStatus.ERROR
+    assert "таймаут" in result.output
+    assert "partial stdout" in result.output
+    assert "partial stderr" in result.output
+
+
+@pytest.mark.asyncio
+async def test_truncated_output_is_explicit_and_discourages_identical_rerun(
+    monkeypatch, tmp_path
+):
+    async def fake_run_shell(*args, **kwargs):
+        assert kwargs["max_bytes"] == run_command.MAX_OUTPUT
+        return ShellResult(
+            returncode=0,
+            stdout="captured output",
+            stderr="",
+            stdout_truncated=True,
+        )
+
+    monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
+    result = await run_command._execute(
+        {"command": "large-command"},
+        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+    )
+
+    assert "ВЫВОД ОБРЕЗАН" in result.output
+    assert "сузь выборку" in result.output
+    assert "Не повторяй ту же команду без изменений" in result.output

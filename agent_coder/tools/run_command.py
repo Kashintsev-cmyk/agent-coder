@@ -789,26 +789,29 @@ async def _execute(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResul
         max_bytes=MAX_OUTPUT,
         mask=True,
     )
-    if result.timed_out:
-        return ToolExecutionResult(
-            f"Команда прервана по таймауту ({TIMEOUT_SEC}с)",
-            ToolStatus.ERROR,
-            exit_code=result.returncode,
-        )
-    if result.error:
+    if result.error and not result.timed_out:
         return ToolExecutionResult(
             f"Ошибка запуска: {result.error}",
             ToolStatus.ERROR,
             exit_code=result.returncode,
         )
 
-    parts = [f"$ {command}", f"exit code: {result.returncode}"]
-    if result.stdout.strip():
-        parts.append(f"--- stdout ---\\n{result.stdout}")
-    if result.stderr.strip():
-        parts.append(f"--- stderr ---\\n{result.stderr}")
+    parts = [f"$ {command}"]
+    if result.timed_out:
+        parts.append(f"Команда прервана по таймауту ({TIMEOUT_SEC}с)")
+    else:
+        parts.append(f"exit code: {result.returncode}")
+    if result.stdout:
+        parts.extend(["--- stdout ---", result.stdout])
+    if result.stderr:
+        parts.extend(["--- stderr ---", result.stderr])
+    if result.stdout_truncated or result.stderr_truncated:
+        parts.append(
+            f"⚠️ ВЫВОД ОБРЕЗАН: лимит захвата — {MAX_OUTPUT} байт на поток. "
+            "Не повторяй ту же команду без изменений; сузь выборку."
+        )
 
-    if result.returncode != 0:
+    if result.timed_out or result.returncode != 0:
         status = ToolStatus.ERROR
     elif _is_safe_command({"command": command}):
         status = ToolStatus.SUCCESS_NO_CHANGE
@@ -816,7 +819,7 @@ async def _execute(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResul
         status = ToolStatus.SUCCESS_EFFECT_UNKNOWN
 
     return ToolExecutionResult(
-        output="\\n".join(parts),
+        output="\n".join(parts),
         status=status,
         exit_code=result.returncode,
     )

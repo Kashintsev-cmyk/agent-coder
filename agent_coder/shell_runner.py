@@ -59,6 +59,8 @@ class ShellResult:
     stderr: str
     timed_out: bool = False
     error: str = ""
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
 
     @property
     def output(self) -> str:
@@ -103,37 +105,50 @@ async def run_shell(
         logger.warning("run_shell: не удалось запустить процесс: %s", e)
         return ShellResult(returncode=-1, stdout="", stderr="", error=str(e))
 
+    communicate = asyncio.create_task(proc.communicate())
+    timed_out = False
     try:
         stdout_b, stderr_b = await asyncio.wait_for(
-            proc.communicate(),
+            asyncio.shield(communicate),
             timeout=timeout,
         )
     except TimeoutError:
+        timed_out = True
         _kill_proc_tree(proc, use_group=start_new_session)
+        # Дочитываем pipe после завершения процесса: сохраняем вывод,
+        # который команда успела выдать до таймаута.
         with suppress(Exception):
-            await proc.wait()
-        return ShellResult(
-            returncode=-1,
-            stdout="",
-            stderr="",
-            timed_out=True,
-            error=f"таймаут {timeout:.0f}с",
-        )
+            stdout_b, stderr_b = await communicate
+        if "stdout_b" not in locals():
+            stdout_b, stderr_b = b"", b""
 
     stdout = stdout_b.decode("utf-8", errors="replace")
     stderr = stderr_b.decode("utf-8", errors="replace")
     if mask:
         stdout = mask_secrets(stdout)
         stderr = mask_secrets(stderr)
-    if max_bytes > 0 and len(stdout_b) > max_bytes:
-        stdout = stdout[:max_bytes] + f"\n... (обрезано, всего {len(stdout_b)} байт)"
-    if max_bytes > 0 and len(stderr_b) > max_bytes:
-        stderr = stderr[:max_bytes] + f"\n... (обрезано, всего {len(stderr_b)} байт)"
+
+    stdout_bytes = stdout.encode("utf-8")
+    stderr_bytes = stderr.encode("utf-8")
+    stdout_truncated = max_bytes > 0 and len(stdout_bytes) > max_bytes
+    stderr_truncated = max_bytes > 0 and len(stderr_bytes) > max_bytes
+    if stdout_truncated:
+        stdout = stdout_bytes[:max_bytes].decode("utf-8", errors="ignore")
+        stdout += f"\n... (обрезано, захват {len(stdout_b)} байт)"
+    if stderr_truncated:
+        stderr = stderr_bytes[:max_bytes].decode("utf-8", errors="ignore")
+        stderr += f"\n... (обрезано, захват {len(stderr_b)} байт)"
 
     return ShellResult(
-        returncode=proc.returncode if proc.returncode is not None else 0,
-        stdout=stdout.rstrip(),
-        stderr=stderr.rstrip(),
+        returncode=-1 if timed_out else (
+            proc.returncode if proc.returncode is not None else 0
+        ),
+        stdout=stdout,
+        stderr=stderr,
+        stdout_truncated=stdout_truncated,
+        stderr_truncated=stderr_truncated,
+        timed_out=timed_out,
+        error=f"таймаут {timeout:.0f}с" if timed_out else "",
     )
 
 

@@ -20,7 +20,7 @@ from typing import Any
 
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 
-from agent_coder.agent import compression, history_archive, tool_extract
+from agent_coder.agent import compression, history_archive
 from agent_coder.agent.cache_guard import CacheGuard
 from agent_coder.agent.prompts import system_prompt, volatile_block
 from agent_coder.agent.session import Session
@@ -1165,27 +1165,18 @@ class AgentLoop:
         return outcome
 
     def _append_tool_result(self, tc: ToolCall, result: str) -> None:
-        """Полный результат — в архив, extracted — в messages, затем save.
+        """Сохранить полный результат инструмента в архиве и истории сессии.
 
-        Полный текст уходит в history_archive (его ищет search_history),
-        чтобы модель могла достать детали. В session.messages кладём
-        детерминированно сжатую версию (см. tool_extract).
+        Не сжимаем результат перед следующим запросом модели: сокращение
+        могло скрыть нужные данные. Ограничения захвата и контекста
+        обрабатываются отдельно и должны явно сообщать об усечении.
 
         save() внутри — чтобы error-path (tool is None, not allowed,
         rejected) тоже фиксировался на диске, а не только success.
         """
         full_msg = {"role": "tool", "tool_call_id": tc.id, "content": result}
         history_archive.append_messages(self.session.id, [full_msg])
-        extracted = tool_extract.extract(
-            tc.name, tc.arguments, result, tool_extract.DEFAULT_MAX_CHARS
-        )
-        self.session.add_message(
-            {
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": extracted,
-            }
-        )
+        self.session.add_message(full_msg)
         self.session.save()
 
     async def _emit_reasoning(self, msg: Any) -> None:
