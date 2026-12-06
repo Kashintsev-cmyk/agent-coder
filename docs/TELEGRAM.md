@@ -46,20 +46,15 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 | `/delete [id]` | Удалить сессию |
 | `/model` | Выбрать модель (кнопки) |
 | `/reasoning` | Уровень reasoning (модели с support) |
-| `/mode plan\|act\|audit` | Сменить режим |
-| `/verify [model]` | Верифицировать findings аудита (дефолт glm-5.3, LLM) |
-| `/patch [model]` | Починить confirmed findings (дефолт deepseek, LLM) |
+| `/mode plan\|act` | Сменить режим |
 | `/cost` | Стоимость и число запросов сессии |
 | `/balance` | Баланс RouterAI |
 
-### Диагностика и аудит (без LLM)
+### Диагностика сервера
 
 | Команда | Действие |
 |---|---|
 | `/server` | Read-only команды сервера, сгруппированы |
-| `/audit` | Аудит проекта: read-only, свой набор op'ов |
-
-`/server` и `/audit` выполняются **напрямую**, минуя LLM — бесплатно.
 
 ### Миграция
 
@@ -88,7 +83,6 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 |---|---|---|
 | `plan` | read-only + safe `run_command` | планирование |
 | `act` | все инструменты | правки, коммиты |
-| `audit` | read-only, промпт аудитора, `run_command` ограничен `--scope`, Markdown-отчёт | аудит проекта |
 
 ## Approval
 

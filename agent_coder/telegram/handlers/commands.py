@@ -38,7 +38,6 @@ from .project_utils import (
     _workspace_allowed,
 )
 from .shared import (
-    _audit_reasoning_warning,
     _fmt_cost,
     _get_active_session,
     _list_projects,
@@ -91,16 +90,13 @@ async def cmd_start(message: Message) -> None:
         "⚙️ <b>Настройки сессии:</b>\n"
         "  /model — выбрать модель\n"
         "  /reasoning — уровень thinking\n"
-        "  /mode plan | act | audit — режим\n"
+        "  /mode plan | act — режим\n"
         "  /yolo [on|off] — без подтверждений (⚡ осторожно)\n"
         "\n"
         "💰 <b>Информация:</b>\n"
         "  /cost — стоимость сессии\n"
         "  /balance — баланс RouterAI\n"
         "  /server — диагностика сервера\n"
-        "  /audit — аудит проекта\n"
-        "  /verify [model] — проверить findings аудита (haiku-5.5, дешёво)\n"
-        "  /patch [model] — починить confirmed findings (deepseek, дёшево)\n"
         "  /history — история сессии\n"
         "  /delete — удалить сессию\n"
         "\n"
@@ -357,15 +353,13 @@ async def cmd_mode(message: Message) -> None:
     valid = {
         "plan": Mode.PLAN,
         "act": Mode.ACT,
-        "audit": Mode.AUDIT,
     }
     if len(parts) < 2 or parts[1].strip() not in valid:
         await message.answer(
             f"Текущий режим: <b>{session.mode.value}</b>\n\n"
-            f"Сменить: /mode plan | /mode act | /mode audit\n\n"
+            f"Сменить: /mode plan | /mode act\n\n"
             f"• <b>plan</b> — планирование (только чтение)\n"
-            f"• <b>act</b> — работа с кодом (правки, команды)\n"
-            f"• <b>audit</b> — строгий аудит (только отчёт)",
+            f"• <b>act</b> — работа с кодом (правки, команды)\n",
             parse_mode="HTML",
         )
         return
@@ -377,9 +371,8 @@ async def cmd_mode(message: Message) -> None:
         session.mode = new_mode
         _apply_recommended_model(session)
         session.save()
-    extra = _audit_reasoning_warning(session) if new_mode == Mode.AUDIT else ""
     await message.answer(
-        f"Режим: <b>{new_mode.value}</b>{extra}",
+        f"Режим: <b>{new_mode.value}</b>",
         parse_mode="HTML",
     )
 
@@ -616,7 +609,6 @@ async def cb_mode(query: CallbackQuery) -> None:
     mode_map = {
         "plan": Mode.PLAN,
         "act": Mode.ACT,
-        "audit": Mode.AUDIT,
     }
     new_mode = mode_map.get(mode_str)
     if new_mode is None:
@@ -627,9 +619,8 @@ async def cb_mode(query: CallbackQuery) -> None:
         session.mode = new_mode
         _apply_recommended_model(session)
         session.save()
-    extra = _audit_reasoning_warning(session) if new_mode == Mode.AUDIT else ""
     await query.message.edit_text(
-        f"Режим: <b>{new_mode.value}</b>{extra}\n{_session_summary(session)}",
+        f"Режим: <b>{new_mode.value}</b>\n{_session_summary(session)}",
         reply_markup=keyboards.session_menu_keyboard(session),
         parse_mode="HTML",
     )

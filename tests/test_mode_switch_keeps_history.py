@@ -49,11 +49,11 @@ async def test_mode_command_keeps_messages(monkeypatch: pytest.MonkeyPatch) -> N
     s = _session_with_history(Mode.ACT)
     monkeypatch.setattr(commands, "_get_active_session", lambda chat_id: s)
 
-    await commands.cmd_mode(_msg("/mode audit"))
+    await commands.cmd_mode(_msg("/mode plan"))
 
     reloaded = Session.load(s.id)
     assert reloaded is not None
-    assert reloaded.mode == Mode.AUDIT
+    assert reloaded.mode == Mode.PLAN
     assert len(reloaded.messages) == 3
 
 

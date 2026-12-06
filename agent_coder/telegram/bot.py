@@ -27,9 +27,6 @@ logger = logging.getLogger(__name__)
 BOT_COMMANDS = [
     BotCommand(command="start", description="🏠 Главное меню"),
     BotCommand(command="server", description="🖥 Диагностика сервера"),
-    BotCommand(command="audit", description="🔒 Аудит проекта"),
-    BotCommand(command="verify", description="🔍 Проверить findings аудита"),
-    BotCommand(command="patch", description="🔧 Починить confirmed findings"),
     BotCommand(command="balance", description="💳 Баланс RouterAI"),
     BotCommand(command="new", description="➕ Новый проект"),
     BotCommand(command="ghnew", description="🐙 Проект на GitHub + push"),
@@ -41,7 +38,7 @@ BOT_COMMANDS = [
     BotCommand(command="delete", description="🗑 Удалить сессию"),
     BotCommand(command="model", description="🧠 Выбрать модель"),
     BotCommand(command="reasoning", description="💭 Уровень reasoning"),
-    BotCommand(command="mode", description="🔄 Plan / Act / Audit"),
+    BotCommand(command="mode", description="🔄 Plan / Act"),
     BotCommand(command="yolo", description="⚡ Без подтверждений (вкл/выкл)"),
     BotCommand(command="cost", description="💰 Стоимость сессии"),
     BotCommand(command="projects", description="📂 Проекты"),

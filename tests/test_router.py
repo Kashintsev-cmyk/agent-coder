@@ -110,12 +110,16 @@ def test_max_input_tokens_respects_provider_prompt_limit(monkeypatch, fresh_rout
     info = catalog.get(model_id)
     assert info is not None
 
-    capped = replace(info, context=1_050_000, max_prompt_tokens=500_000)
+    capped = replace(
+        info, context=1_050_000, endpoint_context_length=0, max_prompt_tokens=500_000
+    )
     monkeypatch.setattr(catalog, "get", lambda mid: capped)
     assert fresh_router.max_input_tokens(model_id) == 500_000
 
     # Провайдерский лимит шире context*fill_ratio → действует context-правило.
-    high = replace(info, context=1_050_000, max_prompt_tokens=922_000)
+    high = replace(
+        info, context=1_050_000, endpoint_context_length=0, max_prompt_tokens=922_000
+    )
     monkeypatch.setattr(catalog, "get", lambda mid: high)
     assert fresh_router.max_input_tokens(model_id) == int(
         1_050_000 * config.CONTEXT_FILL_RATIO
@@ -131,7 +135,9 @@ def test_max_input_tokens_ignores_unknown_prompt_limit(monkeypatch, fresh_router
     model_id = config.MODEL_IDS[0]
     info = catalog.get(model_id)
     assert info is not None
-    unknown = replace(info, context=1_000_000, max_prompt_tokens=0)
+    unknown = replace(
+        info, context=1_000_000, endpoint_context_length=0, max_prompt_tokens=0
+    )
     monkeypatch.setattr(catalog, "get", lambda mid: unknown)
     assert fresh_router.max_input_tokens(model_id) == int(
         1_000_000 * config.CONTEXT_FILL_RATIO

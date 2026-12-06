@@ -38,19 +38,6 @@ def test_op_group_unknown_defaults():
     assert op_group("no-such-op") == "codetypes"
 
 
-def test_keyboards_expose_group_api():
-    """handlers.py рассчитывает на эти функции — они должны быть."""
-    from agent_coder.telegram import keyboards
-
-    assert hasattr(keyboards, "audit_menu_keyboard")
-    assert hasattr(keyboards, "audit_group_keyboard")
-    # верхний уровень — только группы (aud_grp:), не оп'ы (aud:)
-    top = keyboards.audit_menu_keyboard().inline_keyboard
-    cbs = [b.callback_data for row in top for b in row]
-    assert any(cb.startswith("aud_grp:") for cb in cbs if cb)
-    assert not any(cb.startswith("aud:") for cb in cbs if cb)
-
-
 def test_server_keyboards_expose_group_api():
     """Симметрично для /server."""
     from agent_coder.telegram import keyboards
