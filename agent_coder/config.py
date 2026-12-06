@@ -312,7 +312,7 @@ class Config:
     # Каталог с шаблонами оформления проекта (pyproject-snippet.toml,
     # ci-template.yml, requirements-dev-base.in, .gitignore-base).
     MAX_ITERATIONS: int = int(os.getenv("MAX_ITERATIONS", "200"))
-    MAX_ITERATIONS_PLAN: int = int(os.getenv("MAX_ITERATIONS_PLAN", "100"))
+    MAX_ITERATIONS_PLAN: int = int(os.getenv("MAX_ITERATIONS_PLAN", "200"))
     MAX_ITERATIONS_ACT: int = int(os.getenv("MAX_ITERATIONS_ACT", "200"))
 
     # Авто-продолжение: сколько раз бот сам шлёт "продолжи", если агент
