@@ -533,19 +533,6 @@ async def _run_task(
                 or bool(getattr(result, "successful_checks", 0))
             )
             if not has_progress:
-                try:
-                    await bot.send_message(
-                        chat_id,
-                        "⏸ Лимит итераций достигнут, но в последней волне "
-                        "не обнаружено изменений файлов, новых фактов или "
-                        "успешных проверок. Автопродолжение остановлено; "
-                        "при необходимости продолжи вручную.",
-                        reply_markup=keyboards.continue_keyboard(
-                            session.id, str(session.task_state.get("id", ""))
-                        ),
-                    )
-                except Exception as e:
-                    logger.warning("no-progress continue message failed: %s", e)
                 return
 
             # Лимит достигнут, но автопродолжений ещё есть

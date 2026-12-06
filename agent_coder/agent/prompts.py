@@ -184,3 +184,10 @@ def volatile_block(
 
     state = getattr(work_state, "_state", None) if work_state is not None else None
     return render_prompt_context(state, read_paths, mode=mode)
+
+# Добавляем правила для V2.0
+PHASE_RULES = """
+- PLANNING: Составь подробный план действий. НЕ меняй файлы. Жди подтверждения.
+- EXECUTING: Выполняй изменения, используя доступные инструменты (write_file, edit_file).
+- VERIFYING: Запусти тесты/линтеры через run_checks. Если есть ошибки — исправь. Если нет — сообщи о готовности.
+"""

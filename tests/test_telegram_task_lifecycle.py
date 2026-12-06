@@ -191,7 +191,7 @@ async def test_auto_continue_stops_when_wave_has_no_progress(monkeypatch) -> Non
 
     assert calls == [("initial request", False)]
     assert "auto_continue" not in session.task_state
-    assert any("не обнаружено изменений файлов" in text for _, text, _ in bot.messages)
+    assert not any("не обнаружено изменений файлов" in text for _, text, _ in bot.messages)
 
 
 @pytest.mark.asyncio

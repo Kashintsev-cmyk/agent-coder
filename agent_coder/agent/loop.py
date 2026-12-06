@@ -1205,6 +1205,9 @@ class AgentLoop:
         return WorkStateHandle(self.session.work_state)
 
     def _refresh_system_prompt(self) -> None:
+        # V2.0: Добавляем фазу в контекст
+        # V2.0: Добавляем фазу в контекст
+        self.system_prompt += f"\n\nCURRENT_PHASE: {self.session.task_state.get("phase", "PLANNING")}"
         # Legacy audit_scopes может ограничивать область workspace; [] → None.
         scopes = getattr(self.session, "audit_scopes", None) or None
         # Стабильный system зависит только от режима, workspace и scopes.
