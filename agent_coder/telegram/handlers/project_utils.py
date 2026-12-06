@@ -93,12 +93,12 @@ async def _create_session(
     message: Message,
     path_str: str,
     *,
-    mode: Mode = Mode.ACT,
+    mode: Mode = Mode.PLAN,
     title: str | None = None,
 ) -> None:
     """Создать сессию в указанной директории.
 
-    mode — режим сессии (по умолчанию ACT).
+    mode — legacy-параметр; новые сессии всегда используют PLAN.
     title — заголовок (по умолчанию "Новая сессия в <dir>").
     """
     workspace = Path(path_str).resolve()

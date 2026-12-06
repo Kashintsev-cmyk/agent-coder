@@ -311,13 +311,17 @@ class Config:
     )
     # Каталог с шаблонами оформления проекта (pyproject-snippet.toml,
     # ci-template.yml, requirements-dev-base.in, .gitignore-base).
-    MAX_ITERATIONS: int = int(os.getenv("MAX_ITERATIONS", "200"))
-    MAX_ITERATIONS_PLAN: int = int(os.getenv("MAX_ITERATIONS_PLAN", "200"))
-    MAX_ITERATIONS_ACT: int = int(os.getenv("MAX_ITERATIONS_ACT", "200"))
+    # Единый лимит. Старые env-переменные используются только как fallback.
+    MAX_ITERATIONS: int = int(
+        os.getenv(
+            "MAX_ITERATIONS",
+            os.getenv("MAX_ITERATIONS_PLAN", os.getenv("MAX_ITERATIONS_ACT", "200")),
+        )
+    )
 
     # Авто-продолжение: сколько раз бот сам шлёт "продолжи", если агент
     # остановился на лимите, но задача не завершена.
-    MAX_AUTO_CONTINUE: int = int(os.getenv("MAX_AUTO_CONTINUE", "3"))
+    MAX_AUTO_CONTINUE: int = int(os.getenv("MAX_AUTO_CONTINUE", "0"))
 
     # Watchdog: если столько tool-результатов подряд начинаются с "Ошибка" —
     # останавливаемся, чтобы не зациклиться и не сжечь баланс.
@@ -331,10 +335,13 @@ class Config:
     # Watchdog прогресса: сколько итераций подряд без изменения work_state
     # и без успешной мутации (write_file/edit_file/git_commit) считать «залип».
     MAX_ITERATIONS_NO_PROGRESS: int = int(os.getenv("MAX_ITERATIONS_NO_PROGRESS", "10"))
-    # ACT разрешает исследование проекта, но ограничивает последовательные
-    # read-only итерации, чтобы новые пути не маскировали отсутствие выполнения.
-    MAX_READ_ONLY_ITERATIONS_ACT: int = int(
-        os.getenv("MAX_READ_ONLY_ITERATIONS_ACT", "20")
+    # Ограничивает последовательные read-only итерации рабочего режима:
+    # новые пути не должны маскировать отсутствие выполнения.
+    MAX_READ_ONLY_ITERATIONS: int = int(
+        os.getenv(
+            "MAX_READ_ONLY_ITERATIONS",
+            os.getenv("MAX_READ_ONLY_ITERATIONS_ACT", "20"),
+        )
     )
     # Детектор повторов: столько одинаковых подряд ответов tool_calls останавливают цикл.
     MAX_IDENTICAL_CALLS: int = int(os.getenv("MAX_IDENTICAL_CALLS", "3"))

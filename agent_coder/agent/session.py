@@ -311,9 +311,9 @@ class Session:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Session:
         data = dict(data)
-        # Удалённые режимы legacy-сессий мигрируют в PLAN.
+        # Все сессии используют единый рабочий режим PLAN.
         _raw_mode = data.get("mode", "act")
-        if _raw_mode in ("chat", "audit"):
+        if _raw_mode in ("chat", "audit", "act"):
             _raw_mode = "plan"
         data["mode"] = Mode(_raw_mode)
         data["total_usage"] = Usage(**data["total_usage"])
@@ -375,12 +375,12 @@ class Session:
         Используется в list_all()/latest() — для UI-списков, где messages
         не нужны. Для полноценной работы нужен Session.load(id).
         """
-        # Облегчённая загрузка старых сессий использует ту же миграцию.
-        raw_mode = "plan" if meta.mode in ("chat", "audit") else meta.mode
+        # Облегчённая загрузка использует ту же миграцию без чтения истории.
+        raw_mode = "plan" if meta.mode in ("chat", "audit", "act") else meta.mode
         try:
             mode = Mode(raw_mode)
         except ValueError:
-            mode = Mode.ACT
+            mode = Mode.PLAN
         usage = Usage(cost=float(meta.cost))
         session = cls(
             id=meta.id,

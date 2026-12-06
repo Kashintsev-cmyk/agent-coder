@@ -33,15 +33,14 @@ def parse_args() -> argparse.Namespace:
         help="Модель RouterAI (по умолчанию — config.DEFAULT_MODEL_ID). "
         "Явный --model ставит model_manual=True (роутер не перекрывает).",
     )
-    p.add_argument("--plan", action="store_true", help="Plan-режим")
+    p.add_argument("--plan", action="store_true", help="Устаревший флаг; PLAN — единственный режим")
     p.add_argument("--yolo", action="store_true", help="Без подтверждений")
     p.add_argument("--resume", metavar="ID", help="Возобновить сессию по ID")
     p.add_argument(
         "--max-iterations",
         type=int,
         default=None,
-        help="Переопределить лимит итераций (для всех режимов). "
-        "По умолчанию берётся MAX_ITERATIONS_PLAN / MAX_ITERATIONS_ACT из .env",
+        help="Переопределить общий лимит итераций",
     )
     p.add_argument("--verbose", "-v", action="store_true")
     p.add_argument("--version", action="version", version=f"agent-coder {__version__}")
@@ -151,12 +150,9 @@ async def _handle_slash(line: str, session: Session) -> bool:
         return True
     if cmd == "help":
         _print_help()
-    elif cmd == "plan":
+    elif cmd in ("plan", "act"):
         session.mode = Mode.PLAN
-        ui.print_success("Режим: plan (только чтение)")
-    elif cmd == "act":
-        session.mode = Mode.ACT
-        ui.print_success("Режим: act (можно менять)")
+        ui.print_info("PLAN — единственный режим; работа с кодом доступна.")
     elif cmd == "cost":
         ui.print_total_usage(session.total_usage, session.request_count)
     elif cmd == "session":
@@ -218,9 +214,9 @@ async def _handle_slash(line: str, session: Session) -> bool:
 
 def _print_help() -> None:
     ui.print_info(
-        "Режимы:\n"
-        "  /plan          — Plan (только чтение)\n"
-        "  /act           — Act (можно менять)\n"
+        "Режим:\n"
+        "  PLAN — единый режим исследования и правок\n"
+        "  /plan и /act — устаревшие команды-алиасы для PLAN\n"
         "\n"
         "Сессия:\n"
         "  /session       — текущая сессия\n"
@@ -321,8 +317,7 @@ def main() -> int:
         if args.max_iterations < 1:
             ui.print_error("--max-iterations должен быть >= 1")
             return 2
-        config.MAX_ITERATIONS_PLAN = args.max_iterations
-        config.MAX_ITERATIONS_ACT = args.max_iterations
+        config.MAX_ITERATIONS = args.max_iterations
 
     workspace = str(Path(args.cwd).resolve())
     if not Path(workspace).is_dir():
@@ -334,30 +329,26 @@ def main() -> int:
         if session is None:
             ui.print_error(f"Сессия не найдена: {args.resume}")
             return 2
-        if args.plan:
-            session.mode = Mode.PLAN
         ui.print_info(f"Возобновлена сессия {session.id}: {session.title}")
     elif args.continue_last:
         session = Session.latest(workspace=workspace)
         if session is None:
             ui.print_error(f"Нет сессий для {workspace}. Создаю новую.")
-            mode = Mode.PLAN if args.plan else Mode.ACT
             session = Session.new(
                 workspace=workspace,
                 model=args.model or config.DEFAULT_MODEL_ID,
                 model_manual=args.model is not None,
-                mode=mode,
+                mode=Mode.PLAN,
                 project=args.project,
             )
         else:
             ui.print_info(f"Продолжаем сессию {session.id}: {session.title}")
     else:
-        mode = Mode.PLAN if args.plan else Mode.ACT
         session = Session.new(
             workspace=workspace,
             model=args.model or config.DEFAULT_MODEL_ID,
             model_manual=args.model is not None,
-            mode=mode,
+            mode=Mode.PLAN,
             project=args.project,
         )
 

@@ -42,12 +42,7 @@ FIELDS: tuple[str, ...] = (
     "open_questions",
 )
 
-# SSOT dynamic-context policy shared by PLAN/ACT. State stays complete
-# in Session; these profiles only control its prompt projection and priority.
-PROMPT_FIELDS_BY_MODE: dict[str, tuple[str, ...]] = {
-    "plan": ("user_requests", "findings", "todo", "open_questions"),
-    "act": FIELDS,
-}
+# Единственный режим показывает полное каноническое состояние.
 PROMPT_CONTEXT_MAX_CHARS = 12_000
 PROMPT_CONTEXT_WORK_STATE_CHARS = int(PROMPT_CONTEXT_MAX_CHARS * 0.70)
 PROMPT_CONTEXT_READ_PATHS_CHARS = (
@@ -57,9 +52,9 @@ PROMPT_CONTEXT_READ_PATHS_CHARS = (
 # Разумные потолки, чтобы state не разросся и не съел весь контекст.
 MAX_ITEMS_PER_FIELD = 50
 MAX_ITEM_CHARS = 500
-# R11: findings копятся на диске (findings.md), в state НЕ режем — иначе
-# save() diff не видит вытесненных cap'ом и findings.md пухнет (60 vs 50).
-# В prompt — только первые MAX_FINDINGS_IN_PROMPT.
+# R11: findings хранятся в Session.work_state и не режутся при нормализации.
+# Ограничивается только их отображение в prompt. Это память сессии,
+# не проектный backlog.
 MAX_FINDINGS_IN_PROMPT = 100
 
 # B9.4: дедуп findings по «файл:строка». Модель пишет «services/pricing.py:13»
@@ -246,14 +241,12 @@ def render_for_prompt(
     mode: object | None = None,
     max_chars: int | None = None,
 ) -> str:
-    """Render work_state, optionally using a mode projection and size budget.
+    """Render полное work_state с ограничением размера.
 
-    No mode and no budget preserve the full canonical rendering used by
-    compression, verification, and patch summaries.
+    Аргумент mode сохранён для совместимости старых вызовов; режимы больше
+    не влияют на набор полей. FIELDS — единый источник порядка и состава.
     """
-    mode_value = str(getattr(mode, "value", mode)) if mode is not None else ""
-    fields = PROMPT_FIELDS_BY_MODE.get(mode_value, FIELDS)
-    return _render_work_state_projection(state, fields, max_chars=max_chars)
+    return _render_work_state_projection(state, FIELDS, max_chars=max_chars)
 
 
 MAX_READ_PATHS_IN_PROMPT = 60
@@ -362,7 +355,7 @@ def _render_work_state_projection(
             items = items[:MAX_FINDINGS_IN_PROMPT]
         entries = [f"- {item}" for item in items]
         if hidden:
-            entries.append(f"…ещё {hidden} скрыто (полный список в findings.md)")
+            entries.append(f"…ещё {hidden} скрыто (полный список сохранён в work_state сессии)")
         sections.append((titles[field_name], entries))
     if not sections:
         return ""

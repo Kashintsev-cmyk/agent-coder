@@ -17,10 +17,15 @@ def test_plan_allows_run_command_and_requires_approval_outside_whitelist():
     assert tool.needs_approval(other_args)
 
 
-def test_plan_still_blocks_write_and_commit_tools():
+def test_plan_exposes_write_and_commit_tools_with_existing_approval_policy():
     registry = build_registry()
 
     for name in ("write_file", "edit_file", "git_commit"):
         tool = registry.get(name)
         assert tool is not None
-        assert not registry.is_call_allowed(Mode.PLAN, tool, {})
+        assert tool in registry.for_mode(Mode.PLAN)
+        assert registry.is_call_allowed(Mode.PLAN, tool, {})
+
+    assert not registry.get("write_file").needs_approval({})
+    assert not registry.get("edit_file").needs_approval({})
+    assert registry.get("git_commit").needs_approval({})

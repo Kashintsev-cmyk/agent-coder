@@ -140,28 +140,20 @@ class ToolRegistry:
         return self._tools.get(name)
 
     def for_mode(self, mode: Mode) -> list[Tool]:
-        """Набор инструментов под режим.
+        """Инструменты единого рабочего режима.
 
-        - ACT: все инструменты
-        - PLAN: read-only + run_command; команды вне whitelist требуют подтверждения
+        Политика подтверждения по-прежнему задаётся каждым Tool отдельно:
+        например, небезопасные run_command и git_commit требуют approval.
         """
-        if mode != Mode.ACT:
-            out = [t for t in self._tools.values() if t.read_only]
-            rc = self._tools.get("run_command")
-            if rc and rc not in out:
-                out.append(rc)
-            return out
         return list(self._tools.values())
 
     def is_call_allowed(self, mode: Mode, tool: Tool, args: dict[str, Any]) -> bool:
-        """Разрешён ли вызов инструмента в этом режиме."""
-        if mode == Mode.ACT:
-            return True
-        # В PLAN run_command разрешён; whitelist определяет необходимость
-        # подтверждения через Tool.needs_approval().
-        if tool.read_only:
-            return True
-        return tool.name == "run_command"
+        """Разрешён ли зарегистрированный инструмент в рабочем режиме.
+
+        Опасные вызовы не блокируются по режиму, а проходят через
+        Tool.needs_approval() и общий обработчик подтверждений.
+        """
+        return tool.name in self._tools and self._tools[tool.name] is tool
 
     def openai_schemas(self, mode: Mode) -> list[dict[str, Any]]:
         return [t.to_openai_schema() for t in self.for_mode(mode)]

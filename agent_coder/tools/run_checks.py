@@ -153,6 +153,8 @@ run_checks_tool = Tool(
     ),
     parameters={"type": "object", "properties": {}},
     executor=_execute_result,
-    requires_approval=False,
+    # pytest исполняет код проекта; проверки могут иметь побочные эффекты.
+    # Перед запуском требуется явное подтверждение пользователя.
+    requires_approval=True,
     read_only=True,
 )

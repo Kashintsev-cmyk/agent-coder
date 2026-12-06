@@ -8,7 +8,7 @@ from agent_coder.tools.run_checks import run_checks_tool
 def test_tool_metadata() -> None:
     assert run_checks_tool.name == "run_checks"
     assert run_checks_tool.read_only is True
-    assert run_checks_tool.requires_approval is False
+    assert run_checks_tool.requires_approval is True
     assert run_checks_tool.parameters == {"type": "object", "properties": {}}
 
 

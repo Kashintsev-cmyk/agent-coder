@@ -27,7 +27,7 @@ def test_save_updates_index(tmp_path, monkeypatch):
     m = idx.get(s.id)
     assert m is not None
     assert m.title == "hello"
-    assert m.mode == "act"
+    assert m.mode == "plan"
 
 
 def test_delete_removes_from_index(tmp_path, monkeypatch):

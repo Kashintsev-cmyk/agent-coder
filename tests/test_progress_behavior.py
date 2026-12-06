@@ -96,7 +96,7 @@ async def _run(
         loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", no_progress_limit
     )
     monkeypatch.setattr(
-        loop_mod.config, "MAX_READ_ONLY_ITERATIONS_ACT", no_progress_limit
+        loop_mod.config, "MAX_READ_ONLY_ITERATIONS", no_progress_limit
     )
     monkeypatch.setattr(loop_mod.config, "MAX_IDENTICAL_CALLS", 10)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
@@ -229,7 +229,7 @@ async def test_work_state_change_counts_as_progress(monkeypatch, tmp_path) -> No
 async def test_limit_result_reports_progress_from_current_wave(
     monkeypatch, tmp_path
 ) -> None:
-    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_ACT", 3)
+    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS", 3)
 
     async def write_file(args: dict[str, Any], ctx: Any) -> ToolExecutionResult:
         return ToolExecutionResult(

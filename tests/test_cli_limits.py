@@ -1,4 +1,4 @@
-"""Тест: --max-iterations не затирает env-лимиты, если не задан явно."""
+"""CLI --max-iterations управляет единым лимитом цикла."""
 
 from __future__ import annotations
 
@@ -12,49 +12,31 @@ from agent_coder.config import config
 
 
 @pytest.fixture
-def _save_limits():
-    """Сохранить/восстановить глобальные лимиты (они мутируются в main)."""
-    old = (
-        config.MAX_ITERATIONS_PLAN,
-        config.MAX_ITERATIONS_ACT,
-    )
+def _save_limit():
+    old = config.MAX_ITERATIONS
     yield
-    (
-        config.MAX_ITERATIONS_PLAN,
-        config.MAX_ITERATIONS_ACT,
-    ) = old
+    config.MAX_ITERATIONS = old
 
 
-def test_no_flag_keeps_env_limits(_save_limits, monkeypatch):
-    """Без --max-iterations лимиты из env не трогаются."""
-    config.MAX_ITERATIONS_PLAN = 30
-    config.MAX_ITERATIONS_ACT = 50
+def test_no_flag_keeps_configured_limit(_save_limit):
+    config.MAX_ITERATIONS = 30
 
     with mock.patch.object(sys, "argv", ["agent-coder"]):
         args = cli.parse_args()
+
     assert args.max_iterations is None
-
-    # симулируем условие из main
-    if args.max_iterations is not None:
-        config.MAX_ITERATIONS_PLAN = args.max_iterations
-        config.MAX_ITERATIONS_ACT = args.max_iterations
-
-    assert config.MAX_ITERATIONS_PLAN == 30
-    assert config.MAX_ITERATIONS_ACT == 50
+    assert config.MAX_ITERATIONS == 30
 
 
-def test_explicit_flag_overrides_all(_save_limits, monkeypatch):
-    """С --max-iterations N — N применяется к PLAN и ACT."""
-    config.MAX_ITERATIONS_PLAN = 30
-    config.MAX_ITERATIONS_ACT = 50
+def test_explicit_flag_overrides_unified_limit(_save_limit):
+    config.MAX_ITERATIONS = 200
 
-    with mock.patch.object(sys, "argv", ["agent-coder", "--max-iterations", "7"]):
+    with mock.patch.object(
+        sys, "argv", ["agent-coder", "--max-iterations", "7"]
+    ):
         args = cli.parse_args()
+
     assert args.max_iterations == 7
-
     if args.max_iterations is not None:
-        config.MAX_ITERATIONS_PLAN = args.max_iterations
-        config.MAX_ITERATIONS_ACT = args.max_iterations
-
-    assert config.MAX_ITERATIONS_PLAN == 7
-    assert config.MAX_ITERATIONS_ACT == 7
+        config.MAX_ITERATIONS = args.max_iterations
+    assert config.MAX_ITERATIONS == 7

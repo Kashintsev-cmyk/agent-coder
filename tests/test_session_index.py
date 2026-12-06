@@ -51,7 +51,7 @@ def test_save_then_load_roundtrip(tmp_path):
     assert m is not None
     assert m.id == s.id
     assert m.title == "test title"
-    assert m.mode == "act"
+    assert m.mode == "plan"
 
 
 def test_load_bad_json_returns_false(tmp_path):
@@ -181,7 +181,7 @@ def test_session_meta_from_session():
     s = _mk_session()
     m = SessionMeta.from_session(s)
     assert m.id == s.id
-    assert m.mode == "act"
+    assert m.mode == "plan"
     assert isinstance(m.cost, float)
     assert m.cost == 0.0
 

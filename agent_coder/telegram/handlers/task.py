@@ -15,7 +15,6 @@ from aiogram import Bot, F
 from aiogram.types import CallbackQuery, Message
 
 from agent_coder.agent.loop import AgentLoop
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
@@ -533,7 +532,7 @@ async def _run_task(
                 or bool(getattr(result, "new_work_state_facts", False))
                 or bool(getattr(result, "successful_checks", 0))
             )
-            if session.mode == Mode.ACT and not has_progress:
+            if not has_progress:
                 try:
                     await bot.send_message(
                         chat_id,

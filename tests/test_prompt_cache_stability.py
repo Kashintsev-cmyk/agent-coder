@@ -68,7 +68,7 @@ def test_volatile_block_partial() -> None:
     assert "[WORK_STATE]" not in block
 
 
-def test_prompt_context_projects_fields_by_mode() -> None:
+def test_prompt_context_contains_all_fields_in_unified_mode() -> None:
     state = {
         "user_requests": ["request"],
         "findings": ["finding"],
@@ -78,14 +78,11 @@ def test_prompt_context_projects_fields_by_mode() -> None:
     }
 
     plan = render_prompt_context(state, None, Mode.PLAN)
-    act = render_prompt_context(state, None, Mode.ACT)
-    audit = render_prompt_context(state, None, Mode.PLAN)
+    legacy_mode = render_prompt_context(state, None, "act")
 
-    assert "request" in plan and "finding" in plan and "next step" in plan
-    assert "completed" not in plan
-    assert "completed" in act
-    assert "finding" in audit and "question" in audit
-    assert "completed" not in audit
+    for value in ("request", "finding", "completed", "next step", "question"):
+        assert value in plan
+        assert value in legacy_mode
 
 
 def test_dynamic_prompt_context_obeys_total_budget() -> None:
@@ -102,8 +99,7 @@ def test_dynamic_prompt_context_obeys_total_budget() -> None:
     assert "сокращён по лимиту prompt" in context
 
 
-def test_mode_projection_can_render_empty_state() -> None:
-    assert (
-        render_prompt_context({"done": ["only ACT-relevant value"]}, None, Mode.PLAN)
-        == ""
+def test_done_is_visible_in_unified_mode() -> None:
+    assert "only completed value" in render_prompt_context(
+        {"done": ["only completed value"]}, None, Mode.PLAN
     )

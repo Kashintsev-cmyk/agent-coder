@@ -95,11 +95,8 @@ def test_refresh_updates_existing_system_message() -> None:
     assert "[WORK_STATE]" not in s.messages[-1].get("content", "")
 
 
-def test_request_payload_projects_work_state_for_each_mode() -> None:
-    for mode, show_done in (
-        (Mode.PLAN, False),
-        (Mode.ACT, True),
-    ):
+def test_request_payload_contains_all_work_state_fields() -> None:
+    for mode in (Mode.PLAN, Mode.ACT):
         session = Session(
             id=f"test-{mode.value}",
             workspace="/tmp",
@@ -123,7 +120,7 @@ def test_request_payload_projects_work_state_for_each_mode() -> None:
         assert payload[-1]["role"] == "user"
         assert "[ПРОЧИТАННЫЕ ФАЙЛЫ]" in dynamic_tail
         assert "finding" in dynamic_tail
-        assert ("completed" in dynamic_tail) is show_done
+        assert "completed" in dynamic_tail
 
         session.work_state["findings"] = ["updated finding"]
         loop._refresh_system_prompt()
@@ -275,7 +272,7 @@ def _act_session() -> Session:
 @pytest.mark.asyncio
 async def test_work_state_updates_counter_in_act(monkeypatch) -> None:
     """B9.1: LoopResult.work_state_updates считает итерации с изменением state."""
-    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_ACT", 50)
+    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS", 50)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 100)
 
     responses = [
@@ -300,7 +297,7 @@ async def test_work_state_updates_counter_in_act(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_plan_does_not_inject_reminder_after_seven_reads(monkeypatch) -> None:
     """PLAN research never gets the periodic AUDIT reminder."""
-    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_PLAN", 50)
+    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS", 50)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 100)
 
     responses = [_read(f"f{i}.py") for i in range(1, 8)] + [_done()]
@@ -323,7 +320,7 @@ async def test_plan_does_not_inject_reminder_after_seven_reads(monkeypatch) -> N
 @pytest.mark.asyncio
 async def test_plan_guard_not_triggered(monkeypatch) -> None:
     """PLAN не добавляет audit-specific reminder."""
-    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_PLAN", 50)
+    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS", 50)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 100)
 
     responses = [

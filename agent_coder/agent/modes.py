@@ -7,4 +7,5 @@ from enum import StrEnum
 
 class Mode(StrEnum):
     PLAN = "plan"
-    ACT = "act"
+    # Deprecated alias: режимы объединены в PLAN. Сохранён для совместимости импортов.
+    ACT = "plan"

@@ -181,7 +181,7 @@ def test_work_state_rule_is_shared_across_modes() -> None:
     from agent_coder.agent.prompts import _WORK_STATE_RULE
 
     assert "update_work_state" in _WORK_STATE_RULE
-    assert "В ACT объединяй факты" in _WORK_STATE_RULE
+    assert "Объединяй факты" in _WORK_STATE_RULE
     assert "Не вызывай `update_work_state` повторно" in _WORK_STATE_RULE
     for mode in (Mode.PLAN, Mode.ACT, Mode.PLAN):
         assert "update_work_state" in system_prompt(mode, "/tmp")
@@ -191,7 +191,7 @@ def test_plan_work_state_rule_is_for_substantial_unfinished_plans() -> None:
     from agent_coder.agent.prompts import _WORK_STATE_RULE
 
     assert (
-        "короткие исследовательские запросы не требуют записи `todo`"
+        "Короткие исследовательские запросы не требуют записи `todo`"
         in _WORK_STATE_RULE
     )
     assert "существенный план" in SYSTEM_PLAN
@@ -206,11 +206,10 @@ def test_plan_response_format_matches_user_request() -> None:
     assert "В конце выдай пронумерованный план" not in SYSTEM_PLAN
 
 
-def test_system_act_no_duplicate_rule() -> None:
-    """Правило в _WORK_STATE_RULE, не в SYSTEM_ACT (один источник)."""
+def test_legacy_system_act_alias_matches_plan() -> None:
     from agent_coder.agent.prompts import SYSTEM_ACT
 
-    assert "update_work_state" not in SYSTEM_ACT
+    assert SYSTEM_ACT == SYSTEM_PLAN
 
 
 def test_agents_md_fits_prompt_limit_without_truncation(tmp_path: Path) -> None:
@@ -282,15 +281,16 @@ def test_builtin_command_style_is_available_without_agents_md(
     assert "Если пользователь указал конкретный файл" in out
 
 
-def test_system_act_references_builtin_command_rules() -> None:
-    assert "встроенного командного стандарта" in SYSTEM_ACT
+def test_unified_prompt_references_builtin_command_rules(tmp_path: Path) -> None:
+    out = system_prompt(Mode.PLAN, str(tmp_path))
+    assert "--- COMMAND STYLE (builtin) ---" in out
 
 
-def test_system_act_keeps_act_specific_edit_safety() -> None:
-    assert "Перед правкой прочитай целевой файл" in SYSTEM_ACT
-    assert "`edit_file`" in SYSTEM_ACT
-    assert "незакоммиченные правки" in SYSTEM_ACT
-    assert "не удаляй пользовательские изменения" in SYSTEM_ACT
+def test_unified_prompt_keeps_edit_safety() -> None:
+    assert "Перед правкой читай целевой файл" in SYSTEM_PLAN
+    assert "`edit_file`" in SYSTEM_PLAN
+    assert "не перезаписывай" in SYSTEM_PLAN.lower()
+    assert "пользовательские изменения" in SYSTEM_PLAN
 
 
 def test_common_policy_lives_in_command_style() -> None:
@@ -307,3 +307,11 @@ def test_work_state_policy_has_one_canonical_source() -> None:
     from agent_coder.agent.prompts import _WORK_STATE_RULE
 
     assert "Просьбу пользователя и рутинные шаги не записывай" in _WORK_STATE_RULE
+
+
+def test_unified_prompt_describes_task_workflow() -> None:
+    assert "подтверди причину" in SYSTEM_PLAN
+    assert "внеси ограниченную правку" in SYSTEM_PLAN
+    assert "выполни целевую проверку" in SYSTEM_PLAN
+    assert "Не проводи попутный аудит" in SYSTEM_PLAN
+    assert "дождись" in SYSTEM_PLAN

@@ -90,7 +90,7 @@ async def cmd_start(message: Message) -> None:
         "⚙️ <b>Настройки сессии:</b>\n"
         "  /model — выбрать модель\n"
         "  /reasoning — уровень thinking\n"
-        "  /mode plan | act — режим\n"
+        "  PLAN — единый режим: исследование и правки\n"
         "  /yolo [on|off] — без подтверждений (⚡ осторожно)\n"
         "\n"
         "💰 <b>Информация:</b>\n"
@@ -350,20 +350,15 @@ async def cmd_mode(message: Message) -> None:
         await message.answer("Нет активной сессии.")
         return
     parts = (message.text or "").split(maxsplit=1)
-    valid = {
-        "plan": Mode.PLAN,
-        "act": Mode.ACT,
-    }
-    if len(parts) < 2 or parts[1].strip() not in valid:
+    requested_mode = parts[1].strip() if len(parts) >= 2 else ""
+    if requested_mode not in {"plan", "act"}:
         await message.answer(
-            f"Текущий режим: <b>{session.mode.value}</b>\n\n"
-            f"Сменить: /mode plan | /mode act\n\n"
-            f"• <b>plan</b> — планирование (только чтение)\n"
-            f"• <b>act</b> — работа с кодом (правки, команды)\n",
+            "Единственный режим — <b>PLAN</b>. В нём доступны исследование и правки.",
             parse_mode="HTML",
         )
         return
-    new_mode = valid[parts[1].strip()]
+    # /mode act принимается только для совместимости со старыми клиентами.
+    new_mode = Mode.PLAN
     if session.mode != new_mode:
         # История не сбрасывается: режим влияет на system prompt и доступные
         # инструменты, а system prompt пересобирается на каждом запуске
@@ -606,10 +601,8 @@ async def cb_mode(query: CallbackQuery) -> None:
     if session is None:
         await query.answer("Сессия не найдена", show_alert=True)
         return
-    mode_map = {
-        "plan": Mode.PLAN,
-        "act": Mode.ACT,
-    }
+    # Старые Telegram-кнопки act тоже ведут в единый режим PLAN.
+    mode_map = {"plan": Mode.PLAN, "act": Mode.PLAN}
     new_mode = mode_map.get(mode_str)
     if new_mode is None:
         await query.answer("Неизвестный режим", show_alert=True)

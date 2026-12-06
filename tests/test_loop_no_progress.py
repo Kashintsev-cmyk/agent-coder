@@ -506,7 +506,7 @@ async def test_identical_calls_with_different_results_not_stopped(monkeypatch) -
 async def test_act_reads_of_distinct_files_hit_read_only_limit(monkeypatch) -> None:
     """Distinct paths do not reset the ACT read-only iteration limit."""
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 1)
-    monkeypatch.setattr(loop_mod.config, "MAX_READ_ONLY_ITERATIONS_ACT", 2)
+    monkeypatch.setattr(loop_mod.config, "MAX_READ_ONLY_ITERATIONS", 2)
     monkeypatch.setattr(loop_mod.config, "MAX_IDENTICAL_CALLS", 3)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)

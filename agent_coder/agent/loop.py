@@ -22,7 +22,7 @@ from openai import APIConnectionError, APITimeoutError, RateLimitError
 
 from agent_coder.agent import compression, history_archive, tool_extract
 from agent_coder.agent.cache_guard import CacheGuard
-from agent_coder.agent.prompts import Mode, system_prompt, volatile_block
+from agent_coder.agent.prompts import system_prompt, volatile_block
 from agent_coder.agent.session import Session
 from agent_coder.agent.work_state import WorkStateHandle, make_read_digest
 from agent_coder.config import config
@@ -432,17 +432,16 @@ class AgentLoop:
                 )
                 self.session.model = routed
 
-        max_iter = {
-            Mode.PLAN: config.MAX_ITERATIONS_PLAN,
-            Mode.ACT: config.MAX_ITERATIONS_ACT,
-        }.get(self.session.mode, config.MAX_ITERATIONS)
+        # Единый конечный лимит для всех сессий. Режимные настройки оставлены
+        # в config для обратной совместимости, но больше не управляют циклом.
+        max_iter = config.MAX_ITERATIONS
 
         soft = compression.soft_limit(self.session)
         # Общий счётчик «сколько раз state реально менялся» (метрика).
         work_state_updates = 0
 
         iteration = 0
-        while iteration < max_iter or self.session.mode == Mode.PLAN:
+        while iteration < max_iter:
             iteration += 1
             logger.debug("Итерация %d", iteration)
             fixed = self.session.sanitize_tool_calls()
@@ -700,8 +699,7 @@ class AgentLoop:
 
             if not assistant_msg.tool_calls:
                 if (
-                    self.session.mode == Mode.ACT
-                    and (changed_paths or possible_mutation)
+                    (changed_paths or possible_mutation)
                     and not verification_passed
                 ):
                     paths_text = ", ".join(sorted(changed_paths)) or (
@@ -764,15 +762,13 @@ class AgentLoop:
             new_facts_this_iteration = False
             tool_results: list[str] = []
             last_error_content = ""
-            act_read_only_iteration = self.session.mode == Mode.ACT and bool(
-                assistant_msg.tool_calls
-            )
-            act_changed = False
+            read_only_iteration = bool(assistant_msg.tool_calls)
+            changed_this_iteration = False
             tool_statuses: list[ToolStatus] = []
             for tc in assistant_msg.tool_calls:
                 tool = self.registry.get(tc.name)
                 if tool is None or not getattr(tool, "read_only", False):
-                    act_read_only_iteration = False
+                    read_only_iteration = False
                 tool_outcome, read_file_path = await self._handle_tool_call(tc)
                 tool_statuses.append(tool_outcome.status)
                 tool_results.append(str(self.session.messages[-1].get("content") or ""))
@@ -781,7 +777,7 @@ class AgentLoop:
                     ToolStatus.REJECTED,
                 )
                 if not read_succeeded:
-                    act_read_only_iteration = False
+                    read_only_iteration = False
                 # Новый путь означает новый охват и в ACT тоже; повторное чтение
                 # того же пути не продвигает цикл.
                 if read_succeeded:
@@ -797,27 +793,24 @@ class AgentLoop:
                     or tool_outcome.possible_mutation
                 )
                 if (
-                    self.session.mode == Mode.ACT
-                    and tc.name == "git_commit"
+                    tc.name == "git_commit"
                     and tool_outcome.status == ToolStatus.SUCCESS_CHANGED
                 ):
                     progress_made = True
-                # Изменение workspace в ACT требует проверки перед завершением.
+                # Изменения workspace требуют проверки перед завершением.
                 if (
-                    self.session.mode == Mode.ACT
-                    and is_workspace_change
+                    is_workspace_change
                     and tool_outcome.status == ToolStatus.SUCCESS_CHANGED
                 ):
                     progress_made = True
-                    act_changed = True
+                    changed_this_iteration = True
                     files_changed_this_run = True
                 if (
-                    self.session.mode == Mode.ACT
-                    and is_workspace_change
+                    is_workspace_change
                     and (tool_outcome.changed_paths or tool_outcome.possible_mutation)
                 ):
                     progress_made = True
-                    act_changed = True
+                    changed_this_iteration = True
                     files_changed_this_run = True
                     changed_paths.update(tool_outcome.changed_paths)
                     possible_mutation |= tool_outcome.possible_mutation or (
@@ -827,8 +820,7 @@ class AgentLoop:
                     verification_passed = False
                     verification_reminder_sent = False
                 check_succeeded = (
-                    self.session.mode == Mode.ACT
-                    and _is_verification_call(tc, str(task_state.get("request", task)))
+                    _is_verification_call(tc, str(task_state.get("request", task)))
                     and tool_outcome.status
                     in (ToolStatus.SUCCESS_NO_CHANGE, ToolStatus.SUCCESS_EFFECT_UNKNOWN)
                     and (
@@ -872,11 +864,10 @@ class AgentLoop:
                 # вызовах ловит детектор повторов (MAX_IDENTICAL_CALLS).
                 progress_made = True
                 work_state_updates += 1
-            if self.session.mode == Mode.ACT:
-                if act_changed or new_facts_this_iteration:
-                    consecutive_read_only_iterations = 0
-                elif act_read_only_iteration:
-                    consecutive_read_only_iterations += 1
+            if changed_this_iteration or new_facts_this_iteration:
+                consecutive_read_only_iterations = 0
+            elif read_only_iteration:
+                consecutive_read_only_iterations += 1
 
             # Детектор повторов: одинаковые tool_calls (имя + аргументы) и
             # результаты подряд N раз — цикл, независимо от изменения work_state.
@@ -958,9 +949,8 @@ class AgentLoop:
                 )
 
             if (
-                self.session.mode == Mode.ACT
-                and consecutive_read_only_iterations
-                > config.MAX_READ_ONLY_ITERATIONS_ACT
+                consecutive_read_only_iterations
+                > config.MAX_READ_ONLY_ITERATIONS
             ):
                 msg = (
                     f"Нет подтверждённого прогресса: {consecutive_read_only_iterations} "
@@ -981,9 +971,9 @@ class AgentLoop:
 
             if progress_made:
                 iterations_since_progress = 0
-            elif self.session.mode == Mode.ACT and act_read_only_iteration:
-                # Чтение в ACT не продвигает общие часы прогресса; его
-                # последовательность ограничивается отдельным watchdog ниже.
+            elif read_only_iteration:
+                # Чтение не продвигает общие часы прогресса; его
+                # последовательность ограничивается отдельным watchdog выше.
                 pass
             else:
                 iterations_since_progress += 1
@@ -1137,9 +1127,8 @@ class AgentLoop:
                     # Ошибка классификатора — сохраняем осторожный snapshot.
                     safe_read_only_command = False
 
-        observe_workspace = self.session.mode == Mode.ACT and (
-            tc.name == "git_commit"
-            or (tc.name == "run_command" and not safe_read_only_command)
+        observe_workspace = tc.name == "git_commit" or (
+            tc.name == "run_command" and not safe_read_only_command
         )
         before = _workspace_snapshot(ctx.workspace) if observe_workspace else None
         try:
