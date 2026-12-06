@@ -143,7 +143,7 @@ class ToolRegistry:
         """Набор инструментов под режим.
 
         - ACT: все инструменты
-        - любой не-ACT режим: read-only + run_command (whitelisted-вызовы)
+        - PLAN: read-only + run_command; команды вне whitelist требуют подтверждения
         """
         if mode != Mode.ACT:
             out = [t for t in self._tools.values() if t.read_only]
@@ -157,15 +157,11 @@ class ToolRegistry:
         """Разрешён ли вызов инструмента в этом режиме."""
         if mode == Mode.ACT:
             return True
-        # Plan и Audit
+        # В PLAN run_command разрешён; whitelist определяет необходимость
+        # подтверждения через Tool.needs_approval().
         if tool.read_only:
             return True
-        if tool.name == "run_command" and tool.is_safe_call:
-            try:
-                return tool.is_safe_call(args)
-            except Exception:
-                return False
-        return False
+        return tool.name == "run_command"
 
     def openai_schemas(self, mode: Mode) -> list[dict[str, Any]]:
         return [t.to_openai_schema() for t in self.for_mode(mode)]
