@@ -441,7 +441,9 @@ class AgentLoop:
         # Общий счётчик «сколько раз state реально менялся» (метрика).
         work_state_updates = 0
 
-        for iteration in range(1, max_iter + 1):
+        iteration = 0
+        while iteration < max_iter or self.session.mode == Mode.PLAN:
+            iteration += 1
             logger.debug("Итерация %d", iteration)
             fixed = self.session.sanitize_tool_calls()
             if fixed:
