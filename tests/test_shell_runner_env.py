@@ -62,8 +62,14 @@ async def test_run_shell_passes_env(monkeypatch):
         returncode = 0
         pid = 0
 
-        async def communicate(self):
-            return b"", b""
+        def __init__(self):
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.stdout.feed_eof()
+            self.stderr.feed_eof()
+
+        async def wait(self):
+            return self.returncode
 
     async def _fake_create(cmd, **kw):
         captured["cmd"] = cmd

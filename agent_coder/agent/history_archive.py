@@ -24,23 +24,53 @@ def archive_path(session_id: str) -> Path:
     return config.SESSIONS_DIR / "archive" / f"{session_id}.jsonl"
 
 
+def _append_payload(path: Path, payload: bytes) -> None:
+    """Полностью записать подготовленный JSONL-пакет."""
+    with path.open("ab") as f:
+        remaining = memoryview(payload)
+        while remaining:
+            written = f.write(remaining)
+            if written is None or written <= 0:
+                raise OSError("короткая запись архива")
+            remaining = remaining[written:]
+        f.flush()
+
+
 def append_messages(session_id: str, messages: list[dict[str, Any]]) -> int:
     """Дописать сообщения в архив сессии. Возвращает число записанных.
 
     Ошибки не пробрасываются: архив — вспомогательная функция, сжатие
-    не должно падать из-за проблем с диском.
+    при ошибке отменяется вызывающим кодом, чтобы не потерять исходную историю.
     """
     if not messages:
         return 0
     path = archive_path(session_id)
+    existed = False
+    original_size = 0
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            for m in messages:
-                f.write(json.dumps(m, ensure_ascii=False) + "\n")
+        existed = path.exists()
+        if existed:
+            original_size = path.stat().st_size
+        payload = "".join(
+            json.dumps(m, ensure_ascii=False) + "\n" for m in messages
+        ).encode("utf-8")
+        _append_payload(path, payload)
         return len(messages)
     except OSError as e:
         logger.warning("history_archive.append failed for %s: %s", session_id, e)
+        try:
+            if existed:
+                with path.open("r+b") as f:
+                    f.truncate(original_size)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as rollback_error:
+            logger.error(
+                "history_archive.rollback failed for %s: %s",
+                session_id,
+                rollback_error,
+            )
         return 0
 
 

@@ -101,6 +101,9 @@ async def test_truncated_output_is_explicit_and_discourages_identical_rerun(
         ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
     )
 
+    assert "captured output" in result.output
     assert "ВЫВОД ОБРЕЗАН" in result.output
-    assert "сузь выборку" in result.output
-    assert "Не повторяй ту же команду без изменений" in result.output
+    assert "Хвост не передан" in result.output
+    assert "используй search, read_file" in result.output
+    assert "Для другого безопасного read-only результата" in result.output
+    assert "Не повторяй команды с возможными побочными эффектами" in result.output

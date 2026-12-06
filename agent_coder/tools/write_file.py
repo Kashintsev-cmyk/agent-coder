@@ -77,7 +77,7 @@ write_file_tool = Tool(
     name="write_file",
     description=(
         "Создать новый файл или полностью перезаписать существующий. "
-        "Для точечных правок используй edit_file (будет в следующей итерации)."
+        "Для точечных правок используй edit_file."
     ),
     parameters={
         "type": "object",

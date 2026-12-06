@@ -17,3 +17,18 @@ def test_plan_uses_complexity_to_decide_when_to_plan():
     )
     assert "цель, область, шаги, проверка и ключевые риски" in text
     assert "Подробный план составляй только если его запросили или он нужен" in text
+
+
+def test_plan_selects_tools_by_task_and_avoids_automatic_reruns():
+    text = " ".join(SYSTEM_PLAN.split())
+    assert "`read_files`" in text
+    assert "документацию SDK внутри `.venv`" in text
+    assert (
+        "Для содержимого файлов используй `search`, `read_file` или `read_files`"
+        in text
+    )
+    assert "не запускай команды с возможными побочными эффектами повторно" in text
+    assert "только по явной просьбе пользователя" in text
+    assert "Создание и clone доступны через Telegram-flow" in text
+    assert "`git add` выполняй через `run_command`" in text
+    assert "push через `run_command` требует" in text

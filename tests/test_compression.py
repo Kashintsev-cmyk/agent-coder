@@ -522,21 +522,22 @@ async def test_compress_archives_old_messages(sessions_dir):
 
 
 @pytest.mark.asyncio
-async def test_compress_archive_failure_not_fatal(sessions_dir, monkeypatch):
-    """Ошибка записи архива не ломает сжатие."""
+async def test_compress_archive_failure_preserves_history(sessions_dir, monkeypatch):
+    """При ошибке архива сжатие отменяется без потери исходных сообщений."""
     s = _mk_session()
     s.messages = [{"role": "system", "content": "S"}]
     for i in range(14):
         s.messages.append({"role": "user", "content": f"u{i}"})
         s.messages.append({"role": "assistant", "content": f"a{i}"})
+    original_messages = [dict(message) for message in s.messages]
 
     def _boom(sid, msgs):
         raise OSError("disk full")
 
     monkeypatch.setattr(history_archive, "append_messages", _boom)
     comp = await compress(s, _FakeClient(reply="SUMMARY"))
-    assert comp is not None
-    assert "SUMMARY" in s.messages[1]["content"]
+    assert comp is None
+    assert s.messages == original_messages
 
 
 # --- точная оценка токенов (кириллица vs латиница) ---

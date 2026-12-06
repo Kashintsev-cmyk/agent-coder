@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
-from agent_coder.shell_runner import ShellResult, run_shell
+from agent_coder.shell_runner import ShellResult, _capture_stream, run_shell
 
 
 @pytest.mark.asyncio
@@ -63,7 +65,36 @@ async def test_max_bytes_truncates():
         "head -c 1000 /dev/zero | tr '\\0' 'x'", timeout=5, max_bytes=100
     )
     assert "(обрезано" in r.stdout
+    assert "получено 1000 байт" in r.stdout
     assert len(r.stdout) < 300
+
+
+@pytest.mark.asyncio
+async def test_truncated_secret_is_still_masked():
+    key_name = "ROUTERAI_API_KEY"
+    key_value = "dummy-" + "abcdefghijklmnopqrstuvwxyz0123456789"
+    r = await run_shell(
+        f"printf '%s=%s' {key_name} {key_value}",
+        timeout=5,
+        max_bytes=35,
+        mask=True,
+    )
+    assert r.stdout_truncated
+    assert "<hidden>" in r.stdout
+    assert "dummy-" not in r.stdout
+
+
+@pytest.mark.asyncio
+async def test_secret_cut_before_mask_pattern_minimum_is_still_masked():
+    r = await run_shell(
+        "printf 'sk-abcd'",
+        timeout=5,
+        max_bytes=6,
+        mask=True,
+    )
+    assert r.stdout_truncated
+    assert "sk-abc" not in r.stdout
+    assert "sk-<hidden>" in r.stdout
 
 
 @pytest.mark.asyncio
@@ -110,6 +141,28 @@ async def test_kills_process_group_on_timeout():
     # Спавним дочерний процесс и вешаем родителя — killpg должен убить оба
     r = await run_shell("sleep 100 & sleep 100", timeout=1)
     assert r.timed_out
+
+
+@pytest.mark.asyncio
+async def test_timeout_covers_pipe_held_by_background_child():
+    # Shell завершается сразу, но фоновый потомок унаследовал stdout/stderr.
+    r = await run_shell("sleep 0.3 &", timeout=0.05)
+    assert r.timed_out
+
+
+@pytest.mark.asyncio
+async def test_cancelled_capture_is_marked_incomplete():
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"partial")
+    task = asyncio.create_task(_capture_stream(stream, max_bytes=100))
+    await asyncio.sleep(0)
+    task.cancel()
+
+    captured, total, complete = await task
+
+    assert captured == b"partial"
+    assert total == len(b"partial")
+    assert complete is False
 
 
 

@@ -105,39 +105,62 @@ async def run_shell(
         logger.warning("run_shell: не удалось запустить процесс: %s", e)
         return ShellResult(returncode=-1, stdout="", stderr="", error=str(e))
 
-    communicate = asyncio.create_task(proc.communicate())
+    stdout_task = asyncio.create_task(_capture_stream(proc.stdout, max_bytes))
+    stderr_task = asyncio.create_task(_capture_stream(proc.stderr, max_bytes))
+    wait_task = asyncio.create_task(proc.wait())
+    tasks = (stdout_task, stderr_task, wait_task)
     timed_out = False
-    try:
-        stdout_b, stderr_b = await asyncio.wait_for(
-            asyncio.shield(communicate),
-            timeout=timeout,
-        )
-    except TimeoutError:
+    _, pending = await asyncio.wait(tasks, timeout=timeout)
+    if pending:
         timed_out = True
         _kill_proc_tree(proc, use_group=start_new_session)
-        # Дочитываем pipe после завершения процесса: сохраняем вывод,
-        # который команда успела выдать до таймаута.
-        with suppress(Exception):
-            stdout_b, stderr_b = await communicate
-        if "stdout_b" not in locals():
-            stdout_b, stderr_b = b"", b""
+        # После убийства группы даём pipe короткое время закрыться. Потом
+        # отменяем зависшие читатели: потомок мог унаследовать pipe отдельно.
+        _, pending = await asyncio.wait(tasks, timeout=1.0)
+        for task in pending:
+            task.cancel()
+
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    stdout_result, stderr_result, _ = results
+    if isinstance(stdout_result, BaseException):
+        logger.warning("run_shell: ошибка чтения stdout: %s", stdout_result)
+        stdout_b, stdout_total, stdout_complete = b"", 0, False
+    else:
+        stdout_b, stdout_total, stdout_complete = stdout_result
+    if isinstance(stderr_result, BaseException):
+        logger.warning("run_shell: ошибка чтения stderr: %s", stderr_result)
+        stderr_b, stderr_total, stderr_complete = b"", 0, False
+    else:
+        stderr_b, stderr_total, stderr_complete = stderr_result
 
     stdout = stdout_b.decode("utf-8", errors="replace")
     stderr = stderr_b.decode("utf-8", errors="replace")
+    stdout_truncated = (
+        not stdout_complete or (max_bytes > 0 and stdout_total > max_bytes)
+    )
+    stderr_truncated = (
+        not stderr_complete or (max_bytes > 0 and stderr_total > max_bytes)
+    )
     if mask:
-        stdout = mask_secrets(stdout)
-        stderr = mask_secrets(stderr)
+        stdout = _mask_captured(stdout, truncated=stdout_truncated)
+        stderr = _mask_captured(stderr, truncated=stderr_truncated)
 
-    stdout_bytes = stdout.encode("utf-8")
-    stderr_bytes = stderr.encode("utf-8")
-    stdout_truncated = max_bytes > 0 and len(stdout_bytes) > max_bytes
-    stderr_truncated = max_bytes > 0 and len(stderr_bytes) > max_bytes
     if stdout_truncated:
-        stdout = stdout_bytes[:max_bytes].decode("utf-8", errors="ignore")
-        stdout += f"\n... (обрезано, захват {len(stdout_b)} байт)"
+        if stdout_complete:
+            stdout += f"\n... (обрезано, получено {stdout_total} байт)"
+        else:
+            stdout += (
+                f"\n... (вывод неполный: захвачено не менее {stdout_total} байт; "
+                "чтение прервано)"
+            )
     if stderr_truncated:
-        stderr = stderr_bytes[:max_bytes].decode("utf-8", errors="ignore")
-        stderr += f"\n... (обрезано, захват {len(stderr_b)} байт)"
+        if stderr_complete:
+            stderr += f"\n... (обрезано, получено {stderr_total} байт)"
+        else:
+            stderr += (
+                f"\n... (вывод неполный: захвачено не менее {stderr_total} байт; "
+                "чтение прервано)"
+            )
 
     return ShellResult(
         returncode=-1 if timed_out else (
@@ -152,11 +175,47 @@ async def run_shell(
     )
 
 
+def _mask_captured(text: str, *, truncated: bool) -> str:
+    """Маскировать также секрет, обрезанный прямо на границе захвата."""
+    if not truncated:
+        return mask_secrets(text)
+    sentinel = "A" * 64
+    masked = mask_secrets(text + sentinel)
+    return masked[:-len(sentinel)] if masked.endswith(sentinel) else masked
+
+
+async def _capture_stream(
+    stream: asyncio.StreamReader | None, max_bytes: int
+) -> tuple[bytes, int, bool]:
+    """Дочитать pipe до EOF, сохраняя не более max_bytes (0 = без лимита)."""
+    if stream is None:
+        return b"", 0, True
+    chunks: list[bytes] = []
+    kept = total = 0
+    try:
+        while chunk := await stream.read(64 * 1024):
+            total += len(chunk)
+            if max_bytes <= 0:
+                chunks.append(chunk)
+                kept += len(chunk)
+            elif kept < max_bytes:
+                part = chunk[: max_bytes - kept]
+                chunks.append(part)
+                kept += len(part)
+    except asyncio.CancelledError:
+        # Сохраняем уже захваченную часть при ограниченном drain после timeout.
+        return b"".join(chunks), total, False
+    return b"".join(chunks), total, True
+
+
 def _kill_proc_tree(proc, *, use_group: bool) -> None:
     """Убить процесс; если он в новой сессии — убить всю группу."""
     if use_group and proc.pid:
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            # При уже завершившемся shell getpgid(pid) не сработает, хотя
+            # потомки всё ещё могут держать pipe открытым. Новая сессия
+            # создаёт process group с pgid, равным pid лидера.
+            os.killpg(proc.pid, signal.SIGKILL)
             return
         except (ProcessLookupError, PermissionError, OSError):
             pass

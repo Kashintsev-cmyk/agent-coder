@@ -808,7 +808,11 @@ async def _execute(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResul
     if result.stdout_truncated or result.stderr_truncated:
         parts.append(
             f"⚠️ ВЫВОД ОБРЕЗАН: лимит захвата — {MAX_OUTPUT} байт на поток. "
-            "Не повторяй ту же команду без изменений; сузь выборку."
+            "Хвост не передан и недоступен из этого результата. "
+            "Если нужен фрагмент файла проекта, используй search, read_file "
+            "или read_files. Для другого безопасного read-only результата "
+            "запроси только нужную часть. "
+            "Не повторяй команды с возможными побочными эффектами ради вывода."
         )
 
     if result.timed_out or result.returncode != 0:
@@ -828,7 +832,9 @@ async def _execute(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResul
 run_command_tool = Tool(
     name="run_command",
     description=(
-        "Выполнить shell-команду в рабочей директории. В PLAN и AUDIT без "
+        "Выполнить shell-команду в рабочей директории. Для поиска и чтения "
+        "файлов проекта используй search, read_file или read_files, а не shell. "
+        "В PLAN и AUDIT без "
         "подтверждения разрешены только read-only формы из whitelist "
         "(аргументы и флаги тоже ограничены): df, free, uptime, du, lsblk, "
         "blkid, swapon, swapoff --show, mount, findmnt, stat, file, readlink, "

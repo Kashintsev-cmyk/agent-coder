@@ -866,16 +866,23 @@ async def compress(session, client) -> CompressionResult | None:
             provider=getattr(resp, "provider", "") or "",
         )
 
-    # RAG-lite: старая часть не выбрасывается, а уходит в архив —
-    # агент сможет найти потерянные детали через search_history.
+    # Не выбрасываем старую историю, пока архив не подтвердил запись
+    # всех сообщений. При сбое оставляем исходный контекст нетронутым.
     try:
         from agent_coder.agent import history_archive
 
         archived = history_archive.append_messages(session.id, archive_old)
-        if archived:
-            logger.info("compress: %d сообщений заархивировано", archived)
+        if archived != len(archive_old):
+            logger.error(
+                "compress: архив записал %d из %d сообщений; сжатие отменено",
+                archived,
+                len(archive_old),
+            )
+            return None
+        logger.info("compress: %d сообщений заархивировано", archived)
     except Exception as e:
-        logger.warning("compress: архивация не удалась: %s", e)
+        logger.error("compress: архивация не удалась, сжатие отменено: %s", e)
+        return None
 
     session.summary_count += 1
     summary_msg = {

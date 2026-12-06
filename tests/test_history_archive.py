@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -34,6 +35,55 @@ def test_append_appends_not_overwrites(session_id):
     history_archive.append_messages(session_id, [{"role": "user", "content": "1"}])
     history_archive.append_messages(session_id, [{"role": "user", "content": "2"}])
     assert len(history_archive.load(session_id)) == 2
+
+
+def test_append_partial_failure_rolls_back(session_id, monkeypatch):
+    original = [{"role": "user", "content": "existing"}]
+    assert history_archive.append_messages(session_id, original) == 1
+    path = history_archive.archive_path(session_id)
+    original_bytes = path.read_bytes()
+
+    def partial_write_then_fail(target, payload):
+        with target.open("ab") as f:
+            f.write(payload[: max(1, len(payload) // 2)])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(history_archive, "_append_payload", partial_write_then_fail)
+    result = history_archive.append_messages(
+        session_id, [{"role": "assistant", "content": "new message"}]
+    )
+
+    assert result == 0
+    assert path.read_bytes() == original_bytes
+    assert history_archive.load(session_id) == original
+
+
+def test_append_retries_short_writes(tmp_path, monkeypatch):
+    class ShortWriter:
+        def __init__(self):
+            self.data = bytearray()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def write(self, data):
+            chunk = bytes(data[:3])
+            self.data.extend(chunk)
+            return len(chunk)
+
+        def flush(self):
+            pass
+
+    writer = ShortWriter()
+    monkeypatch.setattr(Path, "open", lambda self, mode: writer)
+    payload = b'{"role":"user","content":"complete"}\n'
+
+    history_archive._append_payload(tmp_path / "archive.jsonl", payload)
+
+    assert bytes(writer.data) == payload
 
 
 def test_append_empty_noop(session_id):
