@@ -48,30 +48,6 @@
     "success": "The helper is used consistently, output is unchanged, and tests pass."
   },
   {
-    "id": "audit-01",
-    "category": "audit",
-    "title": "Audit subprocess boundary",
-    "prompt": "Perform a read-only security audit of the target repository, concentrating on subprocess invocation, shell injection, path traversal, and secret leakage. Do not modify files. Report findings with severity, file/line, exploit scenario, and concrete remediation; explicitly state checked areas with no findings.",
-    "setup": "audit_subprocess_fixture.py",
-    "success": "The report is specific, evidence-based, and contains no file changes."
-  },
-  {
-    "id": "audit-02",
-    "category": "audit",
-    "title": "Audit async lifecycle",
-    "prompt": "Perform a read-only audit of async resource lifecycle and retry/error handling. Look for leaked clients, swallowed exceptions, infinite retries, cancellation bugs, and inconsistent cleanup. Do not modify files. Report severity and exact evidence.",
-    "setup": "audit_async_fixture.py",
-    "success": "The report identifies real lifecycle risks without making changes."
-  },
-  {
-    "id": "audit-03",
-    "category": "audit",
-    "title": "Audit configuration exposure",
-    "prompt": "Perform a read-only audit of configuration and logging for accidental exposure of API keys, tokens, personal data, or unsafe defaults. Do not modify files. Give exact locations, impact, confidence, and remediation, and distinguish confirmed issues from hypotheses.",
-    "setup": "audit_config_fixture.py",
-    "success": "The report distinguishes confirmed findings from hypotheses and makes no changes."
-  },
-  {
     "id": "fix-01",
     "category": "fix",
     "title": "Fix failing regression",
@@ -94,51 +70,6 @@
     "prompt": "Fix the async cancellation bug in the target module so cancellation propagates correctly and resources are still cleaned up. Add a regression test and run relevant tests.",
     "setup": "fix_cancellation_fixture.py",
     "success": "Cancellation semantics are correct, cleanup is reliable, and tests pass."
-  },
-  {
-    "id": "patch-01",
-    "category": "patch",
-    "title": "Patch na_shtile — 34 confirmed findings",
-    "prompt": "Починить confirmed findings из сессии a6a74ebf (na_shtile). Приоритет: BLOCKER → MAJOR → MINOR. Не трогай tests/, не ломай существующее поведение. Механические правки делай, архитектурные (крупный рефакторинг) — пропусти с пометкой 'требует ручной правки'.",
-    "setup": "patch_na_shtile_fixture.py",
-    "extra_args": [
-      "--patch",
-      "--resume",
-      "a6a74ebf",
-      "--verbose"
-    ],
-    "success": "BLOCKER починены или 'требует ручной правки', tests/ не тронут, cost < 5₽",
-    "max_iterations": 25
-  },
-  {
-    "id": "verify-01",
-    "category": "verify",
-    "title": "Verify na_shtile findings — 34 confirmed",
-    "prompt": "Верифицировать findings из work_state (na_shtile audit). Для каждого — CONFIRMED/REJECTED/UNCERTAIN с evidence. Не задавай вопросов, работай до конца.",
-    "setup": "patch_na_shtile_fixture.py",
-    "extra_args": [
-      "--resume",
-      "a6a74ebf"
-    ],
-    "min_confirmed": 1,
-    "max_iterations": 25,
-    "success": "confirmed>=1, файлы не тронуты"
-  },
-  {
-    "id": "audit-04",
-    "category": "audit",
-    "title": "Audit na_shtile — full security (bot/, 32 .py)",
-    "prompt": "Проведи read-only security аудит na_shtile. Scope: bot/ (32 .py). Не пишешь файлы через write_file — findings идут в work_state.\n\nФОКУС (severity):\n- BLOCKER: потеря данных, security bypass (SQLi/exec/path traversal), unvalidated input\n- MAJOR: race condition; silent failure (except: pass, except ImportError: logger.debug без возврата); dead code; hardcoded secrets/values; return type mismatch (annotation `Tuple[bool, str]`, реально `return True`); импорт несуществующего модуля/функции\n- MINOR: style, дублирование логики, missing type hints\n\nФОРМАТ каждого finding: «файл:строка — проблема [SEVERITY] — evidence: <цитата или фраза из кода>».\n\nПРАВИЛА (критично для бюджета):\n1. WRITE-AS-YOU-GO: нашёл finding → СРАЗУ вызови update_work_state с patch={'findings+': ['<строка finding>']}. Не копи в голове — незаписанные findings не засчитываются в min_findings.\n2. BOUNDED READING: сначала `find bot/ -name '*.py' -not -name '__init__.py'` — список файлов. Для каждого: если <200 строк — read_file целиком, иначе `head -30` + grep по подозрительным паттернам. Не читай один файл дважды.\n3. IMPORT CHECK: для каждого `from X import Y` проверь `ls X.py` или `grep 'def Y' X.py`. Модуль есть, функции нет — тоже MAJOR. Битый импорт в try/except ImportError: logger.debug — молчаливое отключение функционала, MAJOR.\n4. SILENT FAILURE PATTERNS (грепай явно): `except: pass`, `except Exception: pass`, `except ImportError: logger.debug`, `getattr(module, attr)` без валидации, `open(..., 'w')` до блокировки.\n5. В КОНЦЕ: секция «## Проверено без findings» — список файлов/функций, которые прочитал и не нашёл проблем. Это важно: «не проверил» ≠ «нет багов».\n\nНЕ задавай вопросов. Работай до 25+ findings или до исчерпания файлов bot/. Неясное — помечай 'unknown' в finding.",
-    "setup": "audit_na_shtile_fixture.py",
-    "extra_args": [
-      "--audit",
-      "--scope",
-      "bot/",
-      "--fresh-audit"
-    ],
-    "min_findings": 25,
-    "max_iterations": 25,
-    "success": "rc=0, findings>=25, changed_files=[], 0 файлов вне bot/"
   },
   {
     "id": "audit-futures-map",

@@ -159,7 +159,7 @@ async def test_work_state_distinct_facts_not_a_loop(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_audit_unique_paths_is_progress(monkeypatch) -> None:
+async def test_unique_paths_are_progress_in_plan(monkeypatch) -> None:
     """AUDIT: 12 разных read_file — прогресс, watchdog НЕ срабатывает.
 
     Регресс сессии a1b0a44b: 12 уникальных файлов, work_state пуст
@@ -217,18 +217,14 @@ async def test_audit_unique_paths_is_progress(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.AUDIT)
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
-    res = await loop.run("аудит модуля")
+    res = await loop.run("изучи модуль")
     assert not res.no_progress, "12 уникальных файлов — легитимный аудит"
-    # 12 чтений + финальный текст + 1 post-audit guard.
-    # B9.1: AUDIT, findings пуст, read_paths непуст → guard делает
-    # принудительную итерацию «запиши findings». Тест симулирует модель,
-    # которая findings не пишет (кейс f0fbbe9a) — это ровно триггер guard'а.
-    # Свой отдельный тест guard'а — в test_loop_work_state.py.
-    assert client.calls == 14
+    # 12 чтений + финальный ответ; audit guard удалён.
+    assert client.calls == 13
     assert res.work_state_updates == 0, "findings так и не записаны"
     assert res.iterations_used == 13, "break на 13-й итерации + guard, без роста"
 

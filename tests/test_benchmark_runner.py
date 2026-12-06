@@ -114,7 +114,6 @@ def test_workflow_mode_routing_and_prompt_profiles():
     from benchmark import runner
 
     assert runner._task_mode_args({"category": "plan"}) == ["--plan"]
-    assert runner._task_mode_args({"category": "audit"}) == ["--audit"]
     assert runner._task_mode_args({"category": "act"}) == []
 
     task = {"category": "plan", "prompt": "inspect and plan"}
@@ -131,7 +130,7 @@ def test_workflow_mode_routing_and_prompt_profiles():
     )
 
 
-def test_workflow_tasks_cover_three_agent_modes():
+def test_workflow_tasks_cover_plan_and_act_modes():
     import json
 
     tasks_path = (
@@ -139,5 +138,5 @@ def test_workflow_tasks_cover_three_agent_modes():
     )
     tasks = json.loads(tasks_path.read_text(encoding="utf-8"))
 
-    assert {task["category"] for task in tasks} == {"plan", "act", "audit"}
+    assert {task["category"] for task in tasks} == {"plan", "act"}
     assert all(task.get("quality_review") for task in tasks)

@@ -13,7 +13,6 @@ import re
 import subprocess
 import sys
 import time
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -32,12 +31,6 @@ BENCHMARK_VARIANTS: dict[str, dict[str, Any]] = {
                 "\n\nBenchmark workflow: batch independent read-only tool calls in one turn. "
                 "Group related edits into one coherent change set and run relevant tests "
                 "once after that set, unless an intermediate result is needed to proceed."
-            ),
-            "audit": (
-                "\n\nBenchmark workflow: first determine which audit areas apply to this "
-                "stack and scope; skip irrelevant areas. Batch reads of related files, "
-                "record evidence-backed findings, and state what in-scope areas remain "
-                "unchecked."
             ),
         },
     },
@@ -77,10 +70,6 @@ def _task_mode_args(task: dict[str, Any]) -> list[str]:
     category = task.get("category", "act")
     if category == "plan":
         return ["--plan"]
-    if category == "audit":
-        return ["--audit"]
-    if category == "verify":
-        return ["--verify"]
     return []
 
 
@@ -91,8 +80,6 @@ def _variant_prompt(task: dict[str, Any], variant: dict[str, Any]) -> str:
         "create": "act",
         "refactor": "act",
         "fix": "act",
-        "patch": "act",
-        "verify": "verify",
     }.get(category, category)
     suffixes = variant.get("prompt_suffixes", {})
     return str(task["prompt"]) + str(suffixes.get(mode, ""))
@@ -264,7 +251,7 @@ def run_case(
     variant: dict[str, Any] | None = None,
     repeat: int = 1,
 ) -> dict[str, Any]:
-    # Per-task override: audit 74 файла = 25 итераций, fix = 12.
+    # Per-task overrides may tune iteration limits for specific tasks.
     variant = variant or {"id": "default"}
     variant_id = str(variant.get("id") or "default")
     max_iterations = int(
@@ -295,15 +282,11 @@ def run_case(
         case_sessions = run_dir / "sessions" / case_id
         case_sessions.mkdir(parents=True, exist_ok=True)
         _prepare_fixture(workspace, task.get("setup", ""), task["id"], case_sessions)
-        # Fixture may seed a session (e.g. patch/verify); subtract its usage
-        # and transcript metrics from the run's results.
         baseline_session = _latest_session(workspace, case_sessions) or {}
         baseline_usage = dict(baseline_session.get("total_usage") or {})
         baseline_iterations, baseline_tool_calls = _session_metrics(
             case_sessions, str(baseline_session.get("id") or "") or None
         )
-        baseline_patch_count = len(baseline_session.get("patch_results") or [])
-        baseline_verify_count = len(baseline_session.get("verify_results") or [])
         # Baseline — после fixture: её файлы не «изменения модели».
         baseline_changed = set(_git("diff", "--name-only", cwd=workspace).splitlines())
         baseline_files = {
@@ -352,7 +335,7 @@ def run_case(
         session = _latest_session(workspace, case_sessions) or {}
         # B9.2g.bench: snapshot — следующий прогон (другая модель)
         # перезаписывает run_dir/sessions/a6a74ebf.json через fixture.
-        # Без snapshot остаётся только последняя модель (verify-01: 6 → 1).
+        # Без snapshot остаётся только последняя модель для этого case.
         _snap_dir = run_dir / "sessions" / "snapshots"
         _snap_dir.mkdir(parents=True, exist_ok=True)
         (_snap_dir / f"{case_id}.json").write_text(
@@ -362,14 +345,6 @@ def run_case(
                     "model": model,
                     "task_id": task["id"],
                     "category": task["category"],
-                    "baseline_verify_count": baseline_verify_count,
-                    "baseline_patch_count": baseline_patch_count,
-                    "verify_results_new": (session.get("verify_results") or [])[
-                        baseline_verify_count:
-                    ],
-                    "patch_results_new": (session.get("patch_results") or [])[
-                        baseline_patch_count:
-                    ],
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -387,7 +362,6 @@ def run_case(
                 "cost",
             )
         }
-        new_patch_results = (session.get("patch_results") or [])[baseline_patch_count:]
         # Count only this case's transcript and subtract a fixture-seeded
         # session, rather than guessing from the globally newest session.
         total_iterations, total_tool_calls = _session_metrics(
@@ -395,21 +369,11 @@ def run_case(
         )
         act_iterations = max(0, total_iterations - baseline_iterations)
         act_tool_calls = max(0, total_tool_calls - baseline_tool_calls)
-        patch_iterations = sum(int(pr.get("iterations", 0)) for pr in new_patch_results)
-        new_verify_results = (session.get("verify_results") or [])[
-            baseline_verify_count:
-        ]
-        verify_iterations = sum(
-            int(vr.get("iterations", 0)) for vr in new_verify_results
-        )
-        verify_confirmed = sum(
-            1 for vr in new_verify_results if vr.get("status") == "confirmed"
-        )
         git_stats = _git_stats(
             workspace, benchmark_base, baseline_files, baseline_changed
         )
-        # После прогона: pytest в worktree. Только для не-audit с правками.
-        # Аудит read-only. create/refactor/fix — тесты обязательны (prompt),
+        # После прогона запускаем pytest в worktree, если есть изменения.
+        # Для create/refactor/fix тесты обязательны (prompt),
         # success без них ложный (B9.2: deepseek подгонял assert'ы).
         # rc=4/5 (usage / no tests) — ran=False; passed только rc==0.
         tests: dict[str, Any] = {
@@ -418,10 +382,7 @@ def run_case(
             "returncode": None,
             "tail": "",
         }
-        if (
-            task["category"] not in ("audit", "plan", "verify")
-            and git_stats["changed_files"]
-        ):
+        if task["category"] != "plan" and git_stats["changed_files"]:
             _restore_fixture_files(workspace, benchmark_base)
             try:
                 # B9.2g.bench: worktree venv (symlink из fixture) — иначе
@@ -459,79 +420,16 @@ def run_case(
             "model": model,
             "returncode": rc,
             "duration_seconds": round(time.monotonic() - started, 3),
-            # B9.2g.bench: run_patch не пишет в session.messages/request_count,
-            # берём из patch_results (сумма итераций новых прогонов).
-            "iterations": patch_iterations + verify_iterations + act_iterations,
-            "llm_requests": patch_iterations + verify_iterations + act_iterations,
+            "iterations": act_iterations,
+            "llm_requests": act_iterations,
             "tool_calls": act_tool_calls,
             "usage": usage,
             "git": git_stats,
             "tests": tests,
             "log": str(log.relative_to(run_dir)),
         }
-        # B11 audit: meta.json из .agent-coder/audit-*/ (findings/coverage/total)
-        audit_meta = {}
-        if task["category"] == "audit":
-            for meta_path in workspace.glob(".agent-coder/audit-*/meta.json"):
-                with suppress(OSError, json.JSONDecodeError):
-                    audit_meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        if audit_meta:
-            result["audit"] = {
-                "findings": audit_meta.get("findings_count", 0),
-                "coverage": audit_meta.get("coverage_count", 0),
-                "total_files": len(task.get("scope_files") or [])
-                or audit_meta.get("total_files", 0),
-            }
-            _evidenced = result["audit"]["findings"]
-            _det_groups = []
-            for _pat in (
-                ".agent-coder/audit-*/findings*.json",
-                ".agent-coder/audit-*/findings*.jsonl",
-            ):
-                try:
-                    for _fp in workspace.glob(_pat):
-                        try:
-                            _c = json.loads(_fp.read_text(encoding="utf-8"))
-                            _det_groups.append(_c if isinstance(_c, list) else [_c])
-                        except (OSError, json.JSONDecodeError):
-                            pass
-                except OSError:
-                    pass
-            _det_flat = [r for g in _det_groups for r in g] if _det_groups else []
-            if _det_flat:
-                _sev = ("severity", "level")
-                _flp = ("file", "path", "file_path")
-                _ln = ("line", "line_no", "line_number")
-                _evidenced = sum(
-                    1
-                    for _r in _det_flat
-                    if isinstance(_r, dict)
-                    and any(_r.get(k) for k in _sev)
-                    and any(_r.get(k) for k in _flp)
-                    and any(_r.get(k) for k in _ln)
-                )
-            result["audit"]["evidenced_findings"] = _evidenced
         if task["category"] == "plan":
             result["success"] = rc == 0 and not git_stats["tracked_changed"]
-        elif task["category"] == "audit":
-            min_findings = int(task.get("min_findings", 0))
-            result["success"] = (
-                rc == 0
-                and not git_stats["tracked_changed"]
-                and result.get("audit", {}).get(
-                    "evidenced_findings", result.get("audit", {}).get("findings", 0)
-                )
-                >= min_findings
-            )
-        elif task["category"] == "verify":
-            # verify — read-only: файлы не меняются, ценим confirmed findings.
-            min_confirmed = int(task.get("min_confirmed", 1))
-            result["success"] = (
-                rc == 0
-                and not git_stats["tracked_changed"]
-                and verify_confirmed >= min_confirmed
-            )
-            result["verify"] = {"confirmed": verify_confirmed}
         else:
             result["success"] = (
                 rc == 0 and bool(git_stats["changed_files"]) and tests["passed"]
