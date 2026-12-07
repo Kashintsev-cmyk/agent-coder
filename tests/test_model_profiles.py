@@ -101,6 +101,12 @@ class TestDeepSeekV4_1Flash:
         )
         assert kwargs["reasoning_effort"] == "low"
 
+    def test_explicit_none_disables_profile_baseline(self) -> None:
+        kwargs = _build_request_kwargs(
+            "deepseek/deepseek-v4.1-flash", MSG, reasoning_effort="none"
+        )
+        assert kwargs["reasoning_effort"] == "none"
+
     def test_explicit_temperature_ignored(self) -> None:
         # loop.py передаёт 0.2 — для thinking mode это игнор, профиль важнее.
         kwargs = _build_request_kwargs(

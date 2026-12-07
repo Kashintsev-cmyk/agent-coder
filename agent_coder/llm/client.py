@@ -163,8 +163,9 @@ def _build_request_kwargs(
     GPT-5/6 отклоняют любое не-дефолтное значение).
 
     `reasoning_effort` — пользовательский выбор важнее профиля: если
-    задан явно, уходит как есть; если None/"" — берётся baseline из
-    профиля (DeepSeek "high", GLM "max").
+    задан явно, уходит как есть, включая "none"; если None/"" — берётся
+    baseline из профиля (DeepSeek "high", GLM "max"). "none" отключает
+    профильный baseline на endpoint'ах, которые поддерживают этот параметр.
 
     Для моделей вне реестра (profile is None) — legacy-поведение:
     явный `temperature` уходит как есть.
@@ -201,7 +202,9 @@ def _build_request_kwargs(
     if _supports(model, "reasoning_effort") is False:
         reasoning_effort = None  # Явный сброс: модель не поддерживает, не отправлять
     if _supports(model, "reasoning_effort") is not False:
-        if reasoning_effort and reasoning_effort not in ("none", ""):
+        if reasoning_effort == "none":
+            kwargs["reasoning_effort"] = "none"
+        elif reasoning_effort:
             kwargs["reasoning_effort"] = reasoning_effort
         elif profile is not None and "reasoning_effort" in profile:
             kwargs["reasoning_effort"] = profile["reasoning_effort"]
@@ -315,8 +318,9 @@ class LLMClient:
         `source` — откуда вызов (loop/guard/compress) — для счётчиков.
 
         `reasoning_effort` — none | minimal | low | medium | high | xhigh |
-        max | ultra | None. При "none" или None параметр не передаётся
-        (модель работает без reasoning).
+        max | ultra | None. Явный "none" передаётся, чтобы отключить
+        профильный baseline на поддерживающих его endpoint'ах. None означает
+        использовать baseline профиля, если он задан.
 
         `max_tokens` — лимит выхода. None → config.MAX_OUTPUT_TOKENS,
         0 → не отправлять.

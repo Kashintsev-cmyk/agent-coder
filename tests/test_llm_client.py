@@ -294,9 +294,9 @@ def test_reasoning_effort_medium():
     assert kw["reasoning_effort"] == "medium"
 
 
-def test_reasoning_effort_none_skipped():
+def test_reasoning_effort_none_passed():
     kw = _build_request_kwargs("m", [], reasoning_effort="none")
-    assert "reasoning_effort" not in kw
+    assert kw["reasoning_effort"] == "none"
 
 
 def test_reasoning_effort_empty_skipped():

@@ -271,9 +271,12 @@ RouterAI и кэшируются на диск.
 
 `reasoning_effort` — пользовательский выбор (UI 💭 Reasoning,
 `session.reasoning_effort`) **перебивает** baseline из профиля
-(DeepSeek `high`, GLM `max`). Если явно `none`/`""` — baseline применяется.
+(DeepSeek `high`, GLM `max`). Явный `none` передаётся модели и не
+заменяется baseline профиля; пустое значение или отсутствие выбора оставляет
+baseline. Эффект `none` подтверждён пробой на DeepSeek через BytePlus; другие
+endpoint'ы RouterAI могут обрабатывать параметр иначе.
 
-Контракт покрыт `tests/test_model_profiles.py` (19 тестов).
+Контракт покрыт `tests/test_model_profiles.py` (20 тестов).
 
 ### Роутер моделей
 
