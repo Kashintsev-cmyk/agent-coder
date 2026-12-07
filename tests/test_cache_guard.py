@@ -43,7 +43,7 @@ def test_good_request_resets_streak() -> None:
     assert g.observe(110_000, 0, 110_000) is False  # плохой
     assert g.observe(111_000, 110_000, 1_000) is False  # восстановился
     assert g.bad_run == 0
-    assert g.observe(112_000, 0, 112_000) is False  # снова один плохой, не стоп
+    assert g.observe(112_000, 0, 10_000) is False  # обычный промах: серия началась заново
 
 
 def test_provider_without_cache_is_not_tripped() -> None:
@@ -175,3 +175,14 @@ async def test_loop_disabled_guard_does_not_stop(monkeypatch) -> None:
         res = await loop.run(f"задача {i}")
         assert not res.cache_guard_tripped
     assert client.calls == 3
+
+
+def test_stops_immediately_on_catastrophic_cache_reset() -> None:
+    g = _guard(streak=2)
+
+    # Предыдущий запрос почти целиком прочитан из прогретого кеша.
+    assert g.observe(116_443, 114_468, 0) is False
+
+    # Почти весь следующий большой запрос записан заново:
+    # аварийная защита срабатывает сразу, не дожидаясь второго промаха.
+    assert g.observe(117_624, 8_352, 109_269) is True

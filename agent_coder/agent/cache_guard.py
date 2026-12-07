@@ -7,7 +7,7 @@
 Правило «плохого» запроса:
 - в предыдущем запросе кеш был (cache_read или cache_write > 0);
 - текущий промпт достаточно большой (input >= min_input);
-- cache_read упал ниже ratio * input предыдущего запроса.
+- cache_read упал ниже ratio от предыдущего cache_read (или cache_write, если чтения не было).
 
 Подряд `streak` плохих запросов → trip. Хороший запрос сбрасывает серию.
 Провайдер без кеша (все поля 0) «плохим» не считается — защита не трогает.
@@ -53,11 +53,31 @@ class CacheGuard:
         if prev is None:
             self._bad_run = 0
             return False
-        had_cache = prev.cache_read > 0 or prev.cache_write > 0
-        bad = (
-            had_cache
+
+        # Аварийный сброс прогретого кеша: почти весь предыдущий prompt
+        # читался из кеша, а теперь большая часть входа записывается заново.
+        # Останавливаемся сразу, не оплачивая второй такой запрос.
+        hard_cache_reset = (
+            prev.input_tokens >= self.min_input
+            and prev.cache_read >= 0.8 * prev.input_tokens
+            and prev.cache_write <= 0.05 * prev.input_tokens
             and cur.input_tokens >= self.min_input
-            and cur.cache_read < self.ratio * prev.input_tokens
+            and cur.cache_read < 0.2 * prev.cache_read
+            and cur.cache_write >= 0.5 * cur.input_tokens
+        )
+        if hard_cache_reset:
+            self._bad_run = self.streak
+            return True
+
+        # Сравниваем с предыдущим объёмом кеш-хита, а не со всем input:
+        # input включает и изменившийся/заново записанный хвост контекста.
+        # Если предыдущий запрос только записывал кеш, используем запись
+        # как базу для проверки следующего запроса.
+        previous_cached_prefix = prev.cache_read or prev.cache_write
+        bad = (
+            previous_cached_prefix > 0
+            and cur.input_tokens >= self.min_input
+            and cur.cache_read < self.ratio * previous_cached_prefix
         )
         self._bad_run = self._bad_run + 1 if bad else 0
         return self._bad_run >= self.streak
