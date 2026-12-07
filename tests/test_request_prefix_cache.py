@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_coder.agent.compression import estimate_tokens
 from agent_coder.agent.loop import AgentLoop, LoopEvents
 from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
@@ -153,18 +154,42 @@ async def test_volatile_block_not_persisted_in_history(tmp_path) -> None:
 
 
 async def test_history_is_prefix_of_request(tmp_path) -> None:
-    """История сессии — префикс отправленного списка (кэш растёт, не скачет)."""
+    """Полное чтение видно следующему запросу, затем в истории остаётся маркер."""
     client = _RecordingClient()
     session = _session(tmp_path)
     loop = _loop(session, client)
 
     await loop.run("прочитай a.py")
 
-    for sent in client.sent:
-        # Волатильный хвост может отсутствовать, поэтому история — префикс.
-        assert sent[: len(sent) - 1] == [
-            dict(m) for m in session.messages[: len(sent) - 1]
-        ] or sent == [dict(m) for m in session.messages[: len(sent)]]
+    assert len(client.sent) >= 2
+    tool_messages_in_second_request = [
+        m for m in client.sent[1] if m.get("role") == "tool"
+    ]
+    assert len(tool_messages_in_second_request) == 1
+    assert "def foo" in tool_messages_in_second_request[0]["content"]
+    assert session.last_estimate_tokens == estimate_tokens(client.sent[-1])
+
+    # Полная история остаётся нетронутой для компрессии и экспорта.
+    stored_tool_messages = [m for m in session.messages if m.get("role") == "tool"]
+    assert len(stored_tool_messages) == 1
+    assert "def foo" in stored_tool_messages[0]["content"]
+
+    # В запросе использованное чтение заменено компактной заметкой.
+    projected, _ = loop._request_payload()
+    projected_tool_messages = [m for m in projected if m.get("role") == "tool"]
+    assert len(projected_tool_messages) == 1
+    assert "def foo" not in projected_tool_messages[0]["content"]
+    assert "a.py" in projected_tool_messages[0]["content"]
+
+    # Уплотнение меняет только хвост после чтения; новая проекция стабильна
+    # между запросами, пока история и состояние сессии не меняются.
+    full_request = client.sent[-1]
+    tool_index = next(
+        i for i, message in enumerate(full_request) if message.get("role") == "tool"
+    )
+    assert full_request[:tool_index] == projected[:tool_index]
+    projected_again, _ = loop._request_payload()
+    assert projected_again == projected
 
 
 async def test_no_rebuild_when_state_unchanged(tmp_path) -> None:

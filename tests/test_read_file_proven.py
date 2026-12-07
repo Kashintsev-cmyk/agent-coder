@@ -21,19 +21,19 @@ def _ctx(tmp_path, read_paths=None) -> ToolContext:
 
 
 @pytest.mark.asyncio
-async def test_full_read_of_proven_rejected(tmp_path) -> None:
+async def test_full_read_of_proven_allowed(tmp_path) -> None:
     f = tmp_path / "a.py"
     f.write_text("line1\nline2\nline3\n", encoding="utf-8")
     out = await _execute({"path": "a.py"}, _ctx(tmp_path, {"a.py": "digest"}))
-    assert "уже прочитан" in out
-    assert "offset" in out.lower()
+    assert "line1" in out
+    assert "line3" in out
 
 
 @pytest.mark.asyncio
-async def test_full_read_of_proven_with_dot_slash_rejected(tmp_path) -> None:
+async def test_full_read_of_proven_with_dot_slash_allowed(tmp_path) -> None:
     (tmp_path / "a.py").write_text("x\n", encoding="utf-8")
     out = await _execute({"path": "./a.py"}, _ctx(tmp_path, {"a.py": "d"}))
-    assert "уже прочитан" in out
+    assert "x" in out
 
 
 @pytest.mark.asyncio

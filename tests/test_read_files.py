@@ -72,9 +72,9 @@ async def test_total_cap_skips_rest(tmp_path, monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_already_read_full_read_not_overwritten(tmp_path) -> None:
+async def test_already_read_full_read_returns_current_content(tmp_path) -> None:
     (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
     rp = {"a.py": "old-digest"}
     out = await rf._execute({"paths": ["a.py"]}, _ctx(tmp_path, rp))
-    assert "уже прочитан" in out
-    assert rp["a.py"] == "old-digest"
+    assert "x = 1" in out
+    assert "уже прочитан" not in out

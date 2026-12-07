@@ -163,19 +163,6 @@ async def _execute_result(
     # R13: is_full_read — «читать всё целиком», даже с offset=0 (обход).
     is_full_read = (offset == 0) and (limit is None)
 
-    # R13: full-read по уже прочитанному файлу отвергаем — модель перечитывает
-    # 28/32 файлов в resume (na_shtile с2, cost 8.19₽). Разрешено: offset/limit
-    # для уточнения конкретных строк.
-    if is_full_read and ctx.read_paths:
-        known = {k.replace("\\", "/").lstrip("./") for k in ctx.read_paths}
-        rel_clean = rel.replace("\\", "/").lstrip("./")
-        if rel_clean in known:
-            return _read_rejected(
-                f"Файл {rel} уже прочитан (см. [ПРОЧИТАННЫЕ ФАЙЛЫ]). "
-                f"НЕ перечитывай целиком — используй offset/limit для "
-                f"конкретных строк (например, offset=285 limit=20) или search."
-            )
-
     size = full.stat().st_size
     # Если пользователь передал offset/limit — это ОК для больших файлов.
     # Блокируем только «читать всё целиком» для слишком больших файлов.

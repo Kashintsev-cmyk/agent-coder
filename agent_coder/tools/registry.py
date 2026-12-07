@@ -79,9 +79,9 @@ class ToolContext:
     yolo: bool = False
     session_id: str = ""  # для search_history (архив сжатой истории)
     work_state: Any | None = None  # WorkStateHandle; Any — без цикла импортов
-    # R13: уже прочитанные файлы {path: digest}. read_file с полным чтением
-    # по ним отвергается (только offset/limit). None — для tools/адаптеров,
-    # которым state не нужен (например, telegram).
+    # Прочитанные файлы {path: digest} для краткой подсказки в prompt.
+    # Это не блокирует повторное чтение актуального содержимого.
+    # None — для tools/адаптеров, которым state не нужен (например, telegram).
     read_paths: dict[str, str] | None = None
     # Legacy path scope: относительные пути от workspace, независимо от режима;
     # None/[] — без дополнительного ограничения области.

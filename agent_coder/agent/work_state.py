@@ -416,14 +416,14 @@ def render_read_paths(
     if not items:
         return ""
     header = (
-        "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал в этой сессии. "
-        "НЕ ПЕРЕЧИТЫВАЙ целиком: read_file по ним отвергается. "
-        "Детали — read_file с offset/limit или search_history:"
+        "[ПРОЧИТАННЫЕ ФАЙЛЫ] — краткие ориентиры, содержимое могло измениться. "
+        "Для актуального состояния читай файл через read_file; после правки "
+        "сверяйся с текущим файлом и diff:"
     )
     hidden_by_count = len(read_paths) - len(items)
     lines = [header, *(f"- {path}: {digest}" for path, digest in items)]
     if hidden_by_count:
-        lines.append(f"…ещё {hidden_by_count} файлов скрыто (см. search_history)")
+        lines.append(f"…ещё {hidden_by_count} файлов скрыто")
     text = "\n".join(lines)
     if max_chars is None or len(text) <= max_chars:
         return text
@@ -432,7 +432,7 @@ def render_read_paths(
     for path, digest in reversed(items):
         line = f"- {path}: {digest}"
         omitted = len(read_paths) - len(selected) - 1
-        marker = f"…ещё {omitted} файлов скрыто или сокращено (см. search_history)"
+        marker = f"…ещё {omitted} файлов скрыто или сокращено"
         candidate = "\n".join((header, *reversed([*selected, line]), marker))
         if len(candidate) > max_chars:
             break
@@ -440,20 +440,20 @@ def render_read_paths(
 
     if not selected:
         omitted = len(read_paths)
-        marker = f"…ещё {omitted} файлов скрыто или сокращено (см. search_history)"
+        marker = f"…ещё {omitted} файлов скрыто или сокращено"
         room = max_chars - len(header) - len(marker) - 2
         if room > 1:
             path, digest = items[-1]
             selected = [f"- {path}: {digest}"[: room - 1].rstrip() + "…"]
     omitted = len(read_paths) - len(selected)
-    marker = f"…ещё {omitted} файлов скрыто или сокращено (см. search_history)"
+    marker = f"…ещё {omitted} файлов скрыто или сокращено"
     bounded = "\n".join((header, *reversed(selected), marker))
     if len(bounded) <= max_chars:
         return bounded
     return _limit_prompt_text(
         bounded,
         max_chars,
-        "… список прочитанных файлов сокращён (см. search_history)",
+        "… список прочитанных файлов сокращён",
     )
 
 

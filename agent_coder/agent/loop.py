@@ -18,7 +18,7 @@ from typing import Any
 
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 
-from agent_coder.agent import compression, history_archive
+from agent_coder.agent import compression
 from agent_coder.agent.cache_guard import CacheGuard
 from agent_coder.agent.prompts import system_prompt, volatile_block
 from agent_coder.agent.session import Session
@@ -152,6 +152,74 @@ def _read_path_keys(tc: ToolCall) -> list[str]:
         return [f"read_file:{str(p).strip()}" for p in raw if str(p).strip()]
     key = _read_path_key(tc)
     return [key] if key is not None else []
+
+
+def _compact_consumed_read_results(messages: list[dict[str, Any]]) -> int:
+    """Заменить уже использованные результаты чтения краткими маркерами.
+
+    Результат считается использованным, если после соответствующего tool
+    ответа в истории уже есть ответ assistant. Первый запрос после чтения
+    поэтому получает полный текст; следующие — только маркер.
+    """
+    calls: dict[str, tuple[str, list[str]]] = {}
+    for message in messages:
+        if message.get("role") != "assistant":
+            continue
+        for tool_call in message.get("tool_calls") or []:
+            function = tool_call.get("function") or {}
+            name = function.get("name")
+            call_id = tool_call.get("id")
+            if name not in {"read_file", "read_files"} or not call_id:
+                continue
+            arguments = function.get("arguments") or {}
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except (TypeError, ValueError):
+                    arguments = {}
+            if not isinstance(arguments, dict):
+                arguments = {}
+            raw_paths = (
+                arguments.get("paths")
+                if name == "read_files"
+                else [arguments.get("path")]
+            )
+            paths = (
+                [str(path).strip() for path in raw_paths if str(path).strip()]
+                if isinstance(raw_paths, list)
+                else []
+            )
+            calls[str(call_id)] = (name, paths)
+
+    compacted = 0
+    for index, message in enumerate(messages):
+        if message.get("role") != "tool":
+            continue
+        call = calls.get(str(message.get("tool_call_id") or ""))
+        if call is None or not any(
+            later.get("role") == "assistant" for later in messages[index + 1 :]
+        ):
+            continue
+        name, paths = call
+        label = ", ".join(paths[:5]) or name
+        if len(paths) > 5:
+            label += f" и ещё {len(paths) - 5}"
+        content = str(message.get("content") or "")
+        ranges = [
+            line.strip()
+            for line in content.splitlines()
+            if "(строки " in line and line.rstrip().endswith(":")
+        ]
+        range_note = ""
+        if ranges:
+            range_note = " Диапазон: " + "; ".join(ranges[:10])[:1200] + "."
+        message["content"] = (
+            f"[Результат чтения {label} убран из контекста после использования."
+            f"{range_note} "
+            "При необходимости прочитай актуальное содержимое через read_file.]"
+        )
+        compacted += 1
+    return compacted
 
 
 _WORKSPACE_SNAPSHOT_EXCLUDED = frozenset(
@@ -464,9 +532,10 @@ class AgentLoop:
             # Эвристика по ровно той истории, которую увидит провайдер.
             # Оценку снимаем на итерации N и сверяем с usage на итерации N —
             # получается коэффициент перевода эвристики в реальные токены.
-            sent_estimate_tokens = compression.estimate_tokens(self.session.messages)
-
             request_messages, stable_count = self._request_payload()
+            # Калибруем оценку по тому же payload, который получает провайдер,
+            # включая компактную проекцию чтений и волатильный хвост.
+            sent_estimate_tokens = compression.estimate_tokens(request_messages)
             try:
                 response = await self.client.chat(
                     messages=request_messages,
@@ -1103,7 +1172,7 @@ class AgentLoop:
         return outcome
 
     def _append_tool_result(self, tc: ToolCall, result: str) -> None:
-        """Сохранить полный результат инструмента в архиве и истории сессии.
+        """Сохранить полный результат инструмента в истории сессии.
 
         Не сжимаем результат перед следующим запросом модели: сокращение
         могло скрыть нужные данные. Ограничения захвата и контекста
@@ -1113,7 +1182,6 @@ class AgentLoop:
         rejected) тоже фиксировался на диске, а не только success.
         """
         full_msg = {"role": "tool", "tool_call_id": tc.id, "content": result}
-        history_archive.append_messages(self.session.id, [full_msg])
         self.session.add_message(full_msg)
         self.session.save()
 
@@ -1193,16 +1261,20 @@ class AgentLoop:
         и каждый turn промахнётся (probe 2026-11-20: 27/27 cache=0).
         None — хвоста нет, стабилен весь запрос.
         """
+        # Уплотняем только копию для запроса. Полная история остаётся
+        # доступна компрессии и экспорту сессии.
+        history = [dict(message) for message in self.session.messages]
+        _compact_consumed_read_results(history)
         tail = volatile_block(
             self._work_state_handle(),
             self.session.read_paths or None,
             mode=self.session.mode,
         )
         if not tail:
-            return self.session.messages, None
+            return history, None
         return (
-            [*self.session.messages, {"role": "user", "content": tail}],
-            len(self.session.messages),
+            [*history, {"role": "user", "content": tail}],
+            len(history),
         )
 
     def _request_messages(self) -> list[dict[str, Any]]:

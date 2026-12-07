@@ -19,11 +19,11 @@ def test_keeps_recent_not_alphabet() -> None:
     assert "…ещё 10 файлов скрыто" in out
 
 
-def test_hidden_hint_is_search_history() -> None:
+def test_hidden_hint_does_not_point_to_stale_archive() -> None:
     n = MAX_READ_PATHS_IN_PROMPT
     paths = {f"p_{i:03d}.py": f"p_{i:03d}.py" for i in range(n + 3)}
     out = render_read_paths(paths)
-    assert "search_history" in out
+    assert "search_history" not in out
 
 
 def test_under_limit_shows_all_no_hidden() -> None:
