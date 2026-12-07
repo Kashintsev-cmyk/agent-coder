@@ -119,16 +119,26 @@ async def cb_menu_reasoning(query: CallbackQuery) -> None:
         await query.answer("Нет сессии", show_alert=True)
         return
     m = catalog.get(session.model)
-    # reasoning_effort, а не reasoning: у claude/gpt-6* reasoning есть, а
-    # градации усилий нет (0/N endpoints) — уровни в меню ни на что не влияют.
-    if not m or not m.reasoning_effort:
+    from agent_coder.models import reasoning_levels_for
+
+    levels = reasoning_levels_for(session.model, bool(m and m.reasoning_effort))
+    if not levels:
         await query.answer(
             "Модель не поддерживает настройку уровня reasoning", show_alert=True
         )
         return
+    note = (
+        "\n\n<i>none проверен на отдельных маршрутах RouterAI; "
+        "другой endpoint может его игнорировать.</i>"
+        if "none" in levels
+        else ""
+    )
     await query.message.edit_text(
-        f"💭 <b>Уровень reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>",
-        reply_markup=keyboards.reasoning_keyboard(session.reasoning_effort),
+        f"💭 <b>Уровень reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>"
+        f"{note}",
+        reply_markup=keyboards.reasoning_keyboard(
+            session.reasoning_effort, levels=levels
+        ),
         parse_mode="HTML",
     )
     await query.answer()
@@ -140,6 +150,13 @@ async def cb_setreason(query: CallbackQuery) -> None:
     session = _get_active_session(query.message.chat.id)
     if not session:
         await query.answer("Нет сессии", show_alert=True)
+        return
+    m = catalog.get(session.model)
+    from agent_coder.models import reasoning_levels_for
+
+    levels = reasoning_levels_for(session.model, bool(m and m.reasoning_effort))
+    if level not in levels:
+        await query.answer("Этот уровень недоступен для модели", show_alert=True)
         return
     session.reasoning_effort = level
     session.save()

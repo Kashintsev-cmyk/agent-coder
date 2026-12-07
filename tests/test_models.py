@@ -13,6 +13,7 @@ from agent_coder.models import (
     capabilities,
     feature_badges,
     find_model,
+    reasoning_levels_for,
     supports,
 )
 
@@ -156,6 +157,16 @@ def test_supports_delegates_to_catalog(monkeypatch):
     assert supports("test/x", "tools") is True
     assert supports("test/x", "web_search_builtin") is False
     assert capabilities("test/x") == sorted(["vision", "tools", "reasoning"])
+
+
+# --- Reasoning UI levels ---
+
+
+def test_reasoning_levels_only_include_none_for_probed_models():
+    assert "none" in reasoning_levels_for("deepseek/deepseek-v4.1-flash-1017", True)
+    assert reasoning_levels_for("openai/gpt-6-luna", False) == ["none"]
+    assert "none" not in reasoning_levels_for("z-ai/glm-5.3-flash", True)
+    assert reasoning_levels_for("unknown/model", False) == []
 
 
 # --- feature_badges ---

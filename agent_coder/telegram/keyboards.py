@@ -168,10 +168,13 @@ def models_keyboard(current_model: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def reasoning_keyboard(current: str) -> InlineKeyboardMarkup:
-    """Уровни reasoning, которые принимает routerai."""
+def reasoning_keyboard(
+    current: str, levels: list[str] | None = None
+) -> InlineKeyboardMarkup:
+    """Доступные для модели уровни reasoning."""
     from agent_coder.models import REASONING_LEVELS
 
+    levels = levels if levels is not None else REASONING_LEVELS
     labels = {
         "none": "⚪ none — без раздумий",
         "minimal": "🟢 minimal — быстро",
@@ -183,7 +186,7 @@ def reasoning_keyboard(current: str) -> InlineKeyboardMarkup:
         "ultra": "🔥 ultra — экстрим",
     }
     rows = []
-    for level in REASONING_LEVELS:
+    for level in levels:
         mark = "✅ " if level == current else "▫️ "
         rows.append(
             [
@@ -273,7 +276,9 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     # reasoning есть, а градации усилий нет — уровни в /reasoning не на что
     # не влияют (probe 2026-11-21: параметр молча игнорируется).
     quick: list[InlineKeyboardButton] = []
-    if m and m.reasoning_effort:
+    from agent_coder.models import reasoning_levels_for
+
+    if reasoning_levels_for(session.model, bool(m and m.reasoning_effort)):
         quick.append(
             InlineKeyboardButton(
                 text=f"💭 {session.reasoning_effort}",

@@ -280,14 +280,24 @@ def _model_picker(session: Session) -> None:
 
 
 def _reasoning_picker(session: Session) -> None:
-    from agent_coder.models import REASONING_LEVELS, find_model
+    from agent_coder.model_catalog import catalog
+    from agent_coder.models import reasoning_levels_for
 
-    m = find_model(session.model)
-    if m and not m.reasoning:
-        ui.print_error(f"Модель {session.model} не поддерживает reasoning")
+    catalog_model = catalog.get(session.model)
+    levels = reasoning_levels_for(
+        session.model, bool(catalog_model and catalog_model.reasoning_effort)
+    )
+    if not levels:
+        ui.print_error(f"Модель {session.model} не поддерживает настройку reasoning")
         return
+
     ui.print_info(f"\nТекущий reasoning: {session.reasoning_effort}\n")
-    for i, level in enumerate(REASONING_LEVELS, 1):
+    if "none" in levels:
+        ui.print_info(
+            "Примечание: none проверен на отдельных маршрутах RouterAI; "
+            "другой endpoint может его игнорировать.\n"
+        )
+    for i, level in enumerate(levels, 1):
         mark = "*" if level == session.reasoning_effort else " "
         ui.print_info(f"  {mark} {i}. {level}")
     choice = ui.console.input("\nНомер [Enter — отмена]: ").strip()
@@ -295,7 +305,7 @@ def _reasoning_picker(session: Session) -> None:
         return
     try:
         idx = int(choice) - 1
-        level = REASONING_LEVELS[idx]
+        level = levels[idx]
     except (ValueError, IndexError):
         ui.print_error("Неверный номер")
         return

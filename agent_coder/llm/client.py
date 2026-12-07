@@ -199,12 +199,17 @@ def _build_request_kwargs(
     # 0/N endpoints. RouterAI такой параметр молча игнорирует (probe
     # 2026-11-21: HTTP 200 с параметром и без), но отправлять его бессмысленно:
     # UI показывал бы уровень reasoning, который ни на что не влияет.
-    if _supports(model, "reasoning_effort") is False:
-        reasoning_effort = None  # Явный сброс: модель не поддерживает, не отправлять
-    if _supports(model, "reasoning_effort") is not False:
-        if reasoning_effort == "none":
+    effort_supported = _supports(model, "reasoning_effort")
+    if reasoning_effort == "none":
+        # none проверен только для перечисленных моделей. Не выводим его
+        # из общей capability: некоторые модели принимают effort, но явно
+        # отвергают значение "none".
+        from agent_coder.models import REASONING_NONE_MODELS
+
+        if model in REASONING_NONE_MODELS:
             kwargs["reasoning_effort"] = "none"
-        elif reasoning_effort:
+    elif effort_supported is not False:
+        if reasoning_effort:
             kwargs["reasoning_effort"] = reasoning_effort
         elif profile is not None and "reasoning_effort" in profile:
             kwargs["reasoning_effort"] = profile["reasoning_effort"]

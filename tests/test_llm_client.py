@@ -295,7 +295,9 @@ def test_reasoning_effort_medium():
 
 
 def test_reasoning_effort_none_passed():
-    kw = _build_request_kwargs("m", [], reasoning_effort="none")
+    kw = _build_request_kwargs(
+        "deepseek/deepseek-v4.1-flash-1017", [], reasoning_effort="none"
+    )
     assert kw["reasoning_effort"] == "none"
 
 

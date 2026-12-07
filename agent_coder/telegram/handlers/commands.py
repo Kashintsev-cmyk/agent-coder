@@ -657,17 +657,26 @@ async def cmd_reasoning(message: Message) -> None:
     from agent_coder.model_catalog import catalog
 
     m = catalog.get(session.model)
-    # reasoning_effort, а не reasoning: градация усилий есть не у всех
-    # reasoning-моделей (2026-11-21: haiku/gpt-6*/sonnet/opus — 0/N endpoints).
-    if not m or not m.reasoning_effort:
+    from agent_coder.models import reasoning_levels_for
+
+    levels = reasoning_levels_for(session.model, bool(m and m.reasoning_effort))
+    if not levels:
         name = m.name if m else session.model
         await message.answer(
             f"Модель {name} не поддерживает настройку уровня reasoning."
         )
         return
+    note = (
+        "\n\n<i>none проверен на отдельных маршрутах RouterAI; "
+        "другой endpoint может его игнорировать.</i>"
+        if "none" in levels
+        else ""
+    )
     await message.answer(
-        f"💭 <b>Reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>",
-        reply_markup=keyboards.reasoning_keyboard(session.reasoning_effort),
+        f"💭 <b>Reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>{note}",
+        reply_markup=keyboards.reasoning_keyboard(
+            session.reasoning_effort, levels=levels
+        ),
         parse_mode="HTML",
     )
 

@@ -103,9 +103,32 @@ class TestDeepSeekV4_1Flash:
 
     def test_explicit_none_disables_profile_baseline(self) -> None:
         kwargs = _build_request_kwargs(
-            "deepseek/deepseek-v4.1-flash", MSG, reasoning_effort="none"
+            "deepseek/deepseek-v4.1-flash-1017", MSG, reasoning_effort="none"
         )
         assert kwargs["reasoning_effort"] == "none"
+
+    def test_explicit_none_allowed_for_probed_gpt_luna(self) -> None:
+        # Fallback-каталог помечает GPT-6 Luna как не поддерживающую effort,
+        # но прямой probe подтвердил none на маршруте OpenAI.
+        kwargs = _build_request_kwargs(
+            "openai/gpt-6-luna", MSG, reasoning_effort="none"
+        )
+        assert kwargs["reasoning_effort"] == "none"
+
+    def test_explicit_none_not_forced_for_unprobed_unsupported_model(self) -> None:
+        kwargs = _build_request_kwargs(
+            "anthropic/claude-haiku-5.5", MSG, reasoning_effort="none"
+        )
+        assert "reasoning_effort" not in kwargs
+
+    def test_explicit_none_not_sent_to_other_effort_model(self, monkeypatch) -> None:
+        from agent_coder.llm import client as llm_client
+
+        monkeypatch.setattr(llm_client, "_supports", lambda model, cap: True)
+        kwargs = _build_request_kwargs(
+            "z-ai/glm-5.3-flash", MSG, reasoning_effort="none"
+        )
+        assert "reasoning_effort" not in kwargs
 
     def test_explicit_temperature_ignored(self) -> None:
         # loop.py передаёт 0.2 — для thinking mode это игнор, профиль важнее.

@@ -647,6 +647,29 @@ REASONING_LEVELS = [
 ]
 DEFAULT_REASONING = "medium"
 
+# Модели, где reasoning_effort="none" проверен прямым запросом к RouterAI.
+# Это best effort: другой endpoint той же модели может повести себя иначе.
+REASONING_NONE_MODELS = frozenset(
+    {
+        "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4-pro-0813",
+        "openai/gpt-6-luna",
+    }
+)
+
+
+def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
+    """Уровни reasoning, разрешённые для модели в UI."""
+    if supports_effort:
+        levels = [level for level in REASONING_LEVELS if level != "none"]
+        if model_id in REASONING_NONE_MODELS:
+            return REASONING_LEVELS.copy()
+        return levels
+    if model_id in REASONING_NONE_MODELS:
+        return ["none"]
+    return []
+
+
 # Уровни verbosity (длина ответа). RouterAI: low..max.
 VERBOSITY_LEVELS = ["low", "medium", "high", "xhigh", "max"]
 DEFAULT_VERBOSITY = "medium"
