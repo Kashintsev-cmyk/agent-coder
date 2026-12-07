@@ -355,7 +355,9 @@ def _render_work_state_projection(
             items = items[:MAX_FINDINGS_IN_PROMPT]
         entries = [f"- {item}" for item in items]
         if hidden:
-            entries.append(f"…ещё {hidden} скрыто (полный список сохранён в work_state сессии)")
+            entries.append(
+                f"…ещё {hidden} скрыто (полный список сохранён в work_state сессии)"
+            )
         sections.append((titles[field_name], entries))
     if not sections:
         return ""

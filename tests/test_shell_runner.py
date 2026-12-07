@@ -165,7 +165,6 @@ async def test_cancelled_capture_is_marked_incomplete():
     assert complete is False
 
 
-
 @pytest.mark.asyncio
 async def test_timeout_preserves_output_written_before_timeout():
     r = await run_shell("printf before-timeout; sleep 10", timeout=0.2)

@@ -33,7 +33,9 @@ def parse_args() -> argparse.Namespace:
         help="Модель RouterAI (по умолчанию — config.DEFAULT_MODEL_ID). "
         "Явный --model ставит model_manual=True (роутер не перекрывает).",
     )
-    p.add_argument("--plan", action="store_true", help="Устаревший флаг; PLAN — единственный режим")
+    p.add_argument(
+        "--plan", action="store_true", help="Устаревший флаг; PLAN — единственный режим"
+    )
     p.add_argument("--yolo", action="store_true", help="Без подтверждений")
     p.add_argument("--resume", metavar="ID", help="Возобновить сессию по ID")
     p.add_argument(

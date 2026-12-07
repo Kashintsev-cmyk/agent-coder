@@ -33,9 +33,19 @@ def test_tool_call_metrics_counts_repeats_and_tool_breakdown(tmp_path):
     session = tmp_path / "session.json"
     calls = [
         {"function": {"name": "read_file", "arguments": {"path": "src/app.py"}}},
-        {"function": {"name": "search", "arguments": '{"query":"needle","path":"src"}'}},
+        {
+            "function": {
+                "name": "search",
+                "arguments": '{"query":"needle","path":"src"}',
+            }
+        },
         {"function": {"name": "read_file", "arguments": '{"path":"src/app.py"}'}},
-        {"function": {"name": "search", "arguments": {"path": "src", "query": "needle"}}},
+        {
+            "function": {
+                "name": "search",
+                "arguments": {"path": "src", "query": "needle"},
+            }
+        },
         {"function": {"name": "run_checks", "arguments": {}}},
     ]
     session.write_text(
@@ -61,8 +71,18 @@ def test_tool_call_metrics_skip_prefix_without_leaking_prefix_counts(tmp_path):
                     {
                         "role": "assistant",
                         "tool_calls": [
-                            {"function": {"name": "read_file", "arguments": {"path": "a.py"}}},
-                            {"function": {"name": "read_file", "arguments": {"path": "b.py"}}},
+                            {
+                                "function": {
+                                    "name": "read_file",
+                                    "arguments": {"path": "a.py"},
+                                }
+                            },
+                            {
+                                "function": {
+                                    "name": "read_file",
+                                    "arguments": {"path": "b.py"},
+                                }
+                            },
                         ],
                     }
                 ]

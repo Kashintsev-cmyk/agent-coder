@@ -135,11 +135,11 @@ async def run_shell(
 
     stdout = stdout_b.decode("utf-8", errors="replace")
     stderr = stderr_b.decode("utf-8", errors="replace")
-    stdout_truncated = (
-        not stdout_complete or (max_bytes > 0 and stdout_total > max_bytes)
+    stdout_truncated = not stdout_complete or (
+        max_bytes > 0 and stdout_total > max_bytes
     )
-    stderr_truncated = (
-        not stderr_complete or (max_bytes > 0 and stderr_total > max_bytes)
+    stderr_truncated = not stderr_complete or (
+        max_bytes > 0 and stderr_total > max_bytes
     )
     if mask:
         stdout = _mask_captured(stdout, truncated=stdout_truncated)
@@ -163,9 +163,9 @@ async def run_shell(
             )
 
     return ShellResult(
-        returncode=-1 if timed_out else (
-            proc.returncode if proc.returncode is not None else 0
-        ),
+        returncode=-1
+        if timed_out
+        else (proc.returncode if proc.returncode is not None else 0),
         stdout=stdout,
         stderr=stderr,
         stdout_truncated=stdout_truncated,
@@ -181,7 +181,7 @@ def _mask_captured(text: str, *, truncated: bool) -> str:
         return mask_secrets(text)
     sentinel = "A" * 64
     masked = mask_secrets(text + sentinel)
-    return masked[:-len(sentinel)] if masked.endswith(sentinel) else masked
+    return masked[: -len(sentinel)] if masked.endswith(sentinel) else masked
 
 
 async def _capture_stream(

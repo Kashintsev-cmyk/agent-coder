@@ -58,7 +58,6 @@ async def test_successful_mutating_command_effect_is_unverified(monkeypatch, tmp
     assert result.exit_code == 0
 
 
-
 @pytest.mark.asyncio
 async def test_timeout_preserves_partial_stdout_and_stderr(monkeypatch, tmp_path):
     async def fake_run_shell(*args, **kwargs):

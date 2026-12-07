@@ -26,7 +26,9 @@ def test_plan_selects_tools_by_task_and_avoids_automatic_reruns():
     assert "изучай только релевантные пути" in text
     assert "list_files и search пропускают `.venv` и кеши" in text
     assert "документация SDK внутри `.venv`" in text
-    assert "точному пути только при явном запросе или обоснованной необходимости" in text
+    assert (
+        "точному пути только при явном запросе или обоснованной необходимости" in text
+    )
     assert (
         "Для содержимого файлов используй `search`, `read_file` или `read_files`"
         in text

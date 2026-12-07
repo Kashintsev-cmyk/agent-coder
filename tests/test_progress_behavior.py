@@ -95,9 +95,7 @@ async def _run(
     monkeypatch.setattr(
         loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", no_progress_limit
     )
-    monkeypatch.setattr(
-        loop_mod.config, "MAX_READ_ONLY_ITERATIONS", no_progress_limit
-    )
+    monkeypatch.setattr(loop_mod.config, "MAX_READ_ONLY_ITERATIONS", no_progress_limit)
     monkeypatch.setattr(loop_mod.config, "MAX_IDENTICAL_CALLS", 10)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)

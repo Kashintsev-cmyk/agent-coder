@@ -734,9 +734,8 @@ class AgentLoop:
                     progress_made = True
                     changed_this_iteration = True
                     files_changed_this_run = True
-                if (
-                    is_workspace_change
-                    and (tool_outcome.changed_paths or tool_outcome.possible_mutation)
+                if is_workspace_change and (
+                    tool_outcome.changed_paths or tool_outcome.possible_mutation
                 ):
                     progress_made = True
                     changed_this_iteration = True
@@ -890,10 +889,7 @@ class AgentLoop:
                     work_state_updates=work_state_updates,
                 )
 
-            if (
-                consecutive_read_only_iterations
-                > config.MAX_READ_ONLY_ITERATIONS
-            ):
+            if consecutive_read_only_iterations > config.MAX_READ_ONLY_ITERATIONS:
                 msg = (
                     f"Нет подтверждённого прогресса: {consecutive_read_only_iterations} "
                     f"итераций только с чтением подряд — останавливаюсь. "

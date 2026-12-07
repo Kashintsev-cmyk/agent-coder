@@ -315,13 +315,16 @@ def test_dead_formatters_removed() -> None:
 
 def test_large_run_command_output_respects_capture_limit(monkeypatch) -> None:
     from agent_coder.agent import tool_extract
+
     monkeypatch.delenv("TOOL_MAX_CHARS_RUN_COMMAND", raising=False)
     monkeypatch.delenv("TOOL_MAX_CHARS", raising=False)
     body = "\n".join(f"routine output {i}" for i in range(10000))
     raw = "$ pytest\nexit code: 1\n--- stdout ---\n" + body
     raw += "\nTraceback (most recent call last):\nValueError: regression"
     compact = tool_extract.extract(
-        "run_command", {"command": "pytest"}, raw,
+        "run_command",
+        {"command": "pytest"},
+        raw,
         tool_extract.DEFAULT_MAX_CHARS,
     )
     assert len(compact) <= 64000

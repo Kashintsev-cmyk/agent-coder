@@ -29,7 +29,9 @@ def requires_verification(
     paths = tuple(changed_paths)
     if not paths:
         return False
-    return any(Path(path).suffix.lower() not in _DOCUMENTATION_SUFFIXES for path in paths)
+    return any(
+        Path(path).suffix.lower() not in _DOCUMENTATION_SUFFIXES for path in paths
+    )
 
 
 def is_verification_command(command: str) -> bool:

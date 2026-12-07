@@ -31,9 +31,7 @@ def test_no_flag_keeps_configured_limit(_save_limit):
 def test_explicit_flag_overrides_unified_limit(_save_limit):
     config.MAX_ITERATIONS = 200
 
-    with mock.patch.object(
-        sys, "argv", ["agent-coder", "--max-iterations", "7"]
-    ):
+    with mock.patch.object(sys, "argv", ["agent-coder", "--max-iterations", "7"]):
         args = cli.parse_args()
 
     assert args.max_iterations == 7
