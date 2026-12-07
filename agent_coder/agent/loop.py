@@ -478,6 +478,7 @@ class AgentLoop:
                     temperature=config.TEMPERATURE,
                     session_id=self.session.id,
                     stable_count=stable_count,
+                    summary_count=self.session.summary_count,
                     source="loop",
                 )
             except LLMError as e:

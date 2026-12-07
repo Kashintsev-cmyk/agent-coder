@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from types import SimpleNamespace
 
 import httpx
@@ -9,7 +11,12 @@ import pytest
 from openai import APIConnectionError, APIError, APITimeoutError, RateLimitError
 
 from agent_coder.config import config
-from agent_coder.llm.client import LLMClient, _apply_cache_anchor, _build_request_kwargs
+from agent_coder.llm.client import (
+    LLMClient,
+    _apply_cache_anchor,
+    _build_request_kwargs,
+    _system_prompt_fingerprint,
+)
 from agent_coder.llm.types import LLMError
 
 
@@ -36,6 +43,76 @@ async def test_chat_marks_invalid_tool_arguments(monkeypatch, arguments):
     call = response.message.tool_calls[0]
     assert call.argument_error
     assert call.arguments["_raw"] == arguments
+
+
+def test_system_prompt_fingerprint_is_stable_and_content_safe():
+    secret_prompt = "PRIVATE_SYSTEM_PROMPT"
+    messages = [{"role": "system", "content": secret_prompt}]
+
+    fingerprint = _system_prompt_fingerprint(messages)
+
+    assert fingerprint == _system_prompt_fingerprint(messages)
+    assert len(fingerprint) == 16
+    assert secret_prompt not in fingerprint
+    assert (
+        _system_prompt_fingerprint([{"role": "system", "content": "different prompt"}])
+        != fingerprint
+    )
+    assert _system_prompt_fingerprint([]) == "-"
+
+
+@pytest.mark.asyncio
+async def test_chat_logs_correlated_safe_context_diagnostics(monkeypatch, caplog):
+    prompt = "PRIVATE_SYSTEM_PROMPT"
+    session_id = "private-session-id"
+    message = SimpleNamespace(content="ok", tool_calls=[], model_extra={})
+
+    async def create(**kwargs):
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message)],
+            usage=None,
+            provider="test-provider",
+            id="response-id",
+            service_tier="default",
+        )
+
+    client = LLMClient()
+    monkeypatch.setattr(
+        client,
+        "_client",
+        SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        ),
+    )
+
+    with caplog.at_level(logging.INFO, logger="agent_coder.llm.client"):
+        await client.chat(
+            messages=[{"role": "system", "content": prompt}],
+            model="test/model",
+            session_id=session_id,
+            summary_count=3,
+            source="loop",
+        )
+
+    request_line, response_line = [
+        record.getMessage()
+        for record in caplog.records
+        if "LLM →" in record.getMessage() or "LLM ←" in record.getMessage()
+    ]
+    request_id = request_line.split("request_id=", 1)[1].split()[0]
+    assert f"request_id={request_id}" in response_line
+    session_fp = hashlib.sha256(session_id.encode()).hexdigest()[:12]
+    system_fp = _system_prompt_fingerprint([{"role": "system", "content": prompt}])
+    assert f"session_fp={session_fp}" in request_line
+    assert f"session_fp={session_fp}" in response_line
+    assert f"system_fp={system_fp}" in request_line
+    assert f"system_fp={system_fp}" in response_line
+    assert "summary_count=3" in request_line
+    assert "summary_count=3" in response_line
+    assert "model=test/model" in response_line
+    assert "provider=test-provider" in response_line
+    assert prompt not in caplog.text
+    assert session_id not in caplog.text
 
 
 @pytest.mark.asyncio

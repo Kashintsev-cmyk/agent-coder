@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import random
+import uuid
 from collections import Counter
 from datetime import UTC
 from typing import Any
@@ -39,6 +41,17 @@ def _safe_log_text(value: Any, limit: int = 120) -> str:
     if not isinstance(value, str):
         return "-"
     return "".join(ch for ch in value if ch.isprintable())[:limit] or "-"
+
+
+def _system_prompt_fingerprint(messages: list[dict[str, Any]]) -> str:
+    """Короткий отпечаток system prompt без записи его содержимого в логи."""
+    system = next((m for m in messages if m.get("role") == "system"), None)
+    if system is None:
+        return "-"
+    payload = json.dumps(
+        system.get("content"), ensure_ascii=False, sort_keys=True, default=str
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:16]
 
 
 def _apply_cache_anchor(
@@ -293,6 +306,7 @@ class LLMClient:
         verbosity: str | None = None,
         session_id: str = "",
         stable_count: int | None = None,
+        summary_count: int | None = None,
         max_tokens: int | None = None,
         source: str = "unknown",
     ) -> ChatResponse:
@@ -336,10 +350,23 @@ class LLMClient:
         if model.startswith("anthropic/"):
             kwargs["messages"] = _apply_cache_anchor(messages, stable_count)
 
+        request_id = uuid.uuid4().hex[:12]
+        context_fingerprint = _system_prompt_fingerprint(messages)
+        session_fingerprint = (
+            hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:12]
+            if session_id
+            else "-"
+        )
+        summary_marker: int | str = summary_count if summary_count is not None else "-"
         logger.info(
-            "LLM → source=%s model=%s msgs=%d tools=%d reasoning=%s",
+            "LLM → request_id=%s source=%s session_fp=%s model=%s "
+            "summary_count=%s system_fp=%s msgs=%d tools=%d reasoning=%s",
+            request_id,
             source,
+            session_fingerprint,
             model,
+            summary_marker,
+            context_fingerprint,
             len(messages),
             len(tools) if tools else 0,
             reasoning_effort or "-",
@@ -386,8 +413,15 @@ class LLMClient:
         # id нужен для сверки стоимости через GET /generation?id=...
         # service_tier — фактический тариф ответа.
         logger.info(
-            "LLM ← model=%s id=%s tier=%s in=%d out=%d cache_read=%d cache_write=%d reasoning=%d cost=%.4f provider=%s",
+            "LLM ← request_id=%s source=%s session_fp=%s model=%s "
+            "summary_count=%s system_fp=%s id=%s tier=%s in=%d out=%d "
+            "cache_read=%d cache_write=%d reasoning=%d cost=%.4f provider=%s",
+            request_id,
+            source,
+            session_fingerprint,
             model,
+            summary_marker,
+            context_fingerprint,
             getattr(response, "id", None) or "-",
             getattr(response, "service_tier", None) or "-",
             usage.input_tokens,

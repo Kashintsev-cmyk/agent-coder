@@ -39,9 +39,11 @@ class _SummaryClient:
 
     def __init__(self):
         self.calls = 0
+        self.call_kwargs = []
 
     async def chat(self, messages, **kwargs):
         self.calls += 1
+        self.call_kwargs.append(kwargs)
         if kwargs.get("model") == "summary-model":
             return ChatResponse(
                 message=AssistantMessage(content="РЕЗЮМЕ"),
@@ -89,6 +91,11 @@ async def test_loop_emits_compression_event(monkeypatch):
     await loop.run("задача")
 
     assert len(captured) == 1
+    assert len(loop.client.call_kwargs) == 2
+    assert loop.client.call_kwargs[0]["source"] == "compress"
+    assert loop.client.call_kwargs[0]["summary_count"] == 1
+    assert loop.client.call_kwargs[1]["source"] == "loop"
+    assert loop.client.call_kwargs[1]["summary_count"] == 1
     comp = captured[0]
     assert comp.summary_count == 1
     assert comp.tokens_before > comp.tokens_after
