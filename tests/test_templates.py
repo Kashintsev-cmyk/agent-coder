@@ -57,10 +57,8 @@ def test_agents_template_does_not_duplicate_checker_cadence() -> None:
     assert "частоту вызова определяет системный промпт agent-coder" not in agents
     from agent_coder.rules import load_command_style_standard
 
-    assert (
-        "В ACT для задач по Python-проекту запускай `check_project_standard`"
-        in load_command_style_standard()
-    )
+    text = " ".join(load_command_style_standard().split())
+    assert "`check_project_standard` запускай при аудите стандарта" in text
 
 
 def test_templates_tracked_in_git() -> None:

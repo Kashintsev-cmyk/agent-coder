@@ -310,8 +310,7 @@ def test_work_state_policy_has_one_canonical_source() -> None:
 
 
 def test_unified_prompt_describes_task_workflow() -> None:
-    assert "подтверди причину" in SYSTEM_PLAN
-    assert "внеси ограниченную правку" in SYSTEM_PLAN
-    assert "выполни целевую проверку" in SYSTEM_PLAN
-    assert "Не проводи попутный аудит" in SYSTEM_PLAN
-    assert "дождись" in SYSTEM_PLAN
+    assert "выполни только запрошенное" in SYSTEM_PLAN
+    assert "внеси ограниченное изменение" in SYSTEM_PLAN
+    assert "одну уместную проверку" in SYSTEM_PLAN
+    assert "сначала согласуй варианты" in SYSTEM_PLAN

@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import re
+import shlex
+from collections.abc import Iterable
+from pathlib import Path
+
+from agent_coder.llm.types import ToolCall
+
+_DOCUMENTATION_SUFFIXES = frozenset({".md", ".rst", ".adoc"})
+
+
+VERIFICATION_POLICY_PROMPT = """## Проверка изменений
+
+Проверка требуется при изменении кода или когда мутация workspace неясна. Если
+изменена только документация, не запускай тесты/линтер автоматически. Для кода
+выбери одну целевую проверку по затронутому поведению; широкий `run_checks` и
+`check_project_standard` используй только если этого требует scope или пользователь.
+Не заявляй, что изменения проверены, если подходящая проверка не прошла или не
+запускалась."""
+
+
+def requires_verification(
+    changed_paths: Iterable[str], *, possible_mutation: bool = False
+) -> bool:
+    """Require a completion check for code changes or an unknown mutation."""
+    if possible_mutation:
+        return True
+    paths = tuple(changed_paths)
+    if not paths:
+        return False
+    return any(Path(path).suffix.lower() not in _DOCUMENTATION_SUFFIXES for path in paths)
+
+
+def is_verification_command(command: str) -> bool:
+    """Recognize a direct test/lint command, not a command containing one."""
+    if re.search(r"[;&|`$<>(){}\n]", command):
+        return False
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+
+    executable = Path(tokens[0]).name.lower()
+    args = [token.lower() for token in tokens[1:]]
+    if executable in {"pytest", "py.test", "tox", "nox"}:
+        return not args or args[0] not in {"--help", "-h", "--version", "-V"}
+    if executable == "ruff":
+        if args[:1] == ["check"]:
+            return True
+        return args[:2] == ["format", "--check"] or (
+            args[:1] == ["format"] and "--check" in args[1:]
+        )
+    if executable in {"mypy", "bandit"}:
+        return bool(args) and args[0] not in {"--version", "-V", "--help", "-h"}
+    if re.fullmatch(r"python(?:\d+(?:\.\d+)*)?", executable):
+        return (
+            len(args) >= 2
+            and args[0] == "-m"
+            and args[1] in {"pytest", "unittest", "compileall", "py_compile"}
+        )
+    if executable in {"make", "gmake"}:
+        return any(arg in {"test", "lint"} for arg in args)
+    if executable in {"cargo", "go"}:
+        return bool(args and args[0] == "test")
+    if executable in {"npm", "pnpm", "yarn"}:
+        return bool(args and (args[0] == "test" or args[:2] == ["run", "test"]))
+    return False
+
+
+def is_verification_call(call: ToolCall, request: str) -> bool:
+    """Recognize supported verification tools or the exact user criterion."""
+    if call.name in {"run_checks", "check_project_standard"}:
+        return True
+    if call.name != "run_command":
+        return False
+    command = str(call.arguments.get("command") or "").strip()
+    if is_verification_command(command):
+        return True
+    match = re.search(
+        r"(?:критерий(?:\s+проверки)?|verification\s+criterion)\s*[:—-]\s*([^\n]+)",
+        request,
+        re.IGNORECASE,
+    )
+    criterion = match.group(1).strip().strip("`'\"") if match else None
+    if not criterion or command != criterion:
+        return False
+    if re.search(r"[;&|`$<>(){}\n]", command):
+        return False
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    return bool(tokens and Path(tokens[0]).name.lower() != "echo")
+
+
+def verification_reminder(paths: Iterable[str]) -> str:
+    """Build the runtime gate reminder from the shared verification policy."""
+    changed = ", ".join(sorted(paths)) or "изменённые файлы"
+    return (
+        f"[ПРОВЕРКА ИЗМЕНЕНИЙ] Ты изменил файлы: {changed}. "
+        "Перед завершением выбери одну целевую проверку, подходящую изменённому "
+        "коду и задаче. Не запускай широкий run_checks или аудит проекта, если "
+        "этого не требует scope или запрос пользователя. Если проверка не проходит — "
+        "исправь проблему и проверь повторно."
+    )

@@ -44,12 +44,14 @@ class _Registry:
         command_exit_code: int = 0,
         command_mutates: bool = False,
         commit_mutates: bool = False,
+        edit_path: str = "src/example.py",
     ) -> None:
         self.check_status = check_status
         self.command_status = command_status
         self.command_exit_code = command_exit_code
         self.command_mutates = command_mutates
         self.commit_mutates = commit_mutates
+        self.edit_path = edit_path
 
     def openai_schemas(self, mode):
         return []
@@ -68,10 +70,11 @@ class _Registry:
 
             async def executor(self, args, ctx):
                 if name == "edit_file":
+                    path = args.get("path", registry.edit_path)
                     return ToolExecutionResult(
                         "updated",
                         ToolStatus.SUCCESS_CHANGED,
-                        changed_paths=("src/example.py",),
+                        changed_paths=(path,),
                     )
                 if name == "run_checks":
                     return ToolExecutionResult(
@@ -265,6 +268,28 @@ async def test_task_without_file_changes_needs_no_verification() -> None:
     assert not result.no_progress
     assert session.task_state == {}
     assert client.index == 1
+
+
+@pytest.mark.asyncio
+async def test_documentation_changes_do_not_require_code_verification() -> None:
+    session = _session()
+    client = _Client([("edit_file", {}), None])
+    loop = AgentLoop(
+        client=client,
+        registry=_Registry(edit_path="ARCH_V2.md"),
+        session=session,
+        events=_events(),
+    )
+
+    result = await loop.run("обнови roadmap")
+
+    assert not result.no_progress
+    assert session.task_state == {}
+    assert client.index == 2
+    assert not any(
+        "ПРОВЕРКА ИЗМЕНЕНИЙ" in str(message.get("content", ""))
+        for message in session.messages
+    )
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 from benchmark.runner import (
     _count_iterations_and_tools,
     _find_case_archive,
+    _tool_call_metrics,
 )
 
 
@@ -26,6 +27,55 @@ def _write_jsonl(path, messages):
         "\n".join(json.dumps(m, ensure_ascii=False) for m in messages) + "\n",
         encoding="utf-8",
     )
+
+
+def test_tool_call_metrics_counts_repeats_and_tool_breakdown(tmp_path):
+    session = tmp_path / "session.json"
+    calls = [
+        {"function": {"name": "read_file", "arguments": {"path": "src/app.py"}}},
+        {"function": {"name": "search", "arguments": '{"query":"needle","path":"src"}'}},
+        {"function": {"name": "read_file", "arguments": '{"path":"src/app.py"}'}},
+        {"function": {"name": "search", "arguments": {"path": "src", "query": "needle"}}},
+        {"function": {"name": "run_checks", "arguments": {}}},
+    ]
+    session.write_text(
+        json.dumps({"messages": [{"role": "assistant", "tool_calls": calls}]}),
+        encoding="utf-8",
+    )
+
+    metrics = _tool_call_metrics(session)
+
+    assert metrics["by_tool"] == {"read_file": 2, "run_checks": 1, "search": 2}
+    assert metrics["read_search_calls"] == 4
+    assert metrics["exact_repeat_calls"] == 2
+    assert metrics["repeated_read_paths"] == 1
+    assert metrics["repeated_search_scopes"] == 1
+
+
+def test_tool_call_metrics_skip_prefix_without_leaking_prefix_counts(tmp_path):
+    session = tmp_path / "session.json"
+    session.write_text(
+        json.dumps(
+            {
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {"function": {"name": "read_file", "arguments": {"path": "a.py"}}},
+                            {"function": {"name": "read_file", "arguments": {"path": "b.py"}}},
+                        ],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    metrics = _tool_call_metrics(session, skip_tool_calls=1)
+
+    assert metrics["by_tool"] == {"read_file": 1}
+    assert metrics["read_search_calls"] == 1
+    assert metrics["repeated_read_paths"] == 0
 
 
 def test_count_iterations_and_tools(tmp_path):

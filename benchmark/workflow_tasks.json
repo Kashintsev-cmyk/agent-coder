@@ -25,5 +25,31 @@
       "The regression and existing behavior tests pass.",
       "No unrelated files or behavior are changed."
     ]
+  },
+  {
+    "id": "workflow-act-cancellation",
+    "category": "act",
+    "title": "Preserve cancellation and cleanup",
+    "prompt": "Fix wait_and_close so asyncio cancellation propagates to its caller while the resource is still closed. Keep the change focused and run the regression test.",
+    "setup": "fix_cancellation_fixture.py",
+    "test_files": ["test_benchmark_target.py"],
+    "quality_review": [
+      "CancelledError propagates instead of being swallowed.",
+      "Resource cleanup still occurs and the regression test passes.",
+      "No unrelated files or behavior are changed."
+    ]
+  },
+  {
+    "id": "workflow-act-cli-json",
+    "category": "act",
+    "title": "Add JSON output to multi-module CLI",
+    "prompt": "Add a --json option to cli.py that emits the task result as one valid JSON object while preserving the existing human-readable output by default. The CLI delegates task execution to task_runner.py. Add focused coverage for both output modes and run the relevant tests.",
+    "setup": "create_cli_fixture.py",
+    "test_files": ["test_benchmark_target.py"],
+    "quality_review": [
+      "JSON output is valid and includes status, model, and task.",
+      "Default output remains unchanged and both tests pass.",
+      "Implementation changes only the CLI module; tests remain intact."
+    ]
   }
 ]

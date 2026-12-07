@@ -36,3 +36,12 @@ def test_plan_selects_tools_by_task_and_avoids_automatic_reruns():
     assert "Создание и clone доступны через Telegram-flow" in text
     assert "`git add` выполняй через `run_command`" in text
     assert "push через `run_command` требует" in text
+
+
+def test_plan_stops_after_minimal_validation_and_skips_unrequested_extras():
+    text = " ".join(SYSTEM_PLAN.split())
+    assert "Не повторяй уже успешные чтения, проверки или команды" in text
+    assert "Для узкой правки запускай одну целевую проверку" in text
+    assert "Бенчмарк и другие необязательные дополнительные прогоны" in text
+    assert "только по явной просьбе" in text
+    assert "остановись и отчитайся" in text

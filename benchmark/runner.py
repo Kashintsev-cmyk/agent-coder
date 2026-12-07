@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -367,6 +368,17 @@ def run_case(
         total_iterations, total_tool_calls = _session_metrics(
             case_sessions, str(session.get("id") or "") or None
         )
+        transcript = _find_case_archive(
+            case_sessions, str(session.get("id") or "") or None
+        )
+        tool_metrics = _tool_call_metrics(
+            transcript or Path(),
+            skip_tool_calls=(
+                baseline_tool_calls
+                if baseline_session.get("id") == session.get("id")
+                else 0
+            ),
+        )
         act_iterations = max(0, total_iterations - baseline_iterations)
         act_tool_calls = max(0, total_tool_calls - baseline_tool_calls)
         git_stats = _git_stats(
@@ -423,6 +435,7 @@ def run_case(
             "iterations": act_iterations,
             "llm_requests": act_iterations,
             "tool_calls": act_tool_calls,
+            "tool_metrics": tool_metrics,
             "usage": usage,
             "git": git_stats,
             "tests": tests,
@@ -495,6 +508,100 @@ def _count_iterations_and_tools(session_path: Path) -> tuple[int, int]:
         elif role == "tool":
             tool_calls += 1
     return iterations, tool_calls
+
+
+_READ_SEARCH_TOOLS = frozenset({"read_file", "read_files", "list_files", "search"})
+
+
+def _tool_call_metrics(
+    session_path: Path, *, skip_tool_calls: int = 0
+) -> dict[str, Any]:
+    """Count tool types and repeated read/search targets in a transcript."""
+    metrics: dict[str, Any] = {
+        "by_tool": {},
+        "read_search_calls": 0,
+        "exact_repeat_calls": 0,
+        "repeated_read_paths": 0,
+        "repeated_search_scopes": 0,
+    }
+    if session_path.suffix != ".json" or not session_path.is_file():
+        return metrics
+    try:
+        data = json.loads(session_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return metrics
+    if not isinstance(data, dict):
+        return metrics
+
+    counts: Counter[str] = Counter()
+    exact_signatures: Counter[tuple[str, str]] = Counter()
+    read_paths: Counter[str] = Counter()
+    search_scopes: Counter[tuple[str, str, str, bool]] = Counter()
+    skipped = 0
+    for message in data.get("messages", []):
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls", []):
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function")
+            function = function if isinstance(function, dict) else call
+            name = function.get("name")
+            if not isinstance(name, str):
+                continue
+            include_call = skipped >= skip_tool_calls
+            skipped += 1
+            if not include_call:
+                continue
+            counts[name] += 1
+            if name not in _READ_SEARCH_TOOLS:
+                continue
+
+            raw_arguments = function.get("arguments", {})
+            if isinstance(raw_arguments, str):
+                try:
+                    arguments = json.loads(raw_arguments)
+                except json.JSONDecodeError:
+                    arguments = raw_arguments
+            else:
+                arguments = raw_arguments
+            if not isinstance(arguments, dict):
+                arguments = {"raw": arguments}
+            signature = (
+                name,
+                json.dumps(arguments, sort_keys=True, ensure_ascii=False),
+            )
+            metrics["read_search_calls"] += 1
+            if exact_signatures[signature]:
+                metrics["exact_repeat_calls"] += 1
+            exact_signatures[signature] += 1
+
+            if name == "read_file":
+                paths = [arguments.get("path", ".")]
+            elif name == "read_files":
+                raw_paths = arguments.get("paths", [])
+                paths = raw_paths if isinstance(raw_paths, list) else []
+            else:
+                paths = []
+            for path in paths:
+                normalized_path = str(path or ".").strip() or "."
+                if read_paths[normalized_path]:
+                    metrics["repeated_read_paths"] += 1
+                read_paths[normalized_path] += 1
+
+            if name == "search":
+                scope = (
+                    str(arguments.get("path", ".") or "."),
+                    str(arguments.get("glob", "") or ""),
+                    str(arguments.get("query", "") or ""),
+                    bool(arguments.get("fixed_strings", False)),
+                )
+                if search_scopes[scope]:
+                    metrics["repeated_search_scopes"] += 1
+                search_scopes[scope] += 1
+
+    metrics["by_tool"] = dict(sorted(counts.items()))
+    return metrics
 
 
 def _find_case_archive(
