@@ -8,10 +8,10 @@
 
 ## Единое ядро: CLI и Telegram — тонкие адаптеры
 
-Вся логика агента живёт **только** в `agent_coder/agent/`,
-`agent_coder/llm/`, `agent_coder/tools/`. CLI (`__main__.py`) и Telegram
-(`telegram/`) — адаптеры: парсинг ввода, рендер вывода, транспорт. Никакой
-бизнес-логики в адаптерах.
+Основная логика агента живёт в `agent_coder/agent/`, `agent_coder/llm/`,
+`agent_coder/tools/` и конфигурации `agent_coder/config.py`. CLI
+(`__main__.py`) и Telegram (`telegram/`) — адаптеры: парсинг ввода,
+рендер вывода, транспорт. Не дублируй в адаптерах логику ядра.
 
 **Почему:** A10 (сессия 2026-10-19) — `_apply_recommended_model` жил только
 в Telegram; CLI шёл через `loop.run → router.resolve → group_for_mode` и
@@ -21,7 +21,7 @@
 ### Что считается бизнес-логикой (только в ядре)
 
 - выбор модели (роутер, recommended, model_manual);
-- режимы (PLAN/ACT/AUDIT/CHAT) и их правила;
+- режим PLAN и совместимые aliases; отдельных AUDIT/PATCH/VERIFY режимов нет;
 - бюджет (MAX_COST_*), watchdog, лимиты итераций;
 - сжатие истории (compress), work_state, read_paths;
 - tool-политика (extract, registry, approvals);
@@ -42,10 +42,7 @@
 3. Проверить оба пути: CLI (`agent-coder ...`) и Telegram (`/mode ...`).
    Расхождение поведения = баг.
 4. `config.validate()` вызывается в обеих точках входа.
-5. Контракт режима — его специфика (`audit_standard.md`,
-   `patch_standard.md`, `verify_standard.md`). Проектный контекст и общий
-   workflow добавляются отдельно во все режимы; режимный стандарт их не
-   заменяет.
+5. Сверяй описание режима с текущим кодом. Удалённые контракты `audit_standard.md`, `patch_standard.md` и `verify_standard.md` не указывай как действующие.
 
 ### Известные расхождения (чинить при касании)
 

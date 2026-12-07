@@ -11,9 +11,8 @@ remote-helper'ов, с точным учётом стоимости каждой
 ## Возможности
 
 **Агент**
-- Три режима работы: `plan` (только чтение), `act` (полный доступ),
-  `audit` (строгий аудитор)
-- 10 инструментов: чтение/запись/правки файлов, поиск (`ripgrep`),
+- Единый режим `plan`; `act` — совместимый alias
+- 16 инструментов: чтение/запись/правки файлов, поиск (`ripgrep`),
   shell с whitelist, git
 - Подтверждения на опасные операции; безопасные read-only команды — без вопросов
 - Точная стоимость от RouterAI (`usage.cost`), без оценок по токенам
@@ -85,9 +84,11 @@ remote-helper'ов, с точным учётом стоимости каждой
     cp .env.example .env
     # отредактируй .env — вставь ROUTERAI_API_KEY
 
-Устанавливаются две команды:
+Устанавливаются четыре команды:
 - `agent-coder` — CLI
 - `agent-coder-bot` — Telegram-бот (нужен `TELEGRAM_TOKEN`)
+- `agent-coder-migrate` — утилита миграции
+- `agent-coder-scaffold` — создание проекта по шаблону
 
 ### Первый запуск (CLI)
 
@@ -112,15 +113,16 @@ remote-helper'ов, с точным учётом стоимости каждой
     # REPL (без аргумента-задачи)
     agent-coder --cwd /path/to/project
 
-    # Plan-режим: только чтение
+    # --plan — устаревший compatibility-флаг; PLAN допускает явные правки
     agent-coder --plan "предложи рефакторинг"
 
     # Без подтверждений (осторожно)
     agent-coder --yolo "прогони тесты и почини падения"
 
-    # Возобновить сессию / продолжить последнюю
+    # Возобновить сессию по ID или открыть последнюю сессию workspace
     agent-coder --resume 7db6a452
     agent-coder --continue --cwd /path/to/project
+    # Чтобы продолжить незавершённую задачу в REPL, используй /continue
 
     # Выбрать модель и включить debug-логи
     agent-coder --model anthropic/claude-sonnet-5.5 -v "отрефактори парсер"
@@ -132,11 +134,11 @@ remote-helper'ов, с точным учётом стоимости каждой
 | `task` (позиционный) | — | Задача; без неё запускается REPL |
 | `--cwd DIR` | `DEFAULT_WORKSPACE` (`~/projects`) | Workspace |
 | `--model ID` | `MODEL_MAIN` | Модель RouterAI |
-| `--plan` | выкл. | Plan-режим |
+| `--plan` | выкл. | Устаревший флаг совместимости; PLAN не является read-only |
 | `--yolo` | выкл. | Без подтверждений |
 | `--resume ID` | — | Возобновить сессию |
-| `--continue` | выкл. | Продолжить последнюю для workspace |
-| `--max-iterations N` | из `.env` | Лимит итераций (переопределяет `MAX_ITERATIONS_*`) |
+| `--continue` | выкл. | Открыть последнюю сессию workspace; незавершённую задачу продолжай через `/continue` в REPL |
+| `--max-iterations N` | из `.env` | Лимит итераций (переопределяет `MAX_ITERATIONS`) |
 | `--verbose`, `-v` | выкл. | DEBUG-логи |
 | `--version` | — | Версия |
 
@@ -144,7 +146,10 @@ remote-helper'ов, с точным учётом стоимости каждой
 
 | Команда | Действие |
 |---|---|
-| `/plan`, `/act` | Сменить режим |
+| `/plan`, `/act` | Сменить режим (`/act` — совместимый alias) |
+| `/tier <tier>` | Выбрать service tier |
+| `/continue` | Продолжить задачу после остановки на лимите |
+| `/yolo [on\|off]` | Переключить режим без подтверждений |
 | `/cost` | Стоимость и число запросов |
 | `/session` | Информация о текущей сессии |
 | `/sessions` | Список сессий (до 20, свежие сверху) |
@@ -156,25 +161,15 @@ remote-helper'ов, с точным учётом стоимости каждой
 | `/reasoning` | Уровень reasoning |
 | `/help`, `/exit`, `/quit`, `/q` | Справка / выход |
 
-## Режимы
+## Режим
 
-| Режим | Что разрешено | Лимит итераций |
-|---|---|---|
-| `plan` | read-only инструменты + whitelist-команды | `MAX_ITERATIONS_PLAN` (100) |
-| `act` | всё: запись, правки, любые команды, git-коммит | `MAX_ITERATIONS_ACT` (200) |
+В коде действует единый режим `plan`. `act` сохранён как совместимый alias. Отдельных режимов `AUDIT`, `PATCH` и `VERIFY` нет. Ограничения определяются политикой инструментов и конфигурацией проекта.
 
-По умолчанию — `act`. В `plan` попытки изменить файлы
-отбиваются на уровне реестра инструментов.
-
-**История сообщений при смене режима** сохраняется при переходах
-между `plan` и `act`.
+При смене совместимого alias история сессии сохраняется.
 
 ### Правила workspace (AGENTS.md)
 
-Если в workspace есть `AGENTS.md`, он добавляется отдельной секцией к
-system prompt режимов PLAN, ACT и AUDIT, а также к специальным prompt
-PATCH и VERIFY. Он содержит проектный контекст и ограничения, дополняет,
-но не заменяет встроенные стандарты agent-coder.
+Если в workspace есть `AGENTS.md`, он добавляется отдельной секцией к system prompt. Он содержит проектный контекст и ограничения, дополняет, но не заменяет встроенные стандарты agent-coder.
 
 - Лимит размера — 8192 байта; хвост обрезается с маркером
   `[AGENTS.md truncated]`. Переопределяется через
@@ -187,13 +182,12 @@ PATCH и VERIFY. Он содержит проектный контекст и о
 
 Стандарт Python-проектов (`agent_coder/rules/project_standard.md`)
 применяется независимо от расположения проекта и наличия `AGENTS.md`.
-`/home/botuser/bots/` — каталог по умолчанию для новых проектов, созданных
-через `agent-coder scaffold`; он не ограничивает подключение к другим
-workspace.
+`/home/botuser/bots/` — каталог по умолчанию для новых проектов; он не
+ограничивает подключение к другим workspace. Scaffold запускается командой
+`agent-coder-scaffold --project <name>`.
 
-Порядок prompt: контракт режима, проектный `AGENTS.md`, стандарт Python
-(когда применим), затем общий workflow из `command_style.md`. Специальные
-контракты AUDIT, PATCH и VERIFY сохраняют свои режимные правила.
+Порядок prompt: системный prompt, проектный `AGENTS.md`, стандарт Python
+(когда применим), затем общий workflow из `command_style.md`.
 
 Проверка соответствия — read-only tool `check_project_standard`.
 Она проверяет Python-стандарт и возвращает JSON
@@ -204,7 +198,6 @@ workspace.
 Шаблоны scaffold находятся в `agent_coder/templates/`:
 `pyproject-snippet.toml`, `ci-template.yml`, `requirements-dev-base.in`,
 `.gitignore-base` и `AGENTS.md`.
-`.gitignore-base`, `AGENTS.md`.
 
 ## Инструменты
 
@@ -217,11 +210,11 @@ workspace.
 | `web_search` | Поиск в интернете через встроенный web search RouterAI: ответ + источники (`url_citation`) | нет |
 | `write_file` | Создать / перезаписать файл | нет |
 | `edit_file` | Точечная замена `old_string` → `new_string` | нет |
-| `run_command` | Shell в workspace. Whitelist read-only + pipe — без вопросов; safe `sed -n`/`awk`/`rg`/`diff` в pipe — тоже; read-only группы: контрольные суммы (`md5sum`/`sha1/224/256/384/512sum`/`b2sum`/`cksum`), система (`lscpu`/`lsmem`/`lsmod`/`lspci`/`lsusb`), процессы (`pidof`), текст (`strings`/`paste`/`fold`), утилиты (`whereis`/`type`/`basename`/`dirname`); `git diff`/`blame` — **заблокированы** (выводят содержимое, для diff есть tool `git_diff`); остальное (`rm`, `kill`, `sudo`, `env`, `;`) — через approval. В AUDIT c `--scope` пути чтения ограничены областью аудита. Таймаут 300 с | по команде |
-| `run_checks` | `ruff check --no-cache .` + `pytest -p no:cacheprovider -q` — без кэш-файлов в проекте | нет |
+| `run_command` | Shell в workspace. Разрешённые read-only команды выполняются без вопросов; небезопасные требуют approval. `git diff`/`blame` заблокированы (для diff есть `git_diff`). Таймаут 300 с | по команде |
+| `run_checks` | Ruff, pytest, mypy и Bandit; для запуска нужна `.venv` проекта | да |
 | `check_project_standard` | Проверка проекта на соответствие стандарту (scaffold: pyproject, AGENTS.md, CI, tests) | нет |
 | `search_history` | Поиск по архиву текущей сессии; `offset` позволяет прочитать следующий фрагмент найденного сообщения | нет |
-| `update_work_state` | Обновление work-state проекта (TODO/deferred, вне git) | нет |
+| `update_work_state` | Структурированная память сессии: запросы, находки, сделанное, TODO и открытые вопросы | нет |
 | `git_status` | `git status --porcelain --branch` | нет |
 | `git_diff` | Diff изменений | нет |
 | `git_log` | Последние N коммитов (1–50) | нет |
@@ -248,11 +241,11 @@ RouterAI и кэшируются на диск.
 
 | Модель | ID | Роль | Контекст | ₽ in / out (за 1M) |
 |---|---|---|---|---|
-| **DeepSeek V4.1 Flash** *(default)* | `deepseek/deepseek-v4.1-flash-1017` | default, patch, plan, audit fallback | 1 048 576 | 5.288997 / 29.383318 |
-| Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` | verify, summary, act, audit | 1 000 000 | 10.684843 / 53.424215 |
-| GPT-6 Luna | `openai/gpt-6-luna` | plan / act fallback, summary | 1 050 000 | 10.684843 / 53.424215 |
-| DeepSeek V4 Pro | `deepseek/deepseek-v4-pro-0813` | plan / act fallback | 1 048 576 | 19.745590 / 59.236770 |
-| GPT-6.1 Terra | `openai/gpt-6.1-terra` | plan / act fallback | 1 050 000 | 106.848430 / 534.242150 |
+| **DeepSeek V4.1 Flash** *(default)* | `deepseek/deepseek-v4.1-flash-1017` | default, recommended для plan | 1 048 576 | 5.288997 / 29.383318 |
+| Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` | доступна через каталог моделей | 1 000 000 | 10.684843 / 53.424215 |
+| GPT-6 Luna | `openai/gpt-6-luna` | summary; может выбираться при подборе модели по контексту | 1 050 000 | 10.684843 / 53.424215 |
+| DeepSeek V4 Pro | `deepseek/deepseek-v4-pro-0813` | plan fallback | 1 048 576 | 19.745590 / 59.236770 |
+| GPT-6.1 Terra | `openai/gpt-6.1-terra` | plan fallback | 1 050 000 | 106.848430 / 534.242150 |
 | Claude Sonnet 5.5 | `anthropic/claude-sonnet-5.5` | premium, manual `/model` | 1 000 000 | 213.696860 / 1068.484300 |
 | GPT-6.1 Sol | `openai/gpt-6.1-sol` | premium, manual `/model` | 1 050 000 | 213.696860 / 1068.484300 |
 | Claude Opus 5.5 | `anthropic/claude-opus-5.5` | premium, manual `/model` | 1 000 000 | 427.393720 / 2136.968600 |
@@ -284,35 +277,11 @@ RouterAI и кэшируются на диск.
 
 ### Роутер моделей
 
-Рекомендованная модель по режиму — `RECOMMENDED_MODEL_BY_MODE` (выводится
-автоматически из `MODEL_IDS` + `MODEL_MODE_FIT`, с override для `act`/`audit`):
+Если `MODEL_ROUTER_ENABLED=1` и модель не выбрана вручную, при запуске задачи роутер сначала проверяет рекомендованную модель режима. Если она не подходит по размеру контекста, выбирается первая подходящая модель из `MODEL_IDS`. Проверка учитывает `CONTEXT_FILL_RATIO` и известный лимит входных токенов модели. Ручной выбор модели роутер не заменяет.
 
-| Режим | Рекомендованная модель | Почему |
-|---|---|---|
-| `plan` | `deepseek/deepseek-v4.1-flash-1017` | дешёвый универсал, 1M ctx |
-| `act` | `anthropic/claude-haiku-5.5` | benchmark 6×3 (2026-10-24): best bootstrap signal |
-| `audit` | `anthropic/claude-haiku-5.5` | weather-bot benchmark (2026-11-03): находит BLOCKER, ×2.6 дешевле v4.1 |
+В конфигурации сохранены legacy-ключи `plan` и `act`; рабочие сессии используют единый режим `plan`, поэтому override для `act` не является рекомендацией текущего режима.
 
-Fallback-цепочка при 429/timeout — модели из нового runtime списка, у которых
-`mode ∈ MODEL_MODE_FIT[mid]` (порядок в `MODEL_IDS` = приоритет):
-`deepseek-v4.1-flash-1017` → `gpt-6-luna` / `deepseek-v4-pro-0813` /
-`gpt-6.1-terra` / `gpt-6.1-sol` для plan/act; audit использует
-Haiku как победителя и DeepSeek Flash как fallback.
-
-Логика (вариант «б» — ручной выбор приоритетен):
-
-- Если модель выбрана вручную (`/model` или меню сессии) — роутер её **не
-  трогает**; работает только fallback-цепочка внутри группы этой модели.
-- Если модель не выбрана и `MODEL_ROUTER_ENABLED=1` — при старте задачи
-  подставляется **первая влезающая по контексту** модель группы режима.
-- **Проверка контекста:** перед выбором роутер сверяет оценку входных токенов
-  с `context_limit * CONTEXT_FILL_RATIO` (по умолчанию `0.8`). Модели, в
-  которые задача не влезает, пропускаются — иначе большой diff обрежется или
-  провайдер вернёт ошибку. Модели с небольшим ctx (например, `mistralai/mistral-nemo`,
-  131k) получают только небольшие задачи, если выбраны вручную.
-- **Fallback при 429 / timeout:** клиент сначала сам делает retry с backoff,
-  затем роутер переключается на следующую **влезающую** модель цепочки и
-  повторяет итерацию. Если цепочка исчерпана — задача завершается с ошибкой.
+Хотя в `llm/router.py` определён метод `next_on_error()`, агентный цикл его автоматически не вызывает: при ошибке запроса к LLM задача останавливается и сессия сохраняется. Переключение модели и повтор задачи выполняются вручную.
 
 ## Переменные окружения
 
@@ -369,8 +338,8 @@ Haiku как победителя и DeepSeek Flash как fallback.
 | `DEFAULT_WORKSPACE` | `~/projects` | Workspace по умолчанию |
 | `AGENT_CODER_AGENTS_MD_MAX_BYTES` | `8192` | Лимит размера `AGENTS.md`, байт |
 | `MAX_ITERATIONS` | `200` | Fallback-лимит |
-| `MAX_ITERATIONS_PLAN` | `100` | Plan |
-| `MAX_ITERATIONS_ACT` | `200` | Act |
+| `MAX_ITERATIONS_PLAN` | — | Отдельного лимита в коде нет; fallback к `MAX_ITERATIONS` |
+| `MAX_ITERATIONS_ACT` | — | Отдельного лимита в коде нет; fallback к `MAX_ITERATIONS` |
 | `MAX_COST_PER_TASK` | `200.0` | Максимальные расходы на одну задачу, ₽ |
 | `MAX_COST_PER_SESSION` | `300.0` | Максимальные расходы на сессию, ₽ |
 | `LOG_LEVEL` | `INFO` | Зарезервировано |
@@ -389,10 +358,10 @@ Haiku как победителя и DeepSeek Flash как fallback.
 | Переменная | По умолчанию | Описание |
 |---|---|---|
 | `GITHUB_TOKEN` | — | Classic PAT со scope `repo` (для `/ghnew`) |
-| `MAX_AUTO_CONTINUE` | `3` | Авто-«продолжи», если агент встал на лимите, а задача не завершена |
+| `MAX_AUTO_CONTINUE` | `0` | Авто-«продолжи», если задача не завершена; `0` отключает автопродолжение |
 | `MAX_CONSECUTIVE_ERRORS` | `5` | Watchdog: стоп после N подряд tool-результатов с «Ошибка» |
 | `MAX_ITERATIONS_NO_PROGRESS` | `10` | Стоп, если N итераций без успешной мутации (анти-залип) |
-| `MAX_READ_ONLY_ITERATIONS_ACT` | `20` | Стоп в ACT после N последовательных итераций только с чтением |
+| `MAX_READ_ONLY_ITERATIONS` | `20` | Стоп после N последовательных итераций только с чтением; legacy fallback из `MAX_READ_ONLY_ITERATIONS_ACT` |
 | `MAX_IDENTICAL_CALLS` | `3` | Стоп, если N итераций подряд с одинаковыми вызовами инструментов (анти-залип) |
 | `CACHE_GUARD_ENABLED` | `1` | Защита кеша провайдера: стоп сессии, если кеш пропал (`0` — выключить) |
 | `CACHE_GUARD_MIN_INPUT` | `20000` | Защита кеша: проверяются только запросы с input ≥ N токенов |
@@ -408,10 +377,10 @@ Haiku как победителя и DeepSeek Flash как fallback.
 **Полная справка:** [`docs/TELEGRAM.md`](docs/TELEGRAM.md) — команды,
 режимы, approval, меню, env, где данные.
 
-**Команды:** `/start`, `/help`, `/projects`, `/new <name>`, `/clone <url>`,
-`/ghnew <name>`, `/migrate <name>`, `/sessions`, `/current`, `/history`,
+**Команды:** `/start`, `/help`, `/projects`, `/readproject`, `/new <name>`,
+`/clone <url>`, `/ghnew <name>`, `/migrate <name>`, `/sessions`, `/current`, `/history`,
 `/delete [id]`, `/model`, `/reasoning`, `/mode plan|act`,
-`/cost`, `/balance`, `/server`, `/audit`, `/cancel`, `/yolo [on|off]`.
+`/cost`, `/balance`, `/server`, `/cancel`, `/yolo [on|off]`.
 
 > `/new <name>` создаёт проект **по стандарту** (scaffold: pyproject,
 > AGENTS.md, CI, tests, git init). `/migrate <name>` — dry-run отчёт
@@ -428,8 +397,7 @@ Haiku как победителя и DeepSeek Flash как fallback.
 - **🌐 Web search** — toggle встроенного поиска (только у моделей с ним).
 - **⚡ Tier** — циклическое `default → flex → priority`.
 - **📏 Verbosity** — уровень многословности.
-- **Plan / Act / Audit**, **Стоимость**, **Новая**, **История**,
-  **Удалить**.
+- Кнопок смены режима в меню сессии нет. Команда `/mode plan|act` доступна отдельно; `act` — совместимый alias.
 
 **Меню `/projects`:**
 - Список проектов (по одному в строке)
@@ -446,8 +414,7 @@ Haiku как победителя и DeepSeek Flash как fallback.
 - **Вопрос** (заканчивается на `?`, < 200 символов) — быстрый ответ
 
 
-**Меню `/server` и `/audit`** выполняют read-only команды напрямую, минуя
-LLM — бесплатно, сгруппированы по категориям.
+**Меню `/server`** выполняет read-only команды напрямую, минуя LLM.
 
 ## Где хранятся данные
 
@@ -473,34 +440,23 @@ ID сессии — 8 hex-символов.
 
 ## Архитектура
 
-    agent_coder/
-    ├── __main__.py          # CLI: argparse, REPL
-    ├── config.py            # конфиг из .env
-    ├── models.py            # ModelInfo + fallback-каталог
-    ├── model_catalog.py     # ModelCatalog: API + кэш + fallback
-    ├── github_api.py        # create_repo, whoami (через httpx)
-    ├── log_safety.py        # маскирование секретов
-    ├── shell_runner.py      # единый subprocess с таймаутом и killpg
-    ├── server_ops.py        # read-only команды диагностики
-    ├── agent/
-    │   ├── loop.py          # агентный цикл
-    │   ├── session.py       # история, стоимость, save/load
-    │   ├── session_index.py # sidecar-индекс
-    │   ├── compression.py   # сжатие истории
-    │   └── prompts.py       # системные промпты (PLAN/ACT)
-    ├── llm/
-    │   ├── client.py        # AsyncOpenAI + retry
-    │   └── types.py         # Usage, ToolCall, format_cost
-    ├── tools/               # 10 инструментов
-    ├── telegram/            # bot, handlers, keyboards, renderer
-    └── ui/                  # rich-вывод для CLI
+Основные части пакета `agent_coder/`:
+
+- `agent/` — цикл, режимы, сессии, кэш, архив истории, verification, work state и очистка.
+- `llm/` — клиент, типы и профили моделей.
+- `tools/` — 16 инструментов.
+- `standard/` — стандарт проекта и проверки.
+- `templates/` — шаблоны scaffold.
+- `telegram/` — бот, обработчики, клавиатуры и рендерер.
+- `scaffold.py`, `scaffold_cli.py` — создание проекта.
+- `migrate.py` — миграция.
 
 ## Разработка
 
     # установка с dev-зависимостями
     pip install -e ".[dev]"
 
-    # тесты (311)
+    # тесты
     pytest -q
 
     # линтер
@@ -509,9 +465,7 @@ ID сессии — 8 hex-символов.
     # типы
     mypy
 
-CI (GitHub Actions) прогоняет `ruff check .`, `ruff format --check .`,
-`mypy` и `pytest -q -n auto` на Python 3.12 / 3.13 при каждом push в `master`
-и в PR.
+CI (GitHub Actions) запускает Ruff lint/format, mypy, Bandit, pip-audit, тесты и сборку пакета на Python 3.12 / 3.13. Количество тестов меняется; актуальную коллекцию можно проверить командой `pytest --collect-only -q`.
 
 ## Известные ограничения
 

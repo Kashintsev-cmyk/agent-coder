@@ -46,7 +46,7 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 | `/delete [id]` | Удалить сессию |
 | `/model` | Выбрать модель (кнопки) |
 | `/reasoning` | Уровень reasoning (модели с support) |
-| `/mode plan\|act` | Сменить режим |
+| `/mode plan\|act` | Выбрать единый режим; `act` — совместимый alias |
 | `/cost` | Стоимость и число запросов сессии |
 | `/balance` | Баланс RouterAI |
 
@@ -81,14 +81,12 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 
 | Режим | Доступ | Когда |
 |---|---|---|
-| `plan` | read-only + safe `run_command` | планирование |
-| `act` | все инструменты | правки, коммиты |
+| `plan` | Единый режим; ограничения задаются политикой инструментов | работа агента |
+| `act` | Совместимый alias `plan` | обратная совместимость |
 
 ## Approval
 
-Опасные операции (`write_file`, `edit_file`, `run_command` с destructive)
-требуют подтверждения: inline `[✅ Разрешить] [❌ Отклонить]`.
-Таймаут — `APPROVAL_TIMEOUT` (сек, default 900). `/yolo` отключает.
+Approval требуют небезопасные команды `run_command`, `git_commit` и `run_checks`. `write_file` и `edit_file` сами по себе approval не требуют. Подтверждение показывается inline: `[✅ Разрешить] [❌ Отклонить]`. Таймаут — `APPROVAL_TIMEOUT` (по умолчанию 900 с). `/yolo` отключает.
 
 ## Меню сессии (кнопки)
 
@@ -97,7 +95,7 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 - **🌐 Web search** — toggle (у моделей с поддержкой).
 - **⚡ Tier** — `default → flex → priority`.
 - **📏 Verbosity** — многословность.
-- **Plan / Act / Audit**, **Стоимость**, **Новая**, **История**, **Удалить**.
+- **Plan / Act**, **Стоимость**, **Новая**, **История**, **Удалить**. `Act` — совместимый alias; кнопки Audit нет.
 
 ## Приём задач
 
