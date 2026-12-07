@@ -92,6 +92,8 @@ async def test_chat_logs_correlated_safe_context_diagnostics(monkeypatch, caplog
             session_id=session_id,
             summary_count=3,
             source="loop",
+            context_estimate_tokens=1234,
+            compacted_reads=2,
         )
 
     request_line, response_line = [
@@ -109,6 +111,10 @@ async def test_chat_logs_correlated_safe_context_diagnostics(monkeypatch, caplog
     assert f"system_fp={system_fp}" in response_line
     assert "summary_count=3" in request_line
     assert "summary_count=3" in response_line
+    assert "context_est=1234" in request_line
+    assert "context_est=1234" in response_line
+    assert "compacted_reads=2" in request_line
+    assert "compacted_reads=2" in response_line
     assert "model=test/model" in response_line
     assert "provider=test-provider" in response_line
     assert prompt not in caplog.text

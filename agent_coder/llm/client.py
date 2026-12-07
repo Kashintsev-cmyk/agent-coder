@@ -317,6 +317,8 @@ class LLMClient:
         summary_count: int | None = None,
         max_tokens: int | None = None,
         source: str = "unknown",
+        context_estimate_tokens: int | None = None,
+        compacted_reads: int = 0,
     ) -> ChatResponse:
         """Один вызов LLM с retry.
 
@@ -367,9 +369,13 @@ class LLMClient:
             else "-"
         )
         summary_marker: int | str = summary_count if summary_count is not None else "-"
+        context_marker: int | str = (
+            context_estimate_tokens if context_estimate_tokens is not None else "-"
+        )
         logger.info(
             "LLM → request_id=%s source=%s session_fp=%s model=%s "
-            "summary_count=%s system_fp=%s msgs=%d tools=%d reasoning=%s",
+            "summary_count=%s system_fp=%s msgs=%d tools=%d reasoning=%s "
+            "context_est=%s compacted_reads=%d",
             request_id,
             source,
             session_fingerprint,
@@ -379,6 +385,8 @@ class LLMClient:
             len(messages),
             len(tools) if tools else 0,
             reasoning_effort or "-",
+            context_marker,
+            compacted_reads,
         )
 
         self.calls[source] += 1
@@ -424,7 +432,8 @@ class LLMClient:
         logger.info(
             "LLM ← request_id=%s source=%s session_fp=%s model=%s "
             "summary_count=%s system_fp=%s id=%s tier=%s in=%d out=%d "
-            "cache_read=%d cache_write=%d reasoning=%d cost=%.4f provider=%s",
+            "cache_read=%d cache_write=%d reasoning=%d cost=%.4f provider=%s "
+            "context_est=%s compacted_reads=%d",
             request_id,
             source,
             session_fingerprint,
@@ -440,6 +449,8 @@ class LLMClient:
             usage.reasoning_tokens,
             usage.cost,
             provider or "-",
+            context_marker,
+            compacted_reads,
         )
 
         choice = response.choices[0]

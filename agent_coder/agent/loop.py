@@ -536,6 +536,13 @@ class AgentLoop:
             # Калибруем оценку по тому же payload, который получает провайдер,
             # включая компактную проекцию чтений и волатильный хвост.
             sent_estimate_tokens = compression.estimate_tokens(request_messages)
+            compacted_reads = sum(
+                1
+                for message in request_messages
+                if message.get("role") == "tool"
+                and isinstance(message.get("content"), str)
+                and message["content"].startswith("[Результат чтения ")
+            )
             try:
                 response = await self.client.chat(
                     messages=request_messages,
@@ -549,6 +556,8 @@ class AgentLoop:
                     stable_count=stable_count,
                     summary_count=self.session.summary_count,
                     source="loop",
+                    context_estimate_tokens=sent_estimate_tokens,
+                    compacted_reads=compacted_reads,
                 )
             except LLMError as e:
                 # Доменная ошибка LLM-слоя (402 и т.п.) — не retryable,
