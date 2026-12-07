@@ -536,14 +536,11 @@ CI (GitHub Actions) прогоняет `ruff check .`, `ruff format --check .`,
   (для `/new`, `/clone`, `/ghnew`). В пределах одного пользователя
   это приемлемо.
 
-## Roadmap / отложено
+## Развитие
 
-- **`mypy` для `telegram/handlers/**`** — ~150 `union-attr` от aiogram 3.x
-  (`Message | InaccessibleMessage | None`). Чинится хелпером `_msg(query)`;
-  2–3 часа рефакторинга без функциональной пользы. Отложено.
-- **`Decimal` для token-cost** — float не гарантирует точность; переход —
-  при появлении задачи, где расхождение критично.
-- **PDF-отчёты** — пока только Markdown (по запросу — pandoc/weasyprint).
+Актуальные направления и статусы: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Подтверждённые баги и технический долг: [`docs/FINDINGS.md`](docs/FINDINGS.md).
+PDF-отчёты пока не планируются; формат отчётов — Markdown.
 
 ## Лицензия
 

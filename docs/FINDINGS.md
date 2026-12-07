@@ -3,6 +3,8 @@
 Baseline: 2026-10-18, после self-migration `ai_image_bot` и переноса
 инфраструктуры в `agent-coder`. Обновлять при закрытии/появлении пунктов.
 
+Общие инициативы и приоритеты проекта: [`ROADMAP.md`](ROADMAP.md).
+
 Поля: **ID | severity | what | fix | status | source**.
 Severity: major (ломает цикл/данные), minor (долг/неудобство).
 
