@@ -46,6 +46,15 @@ logger = logging.getLogger(__name__)
 _CACHE_VERSION = 7
 _CACHE_FILENAME = "models.json"
 
+# Для этих RouterAI model ID reasoning_effort проверен прямым запросом.
+# Агрегат /models и пересечение /endpoints могут быть неполными.
+_REASONING_EFFORT_OVERRIDES = frozenset(
+    {
+        "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4-pro-0813",
+    }
+)
+
 
 def _default_cache_dir() -> Path:
     """Директория кэша по умолчанию: ``~/.cache/agent-coder``."""
@@ -70,7 +79,10 @@ def _modelinfo_from_dict(data: dict[str, Any]) -> ModelInfo:
             for name, vals in raw_prices.items()
             if isinstance(vals, (list, tuple)) and len(vals) == 3
         }
-    return ModelInfo(**filtered)
+    info = ModelInfo(**filtered)
+    if info.id in _REASONING_EFFORT_OVERRIDES:
+        info = replace(info, reasoning=True, reasoning_effort=True)
+    return info
 
 
 class ModelCatalog:
@@ -469,8 +481,15 @@ class ModelCatalog:
         return replace(
             info,
             tools="tools" in universal,
-            reasoning=("reasoning" in universal or "include_reasoning" in universal),
-            reasoning_effort="reasoning_effort" in universal,
+            reasoning=(
+                "reasoning" in universal
+                or "include_reasoning" in universal
+                or info.id in _REASONING_EFFORT_OVERRIDES
+            ),
+            reasoning_effort=(
+                "reasoning_effort" in universal
+                or info.id in _REASONING_EFFORT_OVERRIDES
+            ),
             verbosity="verbosity" in universal,
             web_search_builtin=web_search,
             tier_threshold=tier_threshold,
@@ -683,8 +702,14 @@ class ModelCatalog:
 
         vision = "image" in input_modalities
         tools = "tools" in params
-        reasoning = "reasoning" in params or "include_reasoning" in params
-        reasoning_effort = "reasoning_effort" in params
+        reasoning = (
+            "reasoning" in params
+            or "include_reasoning" in params
+            or mid in _REASONING_EFFORT_OVERRIDES
+        )
+        reasoning_effort = (
+            "reasoning_effort" in params or mid in _REASONING_EFFORT_OVERRIDES
+        )
         verbosity = "verbosity" in params
         description = raw.get("description") or ""
         web_search_builtin = "web_search" in pricing or "web_search_options" in params

@@ -65,20 +65,17 @@ class TestHaiku5_5:
         assert "top_p" not in kwargs
         assert "top_k" not in kwargs
 
-    def test_explicit_reasoning_effort_sent_despite_capability(self) -> None:
-        # supported_parameters у RouterAI неполны: явный выбор пользователя
-        # передаём, даже если /endpoints показывает reasoning_effort 0/5.
+    def test_effort_not_sent_when_catalog_disables_capability(self) -> None:
         kwargs = _build_request_kwargs(
             "anthropic/claude-haiku-5.5", MSG, reasoning_effort="medium"
         )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "medium"}
+        assert "reasoning" not in kwargs.get("extra_body", {})
 
-    def test_explicit_none_uses_low_for_model_that_requires_reasoning(self) -> None:
-        # Claude 5.5 не отключает reasoning через `none`; используем low.
+    def test_none_not_sent_when_catalog_disables_capability(self) -> None:
         kwargs = _build_request_kwargs(
             "anthropic/claude-haiku-5.5", MSG, reasoning_effort="none"
         )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "low"}
+        assert "reasoning" not in kwargs.get("extra_body", {})
 
     def test_no_effort_and_no_baseline_omits_key(self) -> None:
         # Пустой профиль: незаданный effort оставляем дефолту провайдера.
@@ -112,12 +109,11 @@ class TestDeepSeekV4_1Flash:
         assert kwargs["extra_body"]["reasoning"] == {"effort": "low"}
 
     def test_explicit_none_sent(self) -> None:
-        # Для endpoint 1017 reasoning_effort не заменяет явный выбор thinking.
         kwargs = _build_request_kwargs(
             "deepseek/deepseek-v4.1-flash-1017", MSG, reasoning_effort="none"
         )
-        assert "thinking" not in kwargs.get("extra_body", {})
-        assert "reasoning" not in kwargs.get("extra_body", {})
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
+        assert "thinking" not in kwargs["extra_body"]
 
     def test_explicit_effort_sent_when_capability_false(self, monkeypatch) -> None:
         # Неполные supported_parameters не повод отбрасывать явный выбор.
@@ -130,22 +126,20 @@ class TestDeepSeekV4_1Flash:
         assert "thinking" not in kwargs.get("extra_body", {})
         assert "reasoning" not in kwargs.get("extra_body", {})
 
-    def test_explicit_none_sent_when_capability_missing(self, monkeypatch) -> None:
+    def test_effort_not_sent_for_unknown_model(self, monkeypatch) -> None:
         from agent_coder.llm import client as llm_client
 
         monkeypatch.setattr(llm_client, "_supports", lambda model, cap: None)
         kwargs = _build_request_kwargs(
             "zz-ai/unlisted-model", MSG, reasoning_effort="none"
         )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
+        assert "reasoning" not in kwargs.get("extra_body", {})
 
-    def test_explicit_effort_sent_for_probed_gpt_luna(self) -> None:
-        # Fallback-каталог помечает GPT-6 Luna как не поддерживающую effort,
-        # но прямой probe подтвердил none на маршруте OpenAI.
+    def test_effort_not_sent_for_gpt_luna_when_catalog_disables_it(self) -> None:
         kwargs = _build_request_kwargs(
             "openai/gpt-6-luna", MSG, reasoning_effort="none"
         )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
+        assert "reasoning" not in kwargs.get("extra_body", {})
 
     def test_explicit_none_sent_to_other_effort_model(self) -> None:
         kwargs = _build_request_kwargs(
@@ -205,8 +199,8 @@ class TestUnknownModel:
         kwargs = _build_request_kwargs("some/unknown-model", MSG)
         assert "temperature" not in kwargs
 
-    def test_explicit_reasoning_passes_through(self) -> None:
+    def test_explicit_reasoning_not_sent_for_unknown_model(self) -> None:
         kwargs = _build_request_kwargs(
             "some/unknown-model", MSG, reasoning_effort="low"
         )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "low"}
+        assert "reasoning" not in kwargs.get("extra_body", {})

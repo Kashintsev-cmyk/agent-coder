@@ -251,9 +251,8 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         reasoning=True,
         vision=True,
         tools=True,
-        # 2026-11-21: /endpoints — reasoning_effort 11/49. Частичная поддержка:
-        # профиль (profiles.py) намеренно шлёт "high", часть провайдеров его
-        # применяет. Флаг не трогаем, чтобы не сломать калибровку B9.2e.
+        # effort передаётся при reasoning_effort=True; фактическая поддержка
+        # по endpoint'ам ограничена, см. /endpoints.
         reasoning_effort=True,
         web_search_builtin=False,
         input_price=5.288997,
@@ -310,8 +309,8 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         reasoning=True,
         vision=False,
         tools=True,
-        # 2026-11-21: /endpoints — reasoning_effort 1/20. Оставляем True ради
-        # профиля, но фактически применим лишь на единичных провайдерах.
+        # effort передаётся при reasoning_effort=True; фактическая поддержка
+        # по endpoint'ам ограничена, см. /endpoints.
         reasoning_effort=True,
         web_search_builtin=False,
         input_price=19.74559,

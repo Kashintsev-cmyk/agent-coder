@@ -95,6 +95,38 @@ class TestRoundtrip:
         assert session.verbosity == ""
 
 
+class TestReasoningMigration:
+    def test_new_deepseek_sessions_default_to_none_and_roundtrip(self):
+        for model in (
+            "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-v4-pro-0813",
+        ):
+            session = Session.new(workspace="/tmp", model=model, mode=Mode.PLAN)
+            assert session.reasoning_effort == "none"
+            restored = Session.from_dict(session.to_dict())
+            assert restored.reasoning_effort == "none"
+            assert "deepseek_thinking" not in restored.to_dict()
+
+    def test_legacy_deepseek_thinking_values_migrate(self):
+        for legacy_value, expected in (
+            (True, "high"),
+            (False, "none"),
+            (None, ""),
+        ):
+            session = Session.new(
+                workspace="/tmp",
+                model="deepseek/deepseek-v4.1-flash-1017",
+                mode=Mode.PLAN,
+            )
+            data = session.to_dict()
+            data["deepseek_thinking"] = legacy_value
+
+            restored = Session.from_dict(data)
+
+            assert restored.reasoning_effort == expected
+            assert "deepseek_thinking" not in restored.to_dict()
+
+
 class TestSaveLoad:
     def test_save_and_load(self):
         s = _mk_session(title="сохранённая")

@@ -388,6 +388,44 @@ def test_load_from_cache_unknown_fields_ignored(isolated_cache_dir):
     assert c.get(config.DEFAULT_MODEL_ID).context == 42
 
 
+def test_deepseek_effort_override_applies_to_cached_modelinfo():
+    from dataclasses import asdict
+
+    from agent_coder.model_catalog import _modelinfo_from_dict
+
+    for model_id in (
+        "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4-pro-0813",
+    ):
+        cached = asdict(_FALLBACK_CATALOG[model_id])
+        cached["reasoning_effort"] = False
+        restored = _modelinfo_from_dict(cached)
+        assert restored.reasoning is True
+        assert restored.reasoning_effort is True
+
+
+def test_deepseek_effort_override_survives_endpoint_intersection():
+    catalog = _new_catalog()
+    for model_id in (
+        "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek/deepseek-v4-pro-0813",
+    ):
+        info = _FALLBACK_CATALOG[model_id]
+        merged = catalog._merge_endpoints(
+            info,
+            {
+                "data": {
+                    "endpoints": [
+                        {"supported_parameters": ["tools", "reasoning"]},
+                        {"supported_parameters": ["tools"]},
+                    ]
+                }
+            },
+        )
+        assert merged.reasoning is True
+        assert merged.reasoning_effort is True
+
+
 # --- get / default ---
 
 

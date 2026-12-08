@@ -210,8 +210,7 @@ async def cb_menu_verbosity(query: CallbackQuery) -> None:
         return
     cur = session.verbosity or ""
     await query.message.edit_text(
-        f"📏 <b>Verbosity</b>\n\nТекущий: "
-        f"<b>{session.verbosity or 'не задано'}</b>",
+        f"📏 <b>Verbosity</b>\n\nТекущий: <b>{session.verbosity or 'не задано'}</b>",
         reply_markup=keyboards.verbosity_keyboard(cur, levels=levels),
         parse_mode="HTML",
     )
@@ -246,49 +245,6 @@ async def cb_setverbosity(query: CallbackQuery) -> None:
         parse_mode="HTML",
     )
     await query.answer(f"→ {level}")
-
-
-@router.callback_query(F.data == "menu_deepseek_thinking")
-async def cb_menu_deepseek_thinking(query: CallbackQuery) -> None:
-    session = _get_active_session(query.message.chat.id)
-    if not session:
-        await query.answer("Нет сессии", show_alert=True)
-        return
-    if session.model != "deepseek/deepseek-v4.1-flash-1017":
-        await query.answer("Настройка доступна только для DeepSeek V4.1 Flash", show_alert=True)
-        return
-    state = "не задано" if session.deepseek_thinking is None else (
-        "on" if session.deepseek_thinking else "off"
-    )
-    await query.message.edit_text(
-        f"🧠 <b>DeepSeek thinking</b>\n\nТекущий режим: <b>{state}</b>",
-        reply_markup=keyboards.deepseek_thinking_keyboard(session.deepseek_thinking),
-        parse_mode="HTML",
-    )
-    await query.answer()
-
-
-@router.callback_query(F.data.startswith("setdeepseekthinking:"))
-async def cb_set_deepseek_thinking(query: CallbackQuery) -> None:
-    value = query.data.split(":", 1)[1]
-    session = _get_active_session(query.message.chat.id)
-    if not session:
-        await query.answer("Нет сессии", show_alert=True)
-        return
-    if session.model != "deepseek/deepseek-v4.1-flash-1017":
-        await query.answer("Настройка доступна только для DeepSeek V4.1 Flash", show_alert=True)
-        return
-    if value not in ("on", "off"):
-        await query.answer("Неизвестное значение thinking", show_alert=True)
-        return
-    session.deepseek_thinking = value == "on"
-    session.save()
-    await query.message.edit_text(
-        f"✅ DeepSeek thinking: <b>{value}</b>",
-        reply_markup=keyboards.session_menu_keyboard(session),
-        parse_mode="HTML",
-    )
-    await query.answer(f"→ {value}")
 
 
 @router.callback_query(F.data == "tier_toggle")

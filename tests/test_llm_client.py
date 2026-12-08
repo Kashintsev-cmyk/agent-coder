@@ -295,7 +295,10 @@ def test_temperature_zero_is_passed():
     assert kw["temperature"] == 0.0
 
 
-def test_reasoning_effort_medium():
+def test_reasoning_effort_medium(monkeypatch):
+    from agent_coder.llm import client
+
+    monkeypatch.setattr(client, "_supports", lambda model, capability: True)
     kw = _build_request_kwargs("m", [], reasoning_effort="medium")
     assert kw["extra_body"]["reasoning"] == {"effort": "medium"}
 
@@ -304,8 +307,8 @@ def test_reasoning_effort_none_passed():
     kw = _build_request_kwargs(
         "deepseek/deepseek-v4.1-flash-1017", [], reasoning_effort="none"
     )
-    assert "thinking" not in kw.get("extra_body", {})
-    assert "reasoning" not in kw.get("extra_body", {})
+    assert kw["extra_body"]["reasoning"] == {"effort": "none"}
+    assert "thinking" not in kw["extra_body"]
 
 
 def test_reasoning_effort_empty_skipped():
@@ -342,7 +345,10 @@ def test_web_search_off_no_plugins():
     assert "plugins" not in kw2
 
 
-def test_all_options_together():
+def test_all_options_together(monkeypatch):
+    from agent_coder.llm import client
+
+    monkeypatch.setattr(client, "_supports", lambda model, capability: True)
     kw = _build_request_kwargs(
         "m",
         [],
@@ -385,7 +391,10 @@ def test_service_tier_priority_passed():
     assert kw["service_tier"] == "priority"
 
 
-def test_all_with_service_tier():
+def test_all_with_service_tier(monkeypatch):
+    from agent_coder.llm import client
+
+    monkeypatch.setattr(client, "_supports", lambda model, capability: True)
     kw = _build_request_kwargs(
         "m",
         [],

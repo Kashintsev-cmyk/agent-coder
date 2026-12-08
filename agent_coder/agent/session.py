@@ -15,11 +15,6 @@ from typing import TYPE_CHECKING, Any
 from agent_coder.agent.prompts import Mode
 from agent_coder.config import config
 from agent_coder.llm.types import Usage
-from agent_coder.models import (
-    DEFAULT_REASONING,
-    default_reasoning_for,
-    default_verbosity_for,
-)
 
 if TYPE_CHECKING:
     from agent_coder.agent.session_index import SessionMeta
@@ -79,9 +74,6 @@ class Session:
     chat_id: int = 0
     title: str = ""
     reasoning_effort: str = ""
-    # Отдельный режим thinking для DeepSeek V4.1 Flash 1017.
-    # None = пользователь ещё не выбирал режим.
-    deepseek_thinking: bool | None = None
     web_search: bool = False
     yolo: bool = False  # без approval на опасные операции
     service_tier: str = ""  # "" = использовать config.SERVICE_TIER
@@ -89,8 +81,8 @@ class Session:
     # Модель выбрана пользователем вручную (/model или меню сессии).
     # True — роутер не меняет модель, работает только fallback-цепочка.
     model_manual: bool = False
-    # Версия миграции настроек reasoning/verbosity/thinking.
-    explicit_settings_version: int = 1
+    # Версия миграции настроек reasoning/verbosity.
+    explicit_settings_version: int = 2
     # Структурированная рабочая память (см. agent/work_state.py).
     # Не пересуммаризуется LLM при compress(): детерминированный набор
     # фактов, инжектится в system prompt и служит скелетом резюме.
@@ -167,9 +159,17 @@ class Session:
             project=project,
             chat_id=chat_id,
             title=title,
-            reasoning_effort="",
+            # DeepSeek reasoning выключен по умолчанию; уровень выбирает пользователь.
+            reasoning_effort=(
+                "none"
+                if model
+                in {
+                    "deepseek/deepseek-v4.1-flash-1017",
+                    "deepseek/deepseek-v4-pro-0813",
+                }
+                else ""
+            ),
             verbosity="",
-            deepseek_thinking=None,
             web_search=web_search,
             model_manual=model_manual,
         )
@@ -323,14 +323,29 @@ class Session:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Session:
         data = dict(data)
-        # В старых сессиях эти поля могли содержать автоматически
-        # подставленные defaults. Надёжно отличить их от выбора пользователя
-        # нельзя, поэтому при первой загрузке просим выбрать настройки заново.
-        if data.get("explicit_settings_version", 0) < 1:
+        old_settings_version = data.get("explicit_settings_version", 0)
+        has_legacy_thinking = "deepseek_thinking" in data
+        legacy_thinking = data.pop("deepseek_thinking", None)
+        # Старые автоматические defaults нельзя отличить от выбора пользователя.
+        if old_settings_version < 1:
             data["reasoning_effort"] = ""
             data["verbosity"] = ""
-            data["deepseek_thinking"] = None
-        data["explicit_settings_version"] = 1
+        # Миграция удалённого DeepSeek-переключателя. `none` проверен живым probe.
+        if has_legacy_thinking:
+            if legacy_thinking is True:
+                data["reasoning_effort"] = "high"
+            elif legacy_thinking is False:
+                from agent_coder.models import REASONING_NO_NONE_MODELS
+
+                data["reasoning_effort"] = (
+                    "low" if data.get("model") in REASONING_NO_NONE_MODELS else "none"
+                )
+            else:
+                data["reasoning_effort"] = ""
+        elif old_settings_version < 2:
+            # Старый JSON без legacy-ключа: оставить провайдерский дефолт.
+            data["reasoning_effort"] = ""
+        data["explicit_settings_version"] = 2
         # Все сессии используют единый рабочий режим PLAN.
         _raw_mode = data.get("mode", "act")
         if _raw_mode in ("chat", "audit", "act"):
@@ -341,8 +356,6 @@ class Session:
             data["title"] = _make_default_title(data.get("messages", []))
         if "web_search" not in data:
             data["web_search"] = False
-        if "deepseek_thinking" not in data:
-            data["deepseek_thinking"] = None
         if "yolo" not in data:
             data["yolo"] = False
         if "last_input_tokens" not in data:

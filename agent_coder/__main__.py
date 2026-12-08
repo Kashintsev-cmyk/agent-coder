@@ -236,7 +236,7 @@ def _print_help() -> None:
         "  /model         — выбрать модель\n"
         "  /tier [default|flex|priority] — тариф сессии\n"
         "  /continue      — продолжить незавершённую задачу\n"
-        "  /reasoning     — уровень thinking\n"
+        "  /reasoning     — уровень рассуждений\n"
         "  /yolo [on|off] — без подтверждений опасных операций\n"
         "\n"
         "Прочее:\n"

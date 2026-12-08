@@ -121,9 +121,8 @@ def _apply_cache_anchor(
 def _supports(model: str, capability: str) -> bool | None:
     """Принимает ли модель параметр ``capability`` (по каталогу).
 
-    ``None`` — модель неизвестна каталогу: вызывающая сторона ведёт себя
-    legacy-образом (отправляет параметр как раньше). Так новые модели не
-    теряют возможность до того, как попадут в каталог.
+    ``None`` означает, что модель отсутствует в каталоге. Reasoning-параметр
+    отправляется только при явном ``True``.
 
     Импорт ленивый: ``model_catalog`` тянет ``config`` и ``models``, а
     ``client`` импортируется из ``agent``-слоя — модульная зависимость на
@@ -150,7 +149,6 @@ def _build_request_kwargs(
     web_search: bool = False,
     service_tier: str | None = None,
     verbosity: str | None = None,
-    deepseek_thinking: bool | None = None,
     session_id: str = "",
     max_tokens: int | None = None,
 ) -> dict[str, Any]:
@@ -163,19 +161,11 @@ def _build_request_kwargs(
     Nemo 0.35). Пустой профиль = sampling не отправляем (Claude 4.7+,
     GPT-5/6 отклоняют любое не-дефолтное значение).
 
-    `reasoning_effort` — явный пользовательский выбор пользователя. Политика:
-    по умолчанию reasoning ВЫКЛЮЧЕН (`DEFAULT_REASONING = "none"`), уровни
-    выбирает пользователь через /reasoning или меню сессии. Значение
-    отправляется без фильтрации по каталогу RouterAI: `supported_parameters`
-    описывает опубликованные возможности и может быть неполным.
+    `reasoning_effort` отправляется тогда и только тогда, когда каталог
+    (`catalog.get(model).reasoning_effort`) явно подтверждает поддержку.
+    Значение передаётся как `extra_body.reasoning.effort`.
 
-    Форма запроса — unified-объект `reasoning: {effort: ...}` в extra_body
-    (рекомендация OpenRouter, с которым совместим RouterAI). Probe 2026-11-22
-    подтвердил, что RouterAI транслирует его в reasoning_effort у всех трёх
-    проверенных провайдеров, включая Anthropic.
-
-    Модели из REASONING_NO_NONE_MODELS не принимают "none" (HTTP 400), для
-    них «выключено» = параметр не отправляется.
+    Модели из REASONING_NO_NONE_MODELS требуют отдельной обработки `none`.
 
     Для моделей вне реестра (profile is None) — legacy-поведение:
     явный `temperature` уходит как есть.
@@ -202,32 +192,19 @@ def _build_request_kwargs(
         # Модель вне реестра: legacy-поведение.
         kwargs["temperature"] = temperature
 
-    # Политика: reasoning выключен по умолчанию (DEFAULT_REASONING = "none"),
-    # уровень выбирает пользователь. Форма — unified-объект `reasoning`,
-    # который RouterAI транслирует провайдерам (probe 2026-11-22).
     effort = reasoning_effort
-
-    is_deepseek_thinking_model = model == "deepseek/deepseek-v4.1-flash-1017"
-    if effort and not is_deepseek_thinking_model:
+    if effort and _supports(model, "reasoning_effort") is True:
         from agent_coder.models import (
             ANTHROPIC_ADAPTIVE_REASONING_MODELS,
             REASONING_NO_NONE_MODELS,
         )
 
         if effort == "none" and model in REASONING_NO_NONE_MODELS:
-            # Claude 5.5 не отключает reasoning через `none`; Opus требует
-            # adaptive thinking. Используем минимальный поддерживаемый уровень.
+            # Для моделей, которым нужен reasoning, используем минимальный уровень.
             if model in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
                 kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": "low"}
         else:
             kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": effort}
-
-    if is_deepseek_thinking_model and deepseek_thinking is not None:
-        # Для этого DeepSeek endpoint используется отдельный параметр thinking.
-        # Не отправляем его вместе с reasoning.effort: поля несовместимы.
-        kwargs.setdefault("extra_body", {})["thinking"] = {
-            "type": "enabled" if deepseek_thinking else "disabled"
-        }
 
     if web_search:
         # plugins — расширение RouterAI, которого нет в сигнатуре
@@ -328,7 +305,6 @@ class LLMClient:
         web_search: bool = False,
         service_tier: str | None = None,
         verbosity: str | None = None,
-        deepseek_thinking: bool | None = None,
         session_id: str = "",
         stable_count: int | None = None,
         summary_count: int | None = None,
@@ -359,7 +335,6 @@ class LLMClient:
             web_search=web_search,
             service_tier=service_tier,
             verbosity=verbosity,
-            deepseek_thinking=deepseek_thinking,
             session_id=session_id,
             max_tokens=max_tokens,
         )

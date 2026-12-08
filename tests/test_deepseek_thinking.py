@@ -1,51 +1,39 @@
+import pytest
+
 from agent_coder.llm.client import _build_request_kwargs
 
-
-MODEL = "deepseek/deepseek-v4.1-flash-1017"
 MESSAGES = [{"role": "user", "content": "test"}]
+DEEPSEEK_MODELS = (
+    "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek/deepseek-v4-pro-0813",
+)
 
 
-def test_deepseek_thinking_enabled_does_not_send_reasoning_effort():
-    kwargs = _build_request_kwargs(
-        MODEL,
-        MESSAGES,
-        reasoning_effort="high",
-        deepseek_thinking=True,
-    )
+@pytest.mark.parametrize("model", DEEPSEEK_MODELS)
+@pytest.mark.parametrize("effort", ("none", "low", "high", "max"))
+def test_deepseek_reasoning_effort_is_sent(model, effort):
+    kwargs = _build_request_kwargs(model, MESSAGES, reasoning_effort=effort)
 
-    extra = kwargs["extra_body"]
-    assert extra["thinking"] == {"type": "enabled"}
-    assert "reasoning" not in extra
-
-
-def test_deepseek_thinking_disabled_does_not_send_reasoning_effort():
-    kwargs = _build_request_kwargs(
-        MODEL,
-        MESSAGES,
-        reasoning_effort="high",
-        deepseek_thinking=False,
-    )
-
-    extra = kwargs["extra_body"]
-    assert extra["thinking"] == {"type": "disabled"}
-    assert "reasoning" not in extra
-
-
-def test_unset_deepseek_thinking_is_not_sent():
-    kwargs = _build_request_kwargs(MODEL, MESSAGES)
-
+    assert kwargs["extra_body"]["reasoning"] == {"effort": effort}
     assert "thinking" not in kwargs.get("extra_body", {})
+
+
+@pytest.mark.parametrize("model", DEEPSEEK_MODELS)
+def test_deepseek_without_effort_uses_provider_default(model):
+    kwargs = _build_request_kwargs(model, MESSAGES)
+
     assert "reasoning" not in kwargs.get("extra_body", {})
+    assert "thinking" not in kwargs.get("extra_body", {})
 
 
-def test_other_models_keep_reasoning_effort_without_thinking():
+def test_effort_not_sent_when_catalog_does_not_support_it(monkeypatch):
+    from agent_coder.llm import client
+
+    monkeypatch.setattr(client, "_supports", lambda model, capability: False)
     kwargs = _build_request_kwargs(
-        "deepseek/deepseek-v4.1-flash",
+        "deepseek/deepseek-v4.1-flash-1017",
         MESSAGES,
         reasoning_effort="high",
-        deepseek_thinking=True,
     )
 
-    extra = kwargs["extra_body"]
-    assert extra["reasoning"] == {"effort": "high"}
-    assert "thinking" not in extra
+    assert "reasoning" not in kwargs.get("extra_body", {})

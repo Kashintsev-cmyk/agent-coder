@@ -691,7 +691,6 @@ class AgentLoop:
                     reasoning_effort=self.session.reasoning_effort,
                     service_tier=self.session.service_tier or config.SERVICE_TIER,
                     verbosity=self.session.verbosity or None,
-                    deepseek_thinking=self.session.deepseek_thinking,
                     temperature=config.TEMPERATURE,
                     session_id=self.session.id,
                     stable_count=stable_count,

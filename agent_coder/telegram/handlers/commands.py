@@ -89,7 +89,7 @@ async def cmd_start(message: Message) -> None:
         "\n"
         "⚙️ <b>Настройки сессии:</b>\n"
         "  /model — выбрать модель\n"
-        "  /reasoning — уровень thinking\n"
+        "  /reasoning — уровень рассуждений\n"
         "  PLAN — единый режим: исследование и правки\n"
         "  /yolo [on|off] — без подтверждений (⚡ осторожно)\n"
         "\n"

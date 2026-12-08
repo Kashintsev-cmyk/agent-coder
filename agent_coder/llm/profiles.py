@@ -1,8 +1,7 @@
 """Per-model sampling profiles.
 
-Источник правды - документация вендоров. Пустой профиль = не отправлять
-sampling-параметры вообще (работают вендорские дефолты). Это официальная
-рекомендация для закрытых reasoning-моделей (Claude 4.7+, GPT-5/6).
+Sampling не задан — провайдерские дефолты. Reasoning управляется
+reasoning_effort в client.py при catalog.reasoning_effort=True.
 
 Проверено по докам: 2026-11-04. При смене моделей - перепроверять ссылки.
 """
@@ -12,7 +11,6 @@ from __future__ import annotations
 from typing import Any
 
 MODEL_PROFILES: dict[str, dict[str, Any]] = {
-    # DeepSeek default: thinking включён, effort задаёт сам провайдер.
     "deepseek/deepseek-v4.1-flash-1017": {},
     # Claude 4.7+ / API 2026-10-21: temperature/top_p/top_k не поддерживаются,
     # не-дефолтное значение = 400. Для GPT-6 действует тот же контракт.

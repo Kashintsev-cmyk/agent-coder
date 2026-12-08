@@ -214,9 +214,7 @@ def verbosity_keyboard(
     from agent_coder.models import VERBOSITY_LEVELS, VERBOSITY_SETTINGS_LEVELS
 
     available = levels if levels is not None else VERBOSITY_LEVELS
-    available = [
-        level for level in available if level in VERBOSITY_SETTINGS_LEVELS
-    ]
+    available = [level for level in available if level in VERBOSITY_SETTINGS_LEVELS]
     labels = {
         "low": "🟢 low — коротко",
         "medium": "🟡 medium — баланс",
@@ -243,29 +241,6 @@ def verbosity_keyboard(
     )
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="session_back")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def deepseek_thinking_keyboard(current: bool | None) -> InlineKeyboardMarkup:
-    """Явный выбор режима DeepSeek thinking: только on или off."""
-    on_mark = "✅ " if current is True else "▫️ "
-    off_mark = "✅ " if current is False else "▫️ "
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=f"{on_mark}on",
-                    callback_data="setdeepseekthinking:on",
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=f"{off_mark}off",
-                    callback_data="setdeepseekthinking:off",
-                )
-            ],
-            [InlineKeyboardButton(text="⬅️ Назад", callback_data="session_back")],
-        ]
-    )
 
 
 TIER_CYCLE: list[str] = ["default", "flex", "priority"]
@@ -320,27 +295,11 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     quick: list[InlineKeyboardButton] = []
     from agent_coder.models import reasoning_levels_for
 
-    is_deepseek_thinking_model = (
-        session.model == "deepseek/deepseek-v4.1-flash-1017"
-    )
-    if (
-        not is_deepseek_thinking_model
-        and reasoning_levels_for(session.model, bool(m and m.reasoning_effort))
-    ):
+    if reasoning_levels_for(session.model, bool(m and m.reasoning_effort)):
         quick.append(
             InlineKeyboardButton(
-                text=f"💭 {session.reasoning_effort or 'не задано'}",
+                text=f"💭 reasoning: {session.reasoning_effort or 'не задано'}",
                 callback_data="menu_reasoning",
-            )
-        )
-    if is_deepseek_thinking_model:
-        state = "не задано" if session.deepseek_thinking is None else (
-            "on" if session.deepseek_thinking else "off"
-        )
-        quick.append(
-            InlineKeyboardButton(
-                text=f"🧠 thinking: {state}",
-                callback_data="menu_deepseek_thinking",
             )
         )
     from agent_coder.config import config as _cfg
