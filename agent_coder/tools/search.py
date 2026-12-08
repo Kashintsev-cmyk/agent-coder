@@ -26,6 +26,8 @@ def _clip_match_line(line: str, limit: int = MAX_MATCH_LINE_CHARS) -> str:
     if len(line) <= limit:
         return line
     return f"{line[:limit]}…[+{len(line) - limit} симв.]"
+
+
 TIMEOUT_SEC = 60
 
 
