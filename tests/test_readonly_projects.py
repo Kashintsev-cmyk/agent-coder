@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from agent_coder.agent import loop as loop_module
 from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.telegram.handlers import commands
@@ -12,6 +13,27 @@ from agent_coder.tools.read_file import _execute_result as read_file
 from agent_coder.tools.read_files import _execute_result as read_files
 from agent_coder.tools.registry import ToolContext, ToolStatus
 from agent_coder.tools.search import _execute_result as search
+
+
+def test_bots_projects_are_discovered_and_outside_symlinks_are_excluded(
+    tmp_path, monkeypatch
+):
+    peer = tmp_path / "new-project"
+    peer.mkdir()
+    agent_coder_project = tmp_path / "agent-coder"
+    agent_coder_project.mkdir()
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("not exposed", encoding="utf-8")
+    (tmp_path / "outside-link").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(loop_module, "bots_dir", lambda: tmp_path)
+
+    projects = loop_module._readonly_projects({"manual": "/manual/project"})
+
+    assert projects["new-project"] == str(peer.resolve())
+    assert projects["agent-coder"] == str(agent_coder_project.resolve())
+    assert projects["manual"] == "/manual/project"
+    assert "outside-link" not in projects
 
 
 @pytest.fixture

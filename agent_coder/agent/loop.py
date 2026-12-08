@@ -9,6 +9,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import stat
 import time
 from collections.abc import Awaitable, Callable
@@ -35,6 +36,7 @@ from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import RouterState, router
 from agent_coder.llm.types import LLMError, ToolCall, Usage
 from agent_coder.log_safety import mask_secrets
+from agent_coder.standard.paths import bots_dir
 from agent_coder.tools.registry import (
     ToolContext,
     ToolExecutionResult,
@@ -44,6 +46,43 @@ from agent_coder.tools.registry import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+_PROJECT_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+
+
+def _readonly_projects(session_projects: dict[str, str] | None) -> dict[str, str]:
+    """Объединить ручные алиасы с автоматически обнаруженными проектами bots/."""
+    projects = dict(session_projects or {})
+    try:
+        root = bots_dir().expanduser().resolve()
+        children = sorted(root.iterdir())
+    except (OSError, RuntimeError):
+        return projects
+
+    # Каждый непосредственный каталог bots/ — отдельная read-only цель.
+    # Разрешаем agent-coder так же, как остальные проекты.
+    for child in children:
+        alias = child.name
+        if not _PROJECT_ALIAS_RE.fullmatch(alias):
+            continue
+        try:
+            project = child.resolve(strict=True)
+            if not project.is_dir():
+                continue
+            # Symlink внутри bots/ не должен расширять доступ за пределы
+            # настроенного корня или превращать alias в доступ ко всему bots/.
+            project.relative_to(root)
+            if project == root:
+                continue
+        except (OSError, RuntimeError):
+            continue
+        except ValueError:
+            continue
+
+        # Явно настроенный alias не перезаписываем автоматическим.
+        projects.setdefault(alias, str(project))
+    return projects
 
 
 @dataclass
@@ -1203,7 +1242,7 @@ class AgentLoop:
         ctx = ToolContext(
             workspace=self.session.workspace,
             audit_scopes=self.session.audit_scopes or None,
-            readonly_projects=self.session.readonly_projects,
+            readonly_projects=_readonly_projects(self.session.readonly_projects),
             mode=self.session.mode,
             yolo=self.yolo,
             session_id=self.session.id,
@@ -1304,7 +1343,8 @@ class AgentLoop:
         # Стабильный system зависит только от режима, workspace и scopes.
         # Пересобираем лишь при смене ключа (AGENTS.md читается с диска
         # внутри system_prompt — не делаем это каждую итерацию).
-        readonly = tuple(sorted(self.session.readonly_projects.items()))
+        readonly_projects = _readonly_projects(self.session.readonly_projects)
+        readonly = tuple(sorted(readonly_projects.items()))
         key = (self.session.mode, self.session.workspace, tuple(scopes or ()), readonly)
         if (
             key == self._system_key
