@@ -156,7 +156,8 @@ async def cb_menu_reasoning(query: CallbackQuery) -> None:
         else ""
     )
     await query.message.edit_text(
-        f"💭 <b>Уровень reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>"
+        f"💭 <b>Уровень reasoning</b>\n\nТекущий: "
+        f"<b>{session.reasoning_effort or 'не задано'}</b>"
         f"{note}",
         reply_markup=keyboards.reasoning_keyboard(
             session.reasoning_effort, levels=levels
@@ -177,13 +178,13 @@ async def cb_setreason(query: CallbackQuery) -> None:
     from agent_coder.models import reasoning_levels_for
 
     levels = reasoning_levels_for(session.model, bool(m and m.reasoning_effort))
-    if level not in levels:
+    if not levels or (level != "unset" and level not in levels):
         await query.answer("Этот уровень недоступен для модели", show_alert=True)
         return
-    session.reasoning_effort = level
+    session.reasoning_effort = "" if level == "unset" else level
     session.save()
     await query.message.edit_text(
-        f"✅ Reasoning: <b>{level}</b>",
+        f"✅ Reasoning: <b>{session.reasoning_effort or 'не задано'}</b>",
         reply_markup=keyboards.session_menu_keyboard(session),
         parse_mode="HTML",
     )
@@ -197,15 +198,20 @@ async def cb_menu_verbosity(query: CallbackQuery) -> None:
         await query.answer("Нет сессии", show_alert=True)
         return
     m = catalog.get(session.model)
-    from agent_coder.models import verbosity_levels_for
+    from agent_coder.models import VERBOSITY_SETTINGS_LEVELS, verbosity_levels_for
 
-    levels = verbosity_levels_for(session.model, bool(m and m.verbosity))
+    levels = [
+        level
+        for level in verbosity_levels_for(session.model, bool(m and m.verbosity))
+        if level in VERBOSITY_SETTINGS_LEVELS
+    ]
     if not levels:
         await query.answer("Модель не поддерживает verbosity", show_alert=True)
         return
-    cur = session.verbosity or "low"
+    cur = session.verbosity or ""
     await query.message.edit_text(
-        f"📏 <b>Verbosity</b>\n\nТекущий: <b>{cur}</b>",
+        f"📏 <b>Verbosity</b>\n\nТекущий: "
+        f"<b>{session.verbosity or 'не задано'}</b>",
         reply_markup=keyboards.verbosity_keyboard(cur, levels=levels),
         parse_mode="HTML",
     )
@@ -220,22 +226,69 @@ async def cb_setverbosity(query: CallbackQuery) -> None:
         await query.answer("Нет сессии", show_alert=True)
         return
     m = catalog.get(session.model)
-    from agent_coder.models import verbosity_levels_for
+    from agent_coder.models import VERBOSITY_SETTINGS_LEVELS, verbosity_levels_for
 
-    levels = verbosity_levels_for(session.model, bool(m and m.verbosity))
-    if level not in levels:
+    levels = [
+        level
+        for level in verbosity_levels_for(session.model, bool(m and m.verbosity))
+        if level in VERBOSITY_SETTINGS_LEVELS
+    ]
+    if level != "unset" and level not in levels:
         await query.answer(
             "Этот уровень verbosity недоступен для модели", show_alert=True
         )
         return
-    session.verbosity = level
+    session.verbosity = "" if level == "unset" else level
     session.save()
     await query.message.edit_text(
-        f"✅ Verbosity: <b>{level}</b>",
+        f"✅ Verbosity: <b>{session.verbosity or 'не задано'}</b>",
         reply_markup=keyboards.session_menu_keyboard(session),
         parse_mode="HTML",
     )
     await query.answer(f"→ {level}")
+
+
+@router.callback_query(F.data == "menu_deepseek_thinking")
+async def cb_menu_deepseek_thinking(query: CallbackQuery) -> None:
+    session = _get_active_session(query.message.chat.id)
+    if not session:
+        await query.answer("Нет сессии", show_alert=True)
+        return
+    if session.model != "deepseek/deepseek-v4.1-flash-1017":
+        await query.answer("Настройка доступна только для DeepSeek V4.1 Flash", show_alert=True)
+        return
+    state = "не задано" if session.deepseek_thinking is None else (
+        "on" if session.deepseek_thinking else "off"
+    )
+    await query.message.edit_text(
+        f"🧠 <b>DeepSeek thinking</b>\n\nТекущий режим: <b>{state}</b>",
+        reply_markup=keyboards.deepseek_thinking_keyboard(session.deepseek_thinking),
+        parse_mode="HTML",
+    )
+    await query.answer()
+
+
+@router.callback_query(F.data.startswith("setdeepseekthinking:"))
+async def cb_set_deepseek_thinking(query: CallbackQuery) -> None:
+    value = query.data.split(":", 1)[1]
+    session = _get_active_session(query.message.chat.id)
+    if not session:
+        await query.answer("Нет сессии", show_alert=True)
+        return
+    if session.model != "deepseek/deepseek-v4.1-flash-1017":
+        await query.answer("Настройка доступна только для DeepSeek V4.1 Flash", show_alert=True)
+        return
+    if value not in ("on", "off"):
+        await query.answer("Неизвестное значение thinking", show_alert=True)
+        return
+    session.deepseek_thinking = value == "on"
+    session.save()
+    await query.message.edit_text(
+        f"✅ DeepSeek thinking: <b>{value}</b>",
+        reply_markup=keyboards.session_menu_keyboard(session),
+        parse_mode="HTML",
+    )
+    await query.answer(f"→ {value}")
 
 
 @router.callback_query(F.data == "tier_toggle")

@@ -183,7 +183,6 @@ def reasoning_keyboard(
         "high": "🟠 high — глубоко",
         "xhigh": "🔴 xhigh — очень глубоко",
         "max": "🔴 max — максимум",
-        "ultra": "🔥 ultra — экстрим",
     }
     rows = []
     for level in levels:
@@ -196,6 +195,14 @@ def reasoning_keyboard(
                 )
             ]
         )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="▫️ Не задано",
+                callback_data="setreason:unset",
+            )
+        ]
+    )
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="session_back")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -204,15 +211,16 @@ def verbosity_keyboard(
     current: str, levels: list[str] | None = None
 ) -> InlineKeyboardMarkup:
     """Уровни verbosity (длина ответа)."""
-    from agent_coder.models import VERBOSITY_LEVELS
+    from agent_coder.models import VERBOSITY_LEVELS, VERBOSITY_SETTINGS_LEVELS
 
     available = levels if levels is not None else VERBOSITY_LEVELS
+    available = [
+        level for level in available if level in VERBOSITY_SETTINGS_LEVELS
+    ]
     labels = {
         "low": "🟢 low — коротко",
         "medium": "🟡 medium — баланс",
         "high": "🟠 high — подробно",
-        "xhigh": "🔴 xhigh — очень подробно",
-        "max": "🔥 max — максимум",
     }
     rows = []
     for level in available:
@@ -225,8 +233,39 @@ def verbosity_keyboard(
                 )
             ]
         )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="▫️ Не задано",
+                callback_data="setverbosity:unset",
+            )
+        ]
+    )
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="session_back")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def deepseek_thinking_keyboard(current: bool | None) -> InlineKeyboardMarkup:
+    """Явный выбор режима DeepSeek thinking: только on или off."""
+    on_mark = "✅ " if current is True else "▫️ "
+    off_mark = "✅ " if current is False else "▫️ "
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text=f"{on_mark}on",
+                    callback_data="setdeepseekthinking:on",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text=f"{off_mark}off",
+                    callback_data="setdeepseekthinking:off",
+                )
+            ],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="session_back")],
+        ]
+    )
 
 
 TIER_CYCLE: list[str] = ["default", "flex", "priority"]
@@ -281,11 +320,27 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     quick: list[InlineKeyboardButton] = []
     from agent_coder.models import reasoning_levels_for
 
-    if reasoning_levels_for(session.model, bool(m and m.reasoning_effort)):
+    is_deepseek_thinking_model = (
+        session.model == "deepseek/deepseek-v4.1-flash-1017"
+    )
+    if (
+        not is_deepseek_thinking_model
+        and reasoning_levels_for(session.model, bool(m and m.reasoning_effort))
+    ):
         quick.append(
             InlineKeyboardButton(
-                text=f"💭 {session.reasoning_effort}",
+                text=f"💭 {session.reasoning_effort or 'не задано'}",
                 callback_data="menu_reasoning",
+            )
+        )
+    if is_deepseek_thinking_model:
+        state = "не задано" if session.deepseek_thinking is None else (
+            "on" if session.deepseek_thinking else "off"
+        )
+        quick.append(
+            InlineKeyboardButton(
+                text=f"🧠 thinking: {state}",
+                callback_data="menu_deepseek_thinking",
             )
         )
     from agent_coder.config import config as _cfg
@@ -297,10 +352,10 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
             callback_data="tier_toggle",
         )
     )
-    from agent_coder.models import default_verbosity_for, verbosity_levels_for
+    from agent_coder.models import verbosity_levels_for
 
     if verbosity_levels_for(session.model, bool(m and m.verbosity)):
-        v = session.verbosity or default_verbosity_for(session.model) or "medium"
+        v = session.verbosity or "не задано"
         quick.append(
             InlineKeyboardButton(
                 text=f"📏 {v}",

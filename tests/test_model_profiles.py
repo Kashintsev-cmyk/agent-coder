@@ -112,11 +112,12 @@ class TestDeepSeekV4_1Flash:
         assert kwargs["extra_body"]["reasoning"] == {"effort": "low"}
 
     def test_explicit_none_sent(self) -> None:
-        # none — рабочий способ выключить reasoning (проверено пробой).
+        # Для endpoint 1017 reasoning_effort не заменяет явный выбор thinking.
         kwargs = _build_request_kwargs(
             "deepseek/deepseek-v4.1-flash-1017", MSG, reasoning_effort="none"
         )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
+        assert "thinking" not in kwargs.get("extra_body", {})
+        assert "reasoning" not in kwargs.get("extra_body", {})
 
     def test_explicit_effort_sent_when_capability_false(self, monkeypatch) -> None:
         # Неполные supported_parameters не повод отбрасывать явный выбор.
@@ -126,7 +127,8 @@ class TestDeepSeekV4_1Flash:
         kwargs = _build_request_kwargs(
             "deepseek/deepseek-v4.1-flash-1017", MSG, reasoning_effort="medium"
         )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "medium"}
+        assert "thinking" not in kwargs.get("extra_body", {})
+        assert "reasoning" not in kwargs.get("extra_body", {})
 
     def test_explicit_none_sent_when_capability_missing(self, monkeypatch) -> None:
         from agent_coder.llm import client as llm_client

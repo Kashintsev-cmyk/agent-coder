@@ -304,7 +304,8 @@ def test_reasoning_effort_none_passed():
     kw = _build_request_kwargs(
         "deepseek/deepseek-v4.1-flash-1017", [], reasoning_effort="none"
     )
-    assert kw["extra_body"]["reasoning"] == {"effort": "none"}
+    assert "thinking" not in kw.get("extra_body", {})
+    assert "reasoning" not in kw.get("extra_body", {})
 
 
 def test_reasoning_effort_empty_skipped():

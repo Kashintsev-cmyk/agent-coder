@@ -645,7 +645,6 @@ REASONING_LEVELS = [
     "high",
     "xhigh",
     "max",
-    "ultra",
 ]
 
 # Политика по умолчанию: reasoning ВЫКЛЮЧЕН. Провайдер не должен сам
@@ -755,6 +754,8 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     return []
 
 
-# Уровни verbosity (длина ответа). RouterAI: low..max.
+# Полный список уровней, поддерживаемых моделями.
 VERBOSITY_LEVELS = ["low", "medium", "high", "xhigh", "max"]
+# Уровни, доступные пользователю в настройках сессии.
+VERBOSITY_SETTINGS_LEVELS = ["low", "medium", "high"]
 DEFAULT_VERBOSITY = "medium"

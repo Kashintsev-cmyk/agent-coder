@@ -150,6 +150,7 @@ def _build_request_kwargs(
     web_search: bool = False,
     service_tier: str | None = None,
     verbosity: str | None = None,
+    deepseek_thinking: bool | None = None,
     session_id: str = "",
     max_tokens: int | None = None,
 ) -> dict[str, Any]:
@@ -204,13 +205,10 @@ def _build_request_kwargs(
     # Политика: reasoning выключен по умолчанию (DEFAULT_REASONING = "none"),
     # уровень выбирает пользователь. Форма — unified-объект `reasoning`,
     # который RouterAI транслирует провайдерам (probe 2026-11-22).
-    effort_supported = _supports(model, "reasoning_effort")
     effort = reasoning_effort
-    if not effort and profile is not None and effort_supported is not False:
-        # Профильный baseline — только если профиль его задаёт явно.
-        effort = profile.get("reasoning_effort")
 
-    if effort:
+    is_deepseek_thinking_model = model == "deepseek/deepseek-v4.1-flash-1017"
+    if effort and not is_deepseek_thinking_model:
         from agent_coder.models import (
             ANTHROPIC_ADAPTIVE_REASONING_MODELS,
             REASONING_NO_NONE_MODELS,
@@ -223,6 +221,13 @@ def _build_request_kwargs(
                 kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": "low"}
         else:
             kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": effort}
+
+    if is_deepseek_thinking_model and deepseek_thinking is not None:
+        # Для этого DeepSeek endpoint используется отдельный параметр thinking.
+        # Не отправляем его вместе с reasoning.effort: поля несовместимы.
+        kwargs.setdefault("extra_body", {})["thinking"] = {
+            "type": "enabled" if deepseek_thinking else "disabled"
+        }
 
     if web_search:
         # plugins — расширение RouterAI, которого нет в сигнатуре
@@ -323,6 +328,7 @@ class LLMClient:
         web_search: bool = False,
         service_tier: str | None = None,
         verbosity: str | None = None,
+        deepseek_thinking: bool | None = None,
         session_id: str = "",
         stable_count: int | None = None,
         summary_count: int | None = None,
@@ -353,6 +359,7 @@ class LLMClient:
             web_search=web_search,
             service_tier=service_tier,
             verbosity=verbosity,
+            deepseek_thinking=deepseek_thinking,
             session_id=session_id,
             max_tokens=max_tokens,
         )

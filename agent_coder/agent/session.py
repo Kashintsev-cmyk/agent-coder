@@ -78,7 +78,10 @@ class Session:
     # включая чужие и мусорные — юзер листал каталог вместо своих сессий.
     chat_id: int = 0
     title: str = ""
-    reasoning_effort: str = DEFAULT_REASONING
+    reasoning_effort: str = ""
+    # Отдельный режим thinking для DeepSeek V4.1 Flash 1017.
+    # None = пользователь ещё не выбирал режим.
+    deepseek_thinking: bool | None = None
     web_search: bool = False
     yolo: bool = False  # без approval на опасные операции
     service_tier: str = ""  # "" = использовать config.SERVICE_TIER
@@ -86,6 +89,8 @@ class Session:
     # Модель выбрана пользователем вручную (/model или меню сессии).
     # True — роутер не меняет модель, работает только fallback-цепочка.
     model_manual: bool = False
+    # Версия миграции настроек reasoning/verbosity/thinking.
+    explicit_settings_version: int = 1
     # Структурированная рабочая память (см. agent/work_state.py).
     # Не пересуммаризуется LLM при compress(): детерминированный набор
     # фактов, инжектится в system prompt и служит скелетом резюме.
@@ -162,8 +167,9 @@ class Session:
             project=project,
             chat_id=chat_id,
             title=title,
-            reasoning_effort=default_reasoning_for(model),
-            verbosity=default_verbosity_for(model),
+            reasoning_effort="",
+            verbosity="",
+            deepseek_thinking=None,
             web_search=web_search,
             model_manual=model_manual,
         )
@@ -317,6 +323,14 @@ class Session:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Session:
         data = dict(data)
+        # В старых сессиях эти поля могли содержать автоматически
+        # подставленные defaults. Надёжно отличить их от выбора пользователя
+        # нельзя, поэтому при первой загрузке просим выбрать настройки заново.
+        if data.get("explicit_settings_version", 0) < 1:
+            data["reasoning_effort"] = ""
+            data["verbosity"] = ""
+            data["deepseek_thinking"] = None
+        data["explicit_settings_version"] = 1
         # Все сессии используют единый рабочий режим PLAN.
         _raw_mode = data.get("mode", "act")
         if _raw_mode in ("chat", "audit", "act"):
@@ -325,25 +339,10 @@ class Session:
         data["total_usage"] = Usage(**data["total_usage"])
         if "title" not in data or not data["title"]:
             data["title"] = _make_default_title(data.get("messages", []))
-        # Старые сессии без настройки получают дефолт выбранной модели.
-        # Для Claude 5.5 `none` не используем: Opus его отвергает.
-        model_id = data.get("model", "")
-        if "reasoning_effort" not in data:
-            data["reasoning_effort"] = default_reasoning_for(model_id)
-        elif (
-            model_id
-            in {
-                "anthropic/claude-haiku-5.5",
-                "anthropic/claude-sonnet-5.5",
-                "anthropic/claude-opus-5.5",
-            }
-            and data["reasoning_effort"] == "none"
-        ):
-            data["reasoning_effort"] = "low"
-        if not data.get("verbosity"):
-            data["verbosity"] = default_verbosity_for(model_id)
         if "web_search" not in data:
             data["web_search"] = False
+        if "deepseek_thinking" not in data:
+            data["deepseek_thinking"] = None
         if "yolo" not in data:
             data["yolo"] = False
         if "last_input_tokens" not in data:
