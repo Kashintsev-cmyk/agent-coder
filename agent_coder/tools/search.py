@@ -17,6 +17,15 @@ from agent_coder.tools.registry import (
 )
 
 MAX_MATCHES = 200
+# Строка совпадения в LLM: длинная строка (минифицированный JS,
+# сгенерированный код) иначе раздувает ответ в разы.
+MAX_MATCH_LINE_CHARS = 300
+
+
+def _clip_match_line(line: str, limit: int = MAX_MATCH_LINE_CHARS) -> str:
+    if len(line) <= limit:
+        return line
+    return f"{line[:limit]}…[+{len(line) - limit} симв.]"
 TIMEOUT_SEC = 60
 
 
@@ -101,7 +110,7 @@ async def _execute_result(
             f"rg завершился с кодом {proc.returncode}: {err.decode(errors='replace')}"
         )
 
-    lines = stdout.splitlines()
+    lines = [_clip_match_line(ln) for ln in stdout.splitlines()]
     if len(lines) > MAX_MATCHES:
         lines = lines[:MAX_MATCHES] + [f"... (обрезано на {MAX_MATCHES})"]
     return _ok("\n".join(lines))

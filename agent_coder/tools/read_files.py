@@ -22,6 +22,15 @@ from agent_coder.tools.registry import (
 MAX_BATCH_FILES = 10
 # Общий кап ответа на вызов: сверх него оставшиеся пути не читаются.
 MAX_TOTAL_BYTES = 120_000
+# Defense-in-depth: даже если READ_MAX_LINE_CHARS поднят через env,
+# батч не отдаст в LLM строку длиннее этого. Совпадает с дефолтом read_file.
+MAX_BATCH_LINE_CHARS = 2_000
+
+
+def _clip_batch_line(line: str, limit: int = MAX_BATCH_LINE_CHARS) -> str:
+    if len(line) <= limit:
+        return line
+    return f"{line[:limit]}…[+{len(line) - limit} симв.]"
 
 
 async def _execute_result(
@@ -49,7 +58,8 @@ async def _execute_result(
     status = ToolStatus.SUCCESS_NO_CHANGE
     for i, rel in enumerate(paths):
         result = await _read_one({"path": rel}, ctx)
-        output = result.output
+        # Пере-обрезаем каждую строку на уровне батча (см. MAX_BATCH_LINE_CHARS).
+        output = "\n".join(_clip_batch_line(ln) for ln in result.output.splitlines())
         size = len(output.encode("utf-8", errors="replace"))
         if used + size > MAX_TOTAL_BYTES:
             skipped = ", ".join(paths[i:])

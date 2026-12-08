@@ -22,6 +22,8 @@ def _success(output: str) -> ToolExecutionResult:
 
 
 MAX_OUTPUT = 20_000
+# Для diff: обрезка по строкам с сохранением целых хунков (@@).
+MAX_DIFF_LINES = 200
 GIT_TIMEOUT = 30
 
 
@@ -50,6 +52,27 @@ def _truncate(text: str, limit: int = MAX_OUTPUT) -> str:
     if len(text) <= limit:
         return text
     return text[:limit] + f"\n... (обрезано, всего {len(text)} символов)"
+
+
+def _truncate_diff(text: str, limit: int = MAX_DIFF_LINES) -> str:
+    """Обрезать diff по строкам, не разрывая хунк (@@).
+
+    Символьная обрезка может порезать хунк посередине — LLM получит
+    невалидный контекст. Режем по границе последнего @@ в пределах лимита.
+    """
+    lines = text.splitlines()
+    if len(lines) <= limit:
+        return text
+    cut = limit
+    for i in range(limit - 1, 0, -1):
+        if lines[i].startswith("@@"):
+            cut = i
+            break
+    omitted = len(lines) - cut
+    return (
+        "\n".join(lines[:cut])
+        + f"\n… обрезано ({omitted} строк). Уточни path или запроси конкретный файл."
+    )
 
 
 # ---------- git_status ----------
@@ -95,7 +118,7 @@ async def _diff_result(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionR
         return _error(f"git diff упал (код {code}): {err.strip()}")
     if not out.strip():
         return _success("Нет изменений" + (" (staged)" if args.get("staged") else ""))
-    return _success(_truncate(out))
+    return _success(_truncate_diff(out))
 
 
 async def _diff(args: dict[str, Any], ctx: ToolContext) -> str:

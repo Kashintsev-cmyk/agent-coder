@@ -136,6 +136,10 @@ class ToolRegistry:
             raise ValueError(f"Инструмент '{tool.name}' уже зарегистрирован")
         self._tools[tool.name] = tool
 
+    def all(self) -> list[Tool]:
+        """Все зарегистрированные инструменты (без привязки к режиму)."""
+        return list(self._tools.values())
+
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
