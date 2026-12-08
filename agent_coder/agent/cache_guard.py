@@ -27,29 +27,54 @@ class _Snapshot:
 
 
 class CacheGuard:
-    def __init__(self, *, min_input: int, ratio: float, streak: int) -> None:
+    def __init__(
+        self,
+        *,
+        min_input: int,
+        ratio: float,
+        streak: int,
+        low_hit_ratio: float = 0.15,
+        low_hit_streak: int = 5,
+    ) -> None:
         if streak < 1:
             raise ValueError("streak должен быть >= 1")
         self.min_input = min_input
         self.ratio = ratio
         self.streak = streak
+        self.low_hit_ratio = low_hit_ratio
+        self.low_hit_streak = low_hit_streak
         self._prev: _Snapshot | None = None
         self._bad_run = 0
+        self._low_hit_run = 0
 
     @property
     def bad_run(self) -> int:
         """Сколько плохих запросов подряд сейчас (для логов/диагностики)."""
         return self._bad_run
 
+    @property
+    def low_hit_run(self) -> int:
+        """Сколько запросов подряд с почти неработающим кешем."""
+        return self._low_hit_run
+
     def reset(self) -> None:
         """Сбросить историю наблюдений (после compress или смены сессии)."""
         self._prev = None
         self._bad_run = 0
+        self._low_hit_run = 0
 
     def observe(self, input_tokens: int, cache_read: int, cache_write: int) -> bool:
         """Учесть usage очередного запроса. True — пора останавливаться."""
         cur = _Snapshot(input_tokens, cache_read, cache_write)
         prev, self._prev = self._prev, cur
+        # Наблюдаемость считаем и на первом запросе: критерий зависит только
+        # от текущего usage, а не от предыдущего.
+        if cur.input_tokens >= self.min_input and cur.cache_read < (
+            self.low_hit_ratio * cur.input_tokens
+        ):
+            self._low_hit_run += 1
+        else:
+            self._low_hit_run = 0
         if prev is None:
             self._bad_run = 0
             return False
@@ -80,4 +105,5 @@ class CacheGuard:
             and cur.cache_read < self.ratio * previous_cached_prefix
         )
         self._bad_run = self._bad_run + 1 if bad else 0
+
         return self._bad_run >= self.streak

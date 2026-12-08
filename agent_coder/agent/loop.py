@@ -154,12 +154,23 @@ def _read_path_keys(tc: ToolCall) -> list[str]:
     return [key] if key is not None else []
 
 
-def _compact_consumed_read_results(messages: list[dict[str, Any]]) -> int:
+def _compact_consumed_read_results(
+    messages: list[dict[str, Any]],
+    *,
+    stable_upto: int | None = None,
+) -> int:
     """Заменить уже использованные результаты чтения краткими маркерами.
 
     Результат считается использованным, если после соответствующего tool
     ответа в истории уже есть ответ assistant. Первый запрос после чтения
     поэтому получает полный текст; следующие — только маркер.
+
+    `stable_upto` — индекс, до которого история считается завершённой
+    (граница turn'а). Обычный вызов сжимает всё использованное; при
+    передаче `stable_upto` сжимаются только сообщения с индексом меньше
+    него, чтобы проекция не менялась задним числом уже внутри turn'а:
+    иначе один и тот же префикс отправлялся бы провайдеру сначала полным,
+    затем сжатым, и prefix-кеш инвалидировался на всём хвосте.
     """
     calls: dict[str, tuple[str, list[str]]] = {}
     for message in messages:
@@ -195,6 +206,8 @@ def _compact_consumed_read_results(messages: list[dict[str, Any]]) -> int:
     for index, message in enumerate(messages):
         if message.get("role") != "tool":
             continue
+        if stable_upto is not None and index >= stable_upto:
+            continue
         call = calls.get(str(message.get("tool_call_id") or ""))
         if call is None or not any(
             later.get("role") == "assistant" for later in messages[index + 1 :]
@@ -220,6 +233,37 @@ def _compact_consumed_read_results(messages: list[dict[str, Any]]) -> int:
         )
         compacted += 1
     return compacted
+
+
+_VERIFICATION_REMINDER_PREFIX = "[ПРОВЕРКА ИЗМЕНЕНИЙ]"
+
+
+def _is_turn_start(message: dict[str, Any]) -> bool:
+    """`user`-сообщение, которым начинается ход (не служебное напоминание)."""
+    if message.get("role") != "user":
+        return False
+    content = message.get("content")
+    if isinstance(content, str):
+        return not content.startswith(_VERIFICATION_REMINDER_PREFIX)
+    return True
+
+
+def _compactable_before(messages: list[dict[str, Any]]) -> int:
+    """Индекс, до которого tool-результаты уже можно сжимать.
+
+    Граница — сообщение, которым начался текущий ход (task `user`).
+    Всё до неё принадлежит завершённым ходам. Внутри хода граница не
+    сдвигается: ни новые tool-вызовы, ни `verification_reminder` (тоже
+    `user`, но служебный) её не двигают. Поэтому каждый запрос хода —
+    префикс следующего, и prefix-кеш провайдера не инвалидируется.
+
+    Результат чтения, отправленный полным в начале хода, в этом же ходу
+    остаётся полным; сжатие происходит один раз на старте следующего хода.
+    """
+    for index in range(len(messages) - 1, -1, -1):
+        if _is_turn_start(messages[index]):
+            return index
+    return 0
 
 
 _WORKSPACE_SNAPSHOT_EXCLUDED = frozenset(
@@ -609,6 +653,24 @@ class AgentLoop:
 
             self.session.add_usage(response.usage)
             await _maybe_await(self.events.on_usage, response.usage)
+
+            # Наблюдаемость: кеш «работает», но читается только маленький
+            # префикс, а история каждый раз пишется заново. Сессию не
+            # останавливаем — только пишем warning, чтобы режим был заметен.
+            if (
+                self._cache_guard.low_hit_run
+                and self._cache_guard.low_hit_run % self._cache_guard.low_hit_streak
+                == 0
+            ):
+                logger.warning(
+                    "CacheGuard: низкий cache hit %d запросов подряд "
+                    "(input=%d, cache_read=%d < %.0f%%). История не кешируется — "
+                    "проверь стабильность префикса и маршрут провайдера.",
+                    self._cache_guard.low_hit_run,
+                    response.usage.input_tokens,
+                    response.usage.cache_read_tokens,
+                    self._cache_guard.low_hit_ratio * 100,
+                )
 
             # Защита кеша провайдера: кеш пропал на нескольких запросах подряд
             # при большом промпте → сессия стоп, деньги не жжём дальше.
@@ -1273,7 +1335,9 @@ class AgentLoop:
         # Уплотняем только копию для запроса. Полная история остаётся
         # доступна компрессии и экспорту сессии.
         history = [dict(message) for message in self.session.messages]
-        _compact_consumed_read_results(history)
+        _compact_consumed_read_results(
+            history, stable_upto=_compactable_before(history)
+        )
         tail = volatile_block(
             self._work_state_handle(),
             self.session.read_paths or None,

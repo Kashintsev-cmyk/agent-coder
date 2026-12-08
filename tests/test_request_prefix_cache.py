@@ -174,12 +174,11 @@ async def test_history_is_prefix_of_request(tmp_path) -> None:
     assert len(stored_tool_messages) == 1
     assert "def foo" in stored_tool_messages[0]["content"]
 
-    # В запросе использованное чтение заменено компактной заметкой.
+    # Вариант A: внутри того же хода результат остаётся полным, префикс стабилен.
     projected, _ = loop._request_payload()
     projected_tool_messages = [m for m in projected if m.get("role") == "tool"]
     assert len(projected_tool_messages) == 1
-    assert "def foo" not in projected_tool_messages[0]["content"]
-    assert "a.py" in projected_tool_messages[0]["content"]
+    assert "def foo" in projected_tool_messages[0]["content"]
 
     # Уплотнение меняет только хвост после чтения; новая проекция стабильна
     # между запросами, пока история и состояние сессии не меняются.
@@ -190,6 +189,156 @@ async def test_history_is_prefix_of_request(tmp_path) -> None:
     assert full_request[:tool_index] == projected[:tool_index]
     projected_again, _ = loop._request_payload()
     assert projected_again == projected
+
+    # Новый ход (новый user) — прошлое чтение сжимается и маркером остаётся.
+    session.add_message({"role": "user", "content": "дальше"})
+    next_turn, _ = loop._request_payload()
+    next_tool_messages = [m for m in next_turn if m.get("role") == "tool"]
+    assert len(next_tool_messages) == 1
+    assert "def foo" not in next_tool_messages[0]["content"]
+    assert "a.py" in next_tool_messages[0]["content"]
+
+
+def test_compaction_never_rewrites_already_sent_prefix() -> None:
+    """Компакция чтений не трогает сообщения текущего turn'а (сессия a3067c91).
+
+    Дефект: `_compact_consumed_read_results` считала результат «использованным»,
+    как только после tool появлялся assistant. Тот же индекс истории отправлялся
+    провайдеру сначала полным текстом, затем маркером — префикс менялся задним
+    числом, и prefix-кеш инвалидировался на всём хвосте (замер: 37 из 58
+    запросов читали из кеша только system prompt).
+
+    Граница сжатия — начало текущего turn'а: результат последнего tool-вызова
+    ещё не завершён, он обязан уйти полным.
+    """
+    from agent_coder.agent.loop import (
+        _compact_consumed_read_results,
+        _compactable_before,
+    )
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "задача"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": '{"path": "a.py"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "a.py\n1│ def foo():"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c2"}]},
+    ]
+
+    # Начало текущего turn'а — task-user (индекс 1), всё после него неприкосновенно.
+    boundary = _compactable_before(messages)
+    assert boundary == 1
+
+    history = [dict(m) for m in messages]
+    _compact_consumed_read_results(history, stable_upto=boundary)
+
+    # Хвост текущего turn'а (индексы >= boundary) не изменён.
+    assert history[boundary:] == messages[boundary:]
+
+
+def test_compaction_applies_once_turn_is_sent() -> None:
+    """После завершения turn'а старое чтение сжимается — и не пересматривается."""
+    from agent_coder.agent.loop import (
+        _compact_consumed_read_results,
+        _compactable_before,
+    )
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "задача"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": '{"path": "a.py"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "a.py\n1│ def foo():"},
+        {"role": "assistant", "content": "готово", "tool_calls": []},
+        {"role": "user", "content": "дальше"},
+    ]
+
+    # Новый user начал следующий turn: чтение c1 стало прошлым ходом и его
+    # можно сжать, не меняя ничего внутри текущего.
+    boundary = _compactable_before(messages)
+    assert boundary == 5
+
+    history = [dict(m) for m in messages]
+    assert _compact_consumed_read_results(history, stable_upto=boundary) == 1
+    assert "def foo" not in history[3]["content"]
+    assert "a.py" in history[3]["content"]
+
+    # Повторная проекция того же префикса даёт тот же результат — идемпотентно.
+    again = [dict(m) for m in messages]
+    _compact_consumed_read_results(again, stable_upto=boundary)
+    assert again[:boundary] == history[:boundary]
+
+
+def test_projection_is_prefix_within_turn() -> None:
+    """Проекция запроса N — префикс проекции запроса N+1 внутри одного хода.
+
+    Инвариант prefix-кеша: модель читает файлы, каждый tool-результат
+    уходит в запрос полным, и ни один уже отправленный байт не меняется.
+    Старая граница (последний assistant) этот инвариант нарушала.
+    """
+    from agent_coder.agent.loop import (
+        _compact_consumed_read_results,
+        _compactable_before,
+    )
+
+    def project(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        history = [dict(m) for m in msgs]
+        _compact_consumed_read_results(history, stable_upto=_compactable_before(msgs))
+        return history
+
+    base: list[dict[str, Any]] = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "задача"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": '{"path": "a.py"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "a.py\n1│ def foo():"},
+    ]
+    first = project(base)
+
+    grown = base + [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c2",
+                    "type": "function",
+                    "function": {"name": "read_file", "arguments": '{"path": "b.py"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c2", "content": "b.py\n1│ x = 1"},
+    ]
+    second = project(grown)
+
+    assert second[: len(first)] == first
 
 
 async def test_no_rebuild_when_state_unchanged(tmp_path) -> None:
