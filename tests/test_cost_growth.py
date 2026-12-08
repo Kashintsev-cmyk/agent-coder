@@ -248,9 +248,14 @@ def test_tier_constants_match_provider_pricing():
 
 
 @pytest.mark.parametrize("model", PRICED)
-def test_no_tier_cliff_inside_history_limit(model):
+def test_no_tier_cliff_inside_history_limit(model, monkeypatch):
     """Внутри истории (до MAX_HISTORY_TOKENS) тира нет — иначе сжатие
     не спасает: каждый запрос платит дорогую ставку."""
+    from agent_coder.agent import compression
+
+    monkeypatch.setattr(
+        compression, "_tod_factors", lambda *_args, **_kwargs: (1.0, 1.0)
+    )
     for tokens in GRID:
         linear = _cost(tokens, model)  # input + фиксированные 2000 output
         tiered = model_price(model, tokens, output_tokens=2_000)
@@ -289,8 +294,13 @@ def test_tier_threshold_is_strictly_greater():
 
 
 @pytest.mark.parametrize("model", PRICED)
-def test_model_price_is_linear_below_threshold(model):
+def test_model_price_is_linear_below_threshold(model, monkeypatch):
     """Ниже порога model_price совпадает с обычной формулой токен×ставка."""
+    from agent_coder.agent import compression
+
+    monkeypatch.setattr(
+        compression, "_tod_factors", lambda *_args, **_kwargs: (1.0, 1.0)
+    )
     info = catalog.get(model)
     assert info is not None
     for tokens in GRID:
@@ -299,8 +309,13 @@ def test_model_price_is_linear_below_threshold(model):
 
 
 @pytest.mark.parametrize("model", PRICED)
-def test_model_price_counts_output(model):
+def test_model_price_counts_output(model, monkeypatch):
     """Выход входит в ту же ставку и в свой множитель тира."""
+    from agent_coder.agent import compression
+
+    monkeypatch.setattr(
+        compression, "_tod_factors", lambda *_args, **_kwargs: (1.0, 1.0)
+    )
     info = catalog.get(model)
     assert info is not None
     threshold, _, out_factor = _expected_tier(model)

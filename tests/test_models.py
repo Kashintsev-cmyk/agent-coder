@@ -180,6 +180,16 @@ def test_none_hidden_for_models_that_reject_it():
     assert levels  # остальные уровни остаются доступны пользователю
 
 
+def test_claude_55_reasoning_levels_ignore_incomplete_catalog_capability():
+    expected = ["low", "medium", "high", "xhigh", "max"]
+    for model_id in (
+        "anthropic/claude-haiku-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-opus-5.5",
+    ):
+        assert reasoning_levels_for(model_id, False) == expected
+
+
 def test_minimal_not_offered_anywhere():
     # "minimal" даёт 400 у gpt-6-luna (GPT-5.1-семейство) — не предлагаем.
     assert "minimal" not in REASONING_LEVELS

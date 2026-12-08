@@ -99,6 +99,18 @@ async def cb_setmodel(query: CallbackQuery) -> None:
         await query.answer("Нет сессии", show_alert=True)
         return
     session.model = model_id
+    # При смене модели не оставляем Claude 5.5 с `none`: минимальный
+    # допустимый уровень для этих моделей — low.
+    if (
+        model_id
+        in {
+            "anthropic/claude-haiku-5.5",
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+        }
+        and session.reasoning_effort == "none"
+    ):
+        session.reasoning_effort = "low"
     session.model_manual = True  # ручной выбор — роутер не перекрывает
     session.messages = []  # сбрасываем историю — модель поменялась
     session.save()

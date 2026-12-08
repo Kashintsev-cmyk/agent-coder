@@ -73,13 +73,12 @@ class TestHaiku5_5:
         )
         assert kwargs["extra_body"]["reasoning"] == {"effort": "medium"}
 
-    def test_explicit_none_not_sent_for_model_that_rejects_it(self) -> None:
-        # Haiku 5.5 отвечает 400 на "none" (supported values: low..max).
-        # «Выключено» для неё = параметр не отправляем.
+    def test_explicit_none_uses_low_for_model_that_requires_reasoning(self) -> None:
+        # Claude 5.5 не отключает reasoning через `none`; используем low.
         kwargs = _build_request_kwargs(
             "anthropic/claude-haiku-5.5", MSG, reasoning_effort="none"
         )
-        assert "reasoning" not in kwargs.get("extra_body", {})
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "low"}
 
     def test_no_effort_and_no_baseline_omits_key(self) -> None:
         # Пустой профиль: незаданный effort оставляем дефолту провайдера.

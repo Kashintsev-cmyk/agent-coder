@@ -655,6 +655,25 @@ REASONING_LEVELS = [
 # пользователь через /reasoning или меню сессии.
 DEFAULT_REASONING = "none"
 
+# У этих Claude 5.5 reasoning обязателен или `none` не является
+# подтверждённым способом его отключить. Поддерживаемые RouterAI уровни:
+# low, medium, high, xhigh, max.
+ANTHROPIC_ADAPTIVE_REASONING_MODELS = frozenset(
+    {
+        "anthropic/claude-haiku-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-opus-5.5",
+    }
+)
+
+
+def default_reasoning_for(model_id: str) -> str:
+    """Дефолт reasoning для модели; общий дефолт остальных моделей не меняем."""
+    if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
+        return "low"
+    return DEFAULT_REASONING
+
+
 # Модели, где reasoning_effort="none" проверен прямым запросом к RouterAI
 # и реально выключает рассуждения. Источник: probe 2026-11-22
 # (scripts/reasoning_probe.py).
@@ -678,6 +697,8 @@ REASONING_NONE_MODELS = frozenset(
 REASONING_NO_NONE_MODELS = frozenset(
     {
         "anthropic/claude-haiku-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-opus-5.5",
     }
 )
 
@@ -692,6 +713,10 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     levels = list(REASONING_LEVELS)
     if model_id in REASONING_NO_NONE_MODELS:
         levels = [level for level in levels if level != "none"]
+    # Каталог RouterAI не отражает effort на endpoint'ах Claude 5.5,
+    # но прямые запросы подтверждают уровни для этих моделей.
+    if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
+        return ["low", "medium", "high", "xhigh", "max"]
     if supports_effort:
         return levels
     # Каталог не подтверждает поддержку effort, но "none" проверен пробой —

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from agent_coder.agent.prompts import Mode
 from agent_coder.config import config
 from agent_coder.llm.types import Usage
-from agent_coder.models import DEFAULT_REASONING
+from agent_coder.models import DEFAULT_REASONING, default_reasoning_for
 
 if TYPE_CHECKING:
     from agent_coder.agent.session_index import SessionMeta
@@ -158,6 +158,7 @@ class Session:
             project=project,
             chat_id=chat_id,
             title=title,
+            reasoning_effort=default_reasoning_for(model),
             web_search=web_search,
             model_manual=model_manual,
         )
@@ -319,9 +320,21 @@ class Session:
         data["total_usage"] = Usage(**data["total_usage"])
         if "title" not in data or not data["title"]:
             data["title"] = _make_default_title(data.get("messages", []))
-        # Обратная совместимость со старыми сессиями без reasoning
+        # Старые сессии без настройки получают дефолт выбранной модели.
+        # Для Claude 5.5 `none` не используем: Opus его отвергает.
+        model_id = data.get("model", "")
         if "reasoning_effort" not in data:
-            data["reasoning_effort"] = DEFAULT_REASONING
+            data["reasoning_effort"] = default_reasoning_for(model_id)
+        elif (
+            model_id
+            in {
+                "anthropic/claude-haiku-5.5",
+                "anthropic/claude-sonnet-5.5",
+                "anthropic/claude-opus-5.5",
+            }
+            and data["reasoning_effort"] == "none"
+        ):
+            data["reasoning_effort"] = "low"
         if "web_search" not in data:
             data["web_search"] = False
         if "yolo" not in data:

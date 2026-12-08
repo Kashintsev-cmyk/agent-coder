@@ -211,12 +211,16 @@ def _build_request_kwargs(
         effort = profile.get("reasoning_effort")
 
     if effort:
-        from agent_coder.models import REASONING_NO_NONE_MODELS
+        from agent_coder.models import (
+            ANTHROPIC_ADAPTIVE_REASONING_MODELS,
+            REASONING_NO_NONE_MODELS,
+        )
 
         if effort == "none" and model in REASONING_NO_NONE_MODELS:
-            # Модель отвечает 400 на "none" (Haiku 5.5: supported values are
-            # low..max). «Выключено» для неё = параметр не отправляем.
-            pass
+            # Claude 5.5 не отключает reasoning через `none`; Opus требует
+            # adaptive thinking. Используем минимальный поддерживаемый уровень.
+            if model in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
+                kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": "low"}
         else:
             kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": effort}
 
