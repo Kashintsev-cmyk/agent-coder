@@ -96,8 +96,6 @@ class Session:
     # Пусто = без ограничения. Заполняется из --scope / --scope-file,
     # резолвится в __main__ на старте AUDIT. Переживает resume.
     audit_scopes: list[str] = field(default_factory=list)
-    # Дополнительные проекты, подключённые только для чтения: alias -> path.
-    readonly_projects: dict[str, str] = field(default_factory=dict)
     # Состояние незавершённой задачи для продолжения между процессными волнами.
     # Пустой dict — активной задачи нет; это состояние входит в session JSON.
     task_state: dict[str, Any] = field(default_factory=dict)
@@ -323,6 +321,9 @@ class Session:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Session:
         data = dict(data)
+        # Раньше сессия хранила вручную подключённые readonly_projects.
+        # Теперь проекты обнаруживаются автоматически из bots_dir.
+        data.pop("readonly_projects", None)
         old_settings_version = data.get("explicit_settings_version", 0)
         has_legacy_thinking = "deepseek_thinking" in data
         legacy_thinking = data.pop("deepseek_thinking", None)
@@ -376,8 +377,6 @@ class Session:
             data["patch_results"] = []
         if "audit_scopes" not in data:
             data["audit_scopes"] = []
-        if "readonly_projects" not in data:
-            data["readonly_projects"] = {}
         if "project" not in data:
             data["project"] = ""
         if "chat_id" not in data:

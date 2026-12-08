@@ -24,7 +24,7 @@ def resolve_read_target(
 
     if raw.startswith("@"):
         name, sep, tail = raw[1:].partition("/")
-        projects = ctx.readonly_projects or {}
+        projects = ctx.project_aliases or {}
         if not name or name not in projects:
             return None, f"Неизвестный read-only проект в пути: {raw}"
         root = Path(projects[name]).expanduser().resolve()

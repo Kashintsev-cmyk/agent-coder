@@ -204,13 +204,23 @@ PLAN — read-only, как AUDIT: модель читает 10-15 файлов, 
 (≥5 compress) reminder может «утонуть». B9.1d (N=3 / system-reminder)
 — если понадобится, отдельная задача.
 
-## B9.2 — /patch по confirmed findings (closed 2026-10-20, core + handler)
+## B9.2 — /patch по confirmed findings (closed 2026-10-20; **функциональность удалена**)
 
-**Вердикт: PASS на уровне тестов и интеграции** (замер на реальных
-данных — опционально, после B10).
+**Актуализация 2026-12-07:** `/patch` больше не существует — отдельные
+режимы PATCH (вместе с AUDIT и VERIFY) удалены при переходе к единому
+PLAN. В коде нет `agent/patch.py`, `run_patch`, `PATCH_TOOLS`,
+`cmd_patch`, `config.PATCH_MODEL_ID`, `MAX_COST_PATCH`,
+`MAX_PATCH_ITERATIONS` и `tests/test_patch.py`. От прежней цепочки
+audit → verify → patch остались только backward-compat поля сессии
+`verify_results` и `patch_results` (`agent/session.py`), которые
+читаются при загрузке старых файлов сессий. Описание ниже — история
+решения, а не текущее состояние.
 
-Цепочка audit → /verify → /patch: confirmed findings из
-`session.verify_results` превращаются в задачу для модели-исполнителя.
+**Вердикт (на момент закрытия): PASS на уровне тестов и интеграции**
+(замер на реальных данных — опционально, после B10).
+
+Было: цепочка audit → /verify → /patch, где confirmed findings из
+`session.verify_results` превращались в задачу для модели-исполнителя.
 
 - `agent/patch.py`: `run_patch(client, session, model, registry)`,
   `PatchResult`. Свой цикл (не AgentLoop): compression не нужна,
@@ -239,6 +249,36 @@ PLAN — read-only, как AUDIT: модель читает 10-15 файлов, 
 - Только `confirmed`, не `rejected`/`uncertain`.
 - `git_commit` не доступен — коммит пользователь.
 
-**Тесты:** `tests/test_patch.py` — 7 тестов (no_confirmed, только
-confirmed в task, dedup, whitelist без git_commit, files_changed,
-budget_exceeded, max_iterations). 721 → 728 passed.
+**Тесты (на момент закрытия):** `tests/test_patch.py` — 7 тестов
+(no_confirmed, только confirmed в task, dedup, whitelist без
+git_commit, files_changed, budget_exceeded, max_iterations).
+721 → 728 passed. Файл тестов удалён вместе с режимом.
+
+## R-серия — хвосты миграции на единый PLAN (инвентаризация 2026-12-07)
+
+Реестр остатков после удаления режимов AUDIT/PATCH/VERIFY. Сверено с
+кодом grep'ом по `agent_coder/`, `tests/`, `__main__.py`. Правило
+классификации: **живое** — работает в текущем продукте; **мусор** —
+путь недостижим пользователем; **шаг улучшения** — требует решения/
+правки перед снятием.
+
+Чекпоинт: `CP1` = инвентаризация завершена (2026-12-07), правок в код
+нет.
+
+| ID | sev | what | fix | status | source |
+|---|---|---|---|---|---|
+| R1 | minor | `Mode.ACT = "plan"` (`modes.py:11`) — alias, ~130 файлов тестов используют его как синоним PLAN | оставить как есть; снимать только вместе с массовой заменой в тестах | **checkpoint CP1: живое, не мусор** | инвентаризация 2026-12-07 |
+| R2 | minor | `SYSTEM_ACT = SYSTEM_PLAN` (`prompts.py:74`) — реэкспорт для старых импортов | удалять вместе с R1 (тесты импортируют `SYSTEM_ACT`) | **checkpoint CP1: живое, не мусор** | инвентаризация 2026-12-07 |
+| R3 | minor | `MAX_ITERATIONS_PLAN`/`MAX_ITERATIONS_ACT` (`config.py:318`) — каскад fallback'ов, `_ACT` устарел | удалить `_ACT` при решении по R1; README уже описывает порядок верно | **checkpoint CP1: живое** (см. ROADMAP §1) | инвентаризация 2026-12-07 |
+| R4 | **major** | `session.audit_scopes` — **канал оборван**: поле `session.py:97` и комментарий про `--scope`/`--scope-file`, но таких флагов нет ни в `__main__.py`, ни в `telegram/`; `Session.new()` его не принимает → всегда `[]`. Ветка передаётся в `loop.py:1126`, `1223-1239` и живёт в `in_scope()`-гейтах 6 тулов | решение: удалить канал целиком (поле + `tools/_scope.py` + гейты в `read_file`/`list_files`/`search`/`write_file`/`edit_file`/`run_command` + `ToolContext.audit_scopes`) **или** вернуть `--scope` в CLI | **открыт**, ждёт решения по продукту | инвентаризация 2026-12-07 |
+| R5 | minor | `session.verify_results`/`patch_results` (`session.py:108,114`) — писать некому (функциональность удалена), читает только `scripts/cleanup_cheap_sessions.py:38` | оставить как compat для старых сессий; поправить комментарии, чтобы не описывали удалённые `/verify`/`/patch` как действующие | **открыт** (документация) | инвентаризация 2026-12-07 |
+| R6 | **major** | `tests/test_loop_work_state.py:294-330` — тесты `test_plan_does_not_inject_reminder_after_seven_reads` / `test_plan_guard_not_triggered` ищут `[НАПОМИНАНИЕ B9.1]`, которого код не создаёт; проходят вхолостую (ложноположительные) | удалить или переписать на текущее поведение | **открыт**, ждёт решения | инвентаризация 2026-12-07 |
+| R7 | minor | `tests/test_tool_scope.py` использует `mode="audit"` (6 мест) — такого значения в `Mode` нет после миграции | переписать на `Mode.PLAN` при решении по R4; удалить, если R4 → удаление канала | **открыт**, зависит от R4 | инвентаризация 2026-12-07 |
+| R8 | minor | `docs/FINDINGS.md` B9.1/B11.3 описывают `--scope`/`--scope-file` и reminder/guard как действующие — расхождение с кодом | актуализировать после решения R4/R6 | **открыт** | инвентаризация 2026-12-07 |
+
+**Живое, подтверждено (не трогать):** `session.readonly_projects`
+(`commands.py:221` `/readproject` → `loop.py:1127` → `_read_target.py:27`),
+`agent/verification.py`, scope-gate `run_command` B9.2g, skip-кэшей B9.5.
+
+**Порядок разбора:** R4 → R7 → R6 → R5 → R8. R1–R3 — отдельным решением
+о сроке поддержки старых клиентов (см. `ROADMAP.md` §1).

@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
 
 from agent_coder.agent import loop as loop_module
 from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
-from agent_coder.telegram.handlers import commands
 from agent_coder.tools.list_files import _execute_result as list_files
 from agent_coder.tools.read_file import _execute_result as read_file
 from agent_coder.tools.read_files import _execute_result as read_files
@@ -28,11 +25,11 @@ def test_bots_projects_are_discovered_and_outside_symlinks_are_excluded(
     (tmp_path / "outside-link").symlink_to(outside, target_is_directory=True)
     monkeypatch.setattr(loop_module, "bots_dir", lambda: tmp_path)
 
-    projects = loop_module._readonly_projects({"manual": "/manual/project"})
+    projects = loop_module._discover_readonly_projects()
 
     assert projects["new-project"] == str(peer.resolve())
     assert projects["agent-coder"] == str(agent_coder_project.resolve())
-    assert projects["manual"] == "/manual/project"
+    assert "manual" not in projects
     assert "outside-link" not in projects
 
 
@@ -52,7 +49,7 @@ def ctx(projects):
     return ToolContext(
         workspace=str(main),
         mode=Mode.ACT,
-        readonly_projects={"peer": str(peer)},
+        project_aliases={"peer": str(peer)},
     )
 
 
@@ -103,38 +100,22 @@ async def test_readonly_project_is_rejected_in_scoped_audit(projects):
         workspace=str(main),
         mode=Mode.PLAN,
         audit_scopes=["src/"],
-        readonly_projects={"peer": str(peer)},
+        project_aliases={"peer": str(peer)},
     )
     result = await read_file({"path": "@peer/module.py"}, ctx)
     assert result.status == ToolStatus.ERROR
 
 
-@pytest.mark.asyncio
-async def test_telegram_command_adds_and_removes_readonly_project(
-    monkeypatch, projects
-):
-    main, peer = projects
+def test_legacy_session_readonly_projects_are_ignored(projects):
+    main, _peer = projects
     session = Session.new(
         workspace=str(main),
         model="test",
         mode=Mode.ACT,
     )
-    saved = []
-    session.save = lambda: saved.append(True)
-    monkeypatch.setattr(commands, "_get_active_session", lambda _chat_id: session)
-    monkeypatch.setattr(commands, "_workspace_allowed", lambda _path: (True, ""))
+    legacy_data = session.to_dict()
+    legacy_data["readonly_projects"] = {"manual": "/manual/project"}
 
-    message = MagicMock()
-    message.chat.id = 123
-    message.answer = AsyncMock()
+    loaded = Session.from_dict(legacy_data)
 
-    message.text = f"/readproject add peer {peer}"
-    await commands.cmd_readproject(message)
-    assert session.readonly_projects == {"peer": str(peer)}
-    assert saved
-
-    saved.clear()
-    message.text = "/readproject remove peer"
-    await commands.cmd_readproject(message)
-    assert session.readonly_projects == {}
-    assert saved
+    assert not hasattr(loaded, "readonly_projects")

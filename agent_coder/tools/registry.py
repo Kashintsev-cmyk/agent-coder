@@ -86,8 +86,8 @@ class ToolContext:
     # Legacy path scope: относительные пути от workspace, независимо от режима;
     # None/[] — без дополнительного ограничения области.
     audit_scopes: list[str] | None = None
-    # Явно подключённые проекты для файловых инструментов чтения.
-    readonly_projects: dict[str, str] | None = None
+    # Автоматически обнаруженные alias проектов для файлового чтения.
+    project_aliases: dict[str, str] | None = None
     # Модель активной сессии — web_search использует её для поиска.
     model: str = ""
     # Учёт usage вложенных вызовов LLM (например, web_search).

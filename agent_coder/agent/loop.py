@@ -50,9 +50,9 @@ logger = logging.getLogger(__name__)
 _PROJECT_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
 
-def _readonly_projects(session_projects: dict[str, str] | None) -> dict[str, str]:
-    """Объединить ручные алиасы с автоматически обнаруженными проектами bots/."""
-    projects = dict(session_projects or {})
+def _discover_readonly_projects() -> dict[str, str]:
+    """Автоматически обнаружить проекты в bots/ как цели только для чтения."""
+    projects: dict[str, str] = {}
     try:
         root = bots_dir().expanduser().resolve()
         children = sorted(root.iterdir())
@@ -79,8 +79,7 @@ def _readonly_projects(session_projects: dict[str, str] | None) -> dict[str, str
         except ValueError:
             continue
 
-        # Явно настроенный alias не перезаписываем автоматическим.
-        projects.setdefault(alias, str(project))
+        projects[alias] = str(project)
     return projects
 
 
@@ -1295,7 +1294,7 @@ class AgentLoop:
         ctx = ToolContext(
             workspace=self.session.workspace,
             audit_scopes=self.session.audit_scopes or None,
-            readonly_projects=_readonly_projects(self.session.readonly_projects),
+            project_aliases=_discover_readonly_projects(),
             mode=self.session.mode,
             yolo=self.yolo,
             session_id=self.session.id,
@@ -1396,8 +1395,8 @@ class AgentLoop:
         # Стабильный system зависит только от режима, workspace и scopes.
         # Пересобираем лишь при смене ключа (AGENTS.md читается с диска
         # внутри system_prompt — не делаем это каждую итерацию).
-        readonly_projects = _readonly_projects(self.session.readonly_projects)
-        readonly = tuple(sorted(readonly_projects.items()))
+        project_aliases = _discover_readonly_projects()
+        readonly = tuple(sorted(project_aliases.items()))
         key = (self.session.mode, self.session.workspace, tuple(scopes or ()), readonly)
         if (
             key == self._system_key

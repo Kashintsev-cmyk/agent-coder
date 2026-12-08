@@ -33,7 +33,6 @@ BOT_COMMANDS = [
     BotCommand(command="clone", description="📥 Клонировать репо GitHub"),
     BotCommand(command="sessions", description="📚 Все сессии"),
     BotCommand(command="current", description="📍 Текущая сессия"),
-    BotCommand(command="readproject", description="📖 Read-only проект"),
     BotCommand(command="history", description="📜 История сессии"),
     BotCommand(command="delete", description="🗑 Удалить сессию"),
     BotCommand(command="model", description="🧠 Выбрать модель"),

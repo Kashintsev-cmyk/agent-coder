@@ -120,7 +120,9 @@ async def test_system_message_identical_between_iterations(tmp_path) -> None:
     assert "a.py" in session.read_paths
 
 
-async def test_context_snapshot_is_persisted_and_requests_grow_by_append(tmp_path) -> None:
+async def test_context_snapshot_is_persisted_and_requests_grow_by_append(
+    tmp_path,
+) -> None:
     """Снимок контекста сохраняется один раз; следующий запрос продолжает префикс."""
     client = _RecordingClient()
     session = _session(tmp_path)
