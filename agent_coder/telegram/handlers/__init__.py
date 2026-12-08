@@ -15,6 +15,7 @@ from . import (  # noqa: F401
     approval,
     commands,
     github,
+    inspect,
     migrate,
     ops,
     session_menu,
