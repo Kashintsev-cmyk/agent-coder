@@ -145,3 +145,29 @@ effort. Устойчив только бинарный эффект (`none` → 
 | 2026-11-21 | `/models` vs `/models/{id}/endpoints` | агрегат врёт: `reasoning_effort` 0/5 у Haiku |
 | 2026-11-22 | 3 модели × 10 кейсов через боевой клиент | `none` гасит reasoning у DeepSeek/Luna, 400 у Haiku |
 | 2026-11-22 | unified `reasoning`, `thinking`, `include_reasoning` | RouterAI транслирует `reasoning.effort`; `thinking` игнорируется |
+
+## 6. Дефолты и UI: Claude 5.5 и GPT-6 Luna
+
+Настройки применяются к запросам через RouterAI; принятие параметра API не
+гарантирует одинаковый эффект на всех задачах.
+
+### Reasoning effort
+
+- Claude Haiku 5.5, Sonnet 5.5 и Opus 5.5: дефолт `low`; в UI доступны
+  `low`, `medium`, `high`, `xhigh`, `max`. `none` не предлагаем: Haiku его
+  отвергает, Opus требует adaptive thinking, а проба Sonnet не подтвердила,
+  что `none` действительно выключает reasoning.
+- GPT-6 Luna: дефолт `none`; в UI доступны `none`, `low`, `medium`, `high`,
+  `xhigh`, `max`. Пробы RouterAI приняли эти уровни; `minimal` вернул 400,
+  `ultra` не проверялся и в UI не включён.
+
+### Verbosity
+
+Для Claude 5.5 и GPT-6 Luna дефолт `low`; в UI доступны `low`, `medium`,
+`high`, `xhigh`, `max`. Пробы RouterAI приняли эти значения. Однако в
+небольших экспериментах длина ответа не росла монотонно с уровнем, поэтому
+verbosity — настройка подробности, а не лимит токенов и не гарантированный
+способ снизить стоимость. Результаты зависят от задачи и модели.
+
+`max_tokens` и общий лимит ответа не менялись: низкий потолок может обрезать
+код или аргументы вызова инструмента.

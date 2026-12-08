@@ -99,6 +99,16 @@ async def cb_setmodel(query: CallbackQuery) -> None:
         await query.answer("Нет сессии", show_alert=True)
         return
     session.model = model_id
+    if (
+        model_id
+        in {
+            "anthropic/claude-haiku-5.5",
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+        }
+        and not session.verbosity
+    ):
+        session.verbosity = "low"
     # При смене модели не оставляем Claude 5.5 с `none`: минимальный
     # допустимый уровень для этих моделей — low.
     if (
@@ -187,13 +197,16 @@ async def cb_menu_verbosity(query: CallbackQuery) -> None:
         await query.answer("Нет сессии", show_alert=True)
         return
     m = catalog.get(session.model)
-    if not m or not m.verbosity:
+    from agent_coder.models import verbosity_levels_for
+
+    levels = verbosity_levels_for(session.model, bool(m and m.verbosity))
+    if not levels:
         await query.answer("Модель не поддерживает verbosity", show_alert=True)
         return
-    cur = session.verbosity or "medium"
+    cur = session.verbosity or "low"
     await query.message.edit_text(
         f"📏 <b>Verbosity</b>\n\nТекущий: <b>{cur}</b>",
-        reply_markup=keyboards.verbosity_keyboard(cur),
+        reply_markup=keyboards.verbosity_keyboard(cur, levels=levels),
         parse_mode="HTML",
     )
     await query.answer()
@@ -205,6 +218,15 @@ async def cb_setverbosity(query: CallbackQuery) -> None:
     session = _get_active_session(query.message.chat.id)
     if not session:
         await query.answer("Нет сессии", show_alert=True)
+        return
+    m = catalog.get(session.model)
+    from agent_coder.models import verbosity_levels_for
+
+    levels = verbosity_levels_for(session.model, bool(m and m.verbosity))
+    if level not in levels:
+        await query.answer(
+            "Этот уровень verbosity недоступен для модели", show_alert=True
+        )
         return
     session.verbosity = level
     session.save()

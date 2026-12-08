@@ -167,7 +167,14 @@ def test_supports_delegates_to_catalog(monkeypatch):
 def test_reasoning_levels_only_include_none_for_probed_models():
     # "none" реально выключает reasoning — проверено пробой (18 → 0 токенов).
     assert "none" in reasoning_levels_for("deepseek/deepseek-v4.1-flash-1017", True)
-    assert reasoning_levels_for("openai/gpt-6-luna", False) == ["none"]
+    assert reasoning_levels_for("openai/gpt-6-luna", False) == [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    ]
     # Модель без подтверждённой поддержки effort и без пробы — уровень не предлагаем.
     assert reasoning_levels_for("z-ai/glm-5.3-flash", False) == []
     assert reasoning_levels_for("unknown/model", False) == []
@@ -188,6 +195,18 @@ def test_claude_55_reasoning_levels_ignore_incomplete_catalog_capability():
         "anthropic/claude-opus-5.5",
     ):
         assert reasoning_levels_for(model_id, False) == expected
+
+
+def test_claude_55_verbosity_levels_ignore_incomplete_catalog_capability():
+    from agent_coder.models import verbosity_levels_for
+
+    expected = ["low", "medium", "high", "xhigh", "max"]
+    for model_id in (
+        "anthropic/claude-haiku-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-opus-5.5",
+    ):
+        assert verbosity_levels_for(model_id, False) == expected
 
 
 def test_minimal_not_offered_anywhere():

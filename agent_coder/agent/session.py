@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING, Any
 from agent_coder.agent.prompts import Mode
 from agent_coder.config import config
 from agent_coder.llm.types import Usage
-from agent_coder.models import DEFAULT_REASONING, default_reasoning_for
+from agent_coder.models import (
+    DEFAULT_REASONING,
+    default_reasoning_for,
+    default_verbosity_for,
+)
 
 if TYPE_CHECKING:
     from agent_coder.agent.session_index import SessionMeta
@@ -159,6 +163,7 @@ class Session:
             chat_id=chat_id,
             title=title,
             reasoning_effort=default_reasoning_for(model),
+            verbosity=default_verbosity_for(model),
             web_search=web_search,
             model_manual=model_manual,
         )
@@ -335,6 +340,8 @@ class Session:
             and data["reasoning_effort"] == "none"
         ):
             data["reasoning_effort"] = "low"
+        if not data.get("verbosity"):
+            data["verbosity"] = default_verbosity_for(model_id)
         if "web_search" not in data:
             data["web_search"] = False
         if "yolo" not in data:

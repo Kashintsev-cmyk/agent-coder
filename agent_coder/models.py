@@ -674,6 +674,26 @@ def default_reasoning_for(model_id: str) -> str:
     return DEFAULT_REASONING
 
 
+def default_verbosity_for(model_id: str) -> str:
+    """Краткий ответ по умолчанию для моделей, настроенных в проекте."""
+    if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
+        return "low"
+    if model_id == "openai/gpt-6-luna":
+        return "low"
+    return ""
+
+
+def verbosity_levels_for(model_id: str, supports_verbosity: bool) -> list[str]:
+    """Уровни verbosity в UI с учётом проверенных моделей RouterAI."""
+    if (
+        model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS
+        or model_id == "openai/gpt-6-luna"
+        or supports_verbosity
+    ):
+        return list(VERBOSITY_LEVELS)
+    return []
+
+
 # Модели, где reasoning_effort="none" проверен прямым запросом к RouterAI
 # и реально выключает рассуждения. Источник: probe 2026-11-22
 # (scripts/reasoning_probe.py).
@@ -717,6 +737,10 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     # но прямые запросы подтверждают уровни для этих моделей.
     if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
         return ["low", "medium", "high", "xhigh", "max"]
+    # GPT-6 Luna: прямые пробы RouterAI подтвердили эти уровни.
+    # `minimal` отвечает 400; `ultra` не проверялся, поэтому не показываем.
+    if model_id == "openai/gpt-6-luna":
+        return ["none", "low", "medium", "high", "xhigh", "max"]
     if supports_effort:
         return levels
     # Каталог не подтверждает поддержку effort, но "none" проверен пробой —

@@ -76,6 +76,24 @@ class TestRoundtrip:
         # Дефолт подставлен и означает «reasoning выключен».
         assert restored.reasoning_effort == "none"
 
+    def test_claude_55_defaults_verbosity_to_low(self):
+        for model in (
+            "anthropic/claude-haiku-5.5",
+            "anthropic/claude-sonnet-5.5",
+            "anthropic/claude-opus-5.5",
+        ):
+            session = Session.new(workspace="/tmp", model=model, mode=Mode.PLAN)
+            assert session.verbosity == "low"
+
+            data = session.to_dict()
+            data.pop("verbosity")
+            restored = Session.from_dict(data)
+            assert restored.verbosity == "low"
+
+    def test_other_model_keeps_empty_verbosity_default(self):
+        session = Session.new(workspace="/tmp", model="test/model", mode=Mode.PLAN)
+        assert session.verbosity == ""
+
 
 class TestSaveLoad:
     def test_save_and_load(self):

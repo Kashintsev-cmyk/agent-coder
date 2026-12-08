@@ -200,10 +200,13 @@ def reasoning_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def verbosity_keyboard(current: str) -> InlineKeyboardMarkup:
+def verbosity_keyboard(
+    current: str, levels: list[str] | None = None
+) -> InlineKeyboardMarkup:
     """Уровни verbosity (длина ответа)."""
     from agent_coder.models import VERBOSITY_LEVELS
 
+    available = levels if levels is not None else VERBOSITY_LEVELS
     labels = {
         "low": "🟢 low — коротко",
         "medium": "🟡 medium — баланс",
@@ -212,7 +215,7 @@ def verbosity_keyboard(current: str) -> InlineKeyboardMarkup:
         "max": "🔥 max — максимум",
     }
     rows = []
-    for level in VERBOSITY_LEVELS:
+    for level in available:
         mark = "✅ " if level == current else "▫️ "
         rows.append(
             [
@@ -294,8 +297,10 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
             callback_data="tier_toggle",
         )
     )
-    if m and m.verbosity:
-        v = session.verbosity or "medium"
+    from agent_coder.models import default_verbosity_for, verbosity_levels_for
+
+    if verbosity_levels_for(session.model, bool(m and m.verbosity)):
+        v = session.verbosity or default_verbosity_for(session.model) or "medium"
         quick.append(
             InlineKeyboardButton(
                 text=f"📏 {v}",
