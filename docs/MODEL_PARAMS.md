@@ -4,7 +4,7 @@
 реально работает** и **как это перепроверить**. Нужен, чтобы не гадать при
 добавлении модели и не ломать стоимость незаметно.
 
-Сверено живыми probe 2026-11-22 (`scripts/reasoning_probe.py`).
+Сверено живыми probe 2026-11-22 и 2026-12-08 (`scripts/reasoning_probe.py`).
 Официальные доки — вторичный источник: RouterAI их частично не соблюдает
 (см. §4).
 
@@ -12,8 +12,7 @@
 
 **Принцип:** провайдер не выбирает за нас параметры. Любой параметр, влияющий
 на поведение или стоимость, по умолчанию **не отправляется или отправляется
-как «выключено»**. Управление — за пользователем (`/reasoning`, меню сессии,
-`/verbosity`).
+как «выключено»**. Управление — за пользователем (`/reasoning`, меню сессии).
 
 Почему: незаданный `reasoning_effort` у DeepSeek включал рассуждения сам —
 18 reasoning-токенов на тривиальном запросе. `effort=none` гасит их в 0 и
@@ -26,7 +25,8 @@
 | `DEFAULT_REASONING` | `"none"` | reasoning выключен по умолчанию |
 | `REASONING_LEVELS` | none, low, medium, high, xhigh, max, ultra | **без `minimal`** — см. §3 |
 | `REASONING_NONE_MODELS` | deepseek-flash-1017, deepseek-pro-0813, gpt-6-luna | где `none` проверен и работает |
-| `REASONING_NO_NONE_MODELS` | claude-haiku-5.5 | где `none` даёт 400 |
+| `REASONING_NO_NONE_MODELS` | claude-haiku-5.5, claude-sonnet-5.5, claude-opus-5.5 | где `none` даёт 400 (→ `low`) |
+| `GPT6_NO_NONE_MODELS` | openai/gpt-6.1-sol | где `none` даёт 400 (→ `low`) |
 
 ## 2. Форма запроса
 
@@ -51,7 +51,11 @@ Top-level `reasoning_effort` больше не используется.
 | `deepseek/deepseek-v4.1-flash-1017` | ✅ 18→0 | принят, без эффекта | `low`/`high` ≈ шум (18–25) | `high` влияет нестабильно |
 | `deepseek/deepseek-v4-pro-0813` | ✅ (тот же класс) | — | не проверялось | не проверялось |
 | `openai/gpt-6-luna` | ✅ 13→0 | ❌ **400** | medium/high (13→15) | не влияет (13–14) |
-| `anthropic/claude-haiku-5.5` | ❌ **400** | ❌ не входит в список API | только `high` (output 3→20) | не влияет вообще |
+| `openai/gpt-6.1-terra` | ✅ 13→0 | — | xhigh (проверено) | — |
+| `openai/gpt-6.1-sol` | ❌ **400** (→ `low`) | — | low (проверено) | — |
+| `anthropic/claude-haiku-5.5` | ❌ **400** (→ `low`) | ❌ не входит в список API | только `high` (output 3→20); `xhigh` принят | не влияет вообще |
+| `anthropic/claude-sonnet-5.5` | ❌ **400** (→ `low`) | — | high (проверено) | — |
+| `anthropic/claude-opus-5.5` | ❌ **400** (→ `low`) | — | max (проверено) | — |
 
 Точный ответ API по Haiku:
 ```

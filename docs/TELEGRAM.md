@@ -22,7 +22,7 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 | Команда | Действие |
 |---|---|
 | `/start` | Приветствие, меню проектов |
-| `/help` | Справка |
+| `/help` | Справка (рендерится из `commands_registry.py`) |
 | `/cancel` | Остановить текущую задачу |
 | `/yolo [on\|off]` | Без подтверждений (per-session; ⚡ деструктивные команды заблокированы всегда) |
 
@@ -76,6 +76,15 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 
 Откат трогает только `<name>.md` (`git checkout -- <name>.md` в `_migrations`),
 `.notes.md` — никогда.
+
+## Реестр команд
+
+Источник истины — `agent_coder/telegram/commands_registry.py`.
+`/help` рендерится через `render_help_text()`; `docs/COMMANDS.md`
+генерируется скриптом `scripts/gen_commands_doc.py`.
+Тест-страж `tests/test_commands_registry.py` следит, чтобы код и реестр
+не разъезжались. Добавление команды: `CommandSpec` в реестр + хендлер
+в соответствующем модуле.
 
 ## Режимы
 

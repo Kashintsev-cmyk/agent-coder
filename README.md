@@ -269,14 +269,15 @@ RouterAI и кэшируются на диск.
 3. **Модель вне реестра** — legacy: явный `temperature` уходит как есть,
    без профиля (`_FALLBACK_CATALOG`, ручной `/model`).
 
-`reasoning_effort` — пользовательский выбор (UI 💭 Reasoning,
-`session.reasoning_effort`) **перебивает** baseline из профиля
-(DeepSeek `high`, GLM `max`). Явный `none` передаётся модели и не
-заменяется baseline профиля; пустое значение или отсутствие выбора оставляет
-baseline. Эффект `none` подтверждён пробой на DeepSeek через BytePlus; другие
-endpoint'ы RouterAI могут обрабатывать параметр иначе.
+`reasoning_effort` — пользовательский выбор (`session.reasoning_effort`,
+меню сессии, `/reasoning`). Для GPT/Claude/DeepSeek профили sampling пустые
+(`{}`), baseline в профилях нет: уровень приходит только из выбора
+пользователя или дефолта `default_reasoning_for` (`none`, для Claude 5.5 и
+`gpt-6.1-sol` — `low`, т.к. они не принимают `none`). Уровни для моделей
+вне реестра — legacy-поведение.
 
-Контракт покрыт `tests/test_model_profiles.py` (20 тестов).
+Контракт покрыт `tests/test_model_profiles.py`, `tests/test_llm_client.py`,
+`docs/REASONING.md` (страж `tests/test_reasoning_doc.py`).
 
 ### Роутер моделей
 
@@ -381,10 +382,16 @@ endpoint'ы RouterAI могут обрабатывать параметр ина
 **Полная справка:** [`docs/TELEGRAM.md`](docs/TELEGRAM.md) — команды,
 режимы, approval, меню, env, где данные.
 
-**Команды:** `/start`, `/help`, `/projects`, `/readproject`, `/new <name>`,
-`/clone <url>`, `/ghnew <name>`, `/migrate <name>`, `/sessions`, `/current`, `/history`,
-`/delete [id]`, `/model`, `/reasoning`, `/mode plan|act`,
-`/cost`, `/balance`, `/server`, `/cancel`, `/yolo [on|off]`.
+**Команды:** `/start`, `/help`, `/projects`, `/new <name>`, `/sessions`,
+`/current`, `/history`, `/delete`, `/model`, `/reasoning`, `/mode`,
+`/cost`, `/balance`, `/server`, `/cancel`, `/yolo [on|off]`,
+`/clone user/repo`, `/ghnew <name>`, `/migrate`.
+
+**Просмотр кода (без LLM):** `/read`, `/grep`, `/diff`, `/status`, `/log` —
+см. [`docs/COMMANDS.md`](docs/COMMANDS.md) (лимиты, защита путей).
+
+> Полный список и лимиты — [`docs/COMMANDS.md`](docs/COMMANDS.md),
+> генерируется из `agent_coder/telegram/commands_registry.py`.
 
 > `/new <name>` создаёт проект **по стандарту** (scaffold: pyproject,
 > AGENTS.md, CI, tests, git init). `/migrate <name>` — dry-run отчёт
@@ -397,7 +404,7 @@ endpoint'ы RouterAI могут обрабатывать параметр ина
 **Меню сессии** (кнопки):
 - **🧠 Модель** — список моделей с бейджами; клик → карточка с описанием,
   контекстом, ценами и кнопкой «✅ Выбрать».
-- **💭 Reasoning** — уровень thinking (только у моделей с поддержкой).
+- **💭 Reasoning** — уровень reasoning (`none`..`max`). Единый механизм через `reasoning.effort`; дефолт — `none` (`low` для Claude 5.5 и `gpt-6.1-sol`, где `none` даёт 400). Подробности — [`docs/REASONING.md`](docs/REASONING.md).
 - **🌐 Web search** — toggle встроенного поиска (только у моделей с ним).
 - **⚡ Tier** — циклическое `default → flex → priority`.
 - **📏 Verbosity** — уровень многословности.
