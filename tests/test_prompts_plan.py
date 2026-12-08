@@ -22,6 +22,10 @@ def test_plan_uses_complexity_to_decide_when_to_plan():
 def test_plan_selects_tools_by_task_and_avoids_automatic_reruns():
     text = " ".join(SYSTEM_PLAN.split())
     assert "`read_files`" in text
+    assert "сначала найди объявление" in text
+    assert "`read_file` только вокруг найденной строки" in text
+    assert "`read_file.offset` отсчитывается с 0" in text
+    assert "Не читай весь файл только ради одного метода" in text
     assert "Начинай с дерева/manifest" in text
     assert "изучай только релевантные пути" in text
     assert "list_files и search пропускают `.venv` и кеши" in text

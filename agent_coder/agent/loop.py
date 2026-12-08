@@ -446,6 +446,22 @@ class AgentLoop:
 
         self._refresh_system_prompt()
         content = _build_user_content(task, images)
+        # Снимок добавляется один раз к сообщению задачи и сохраняется в
+        # истории. Следующие итерации дополняют историю, не теряя его.
+        context = volatile_block(
+            self._work_state_handle(),
+            self.session.read_paths or None,
+            mode=self.session.mode,
+        )
+        if context:
+            context_text = f"\n\n[КОНТЕКСТ СЕССИИ — начало хода]\n{context}"
+            if isinstance(content, str):
+                content += context_text
+            else:
+                content = [
+                    *content,
+                    {"type": "text", "text": context_text.lstrip()},
+                ]
         self.session.add_message({"role": "user", "content": content})
         self.session.save()
 
@@ -1321,17 +1337,11 @@ class AgentLoop:
             self.session.messages[0] = {"role": "system", "content": prompt}
 
     def _request_payload(self) -> tuple[list[dict[str, Any]], int | None]:
-        """Сообщения для запроса + сколько ведущих из них стабильны.
+        """Собрать запрос из сохранённой истории без изменяемого хвоста.
 
-        История сессии + волатильный хвост [WORK_STATE]/[ПРОЧИТАННЫЕ ФАЙЛЫ]
-        последним сообщением. Хвост — только в копии запроса, в
-        session.messages он не пишется (иначе история пухнет и кэш ломается).
-
-        Второй элемент — `stable_count` для cache_anchor Anthropic: точка
-        кэша должна стоять на последнем СТАБИЛЬНОМ сообщении. Если поставить
-        её на конец запроса (top-level cache_control), она попадёт на хвост,
-        и каждый turn промахнётся (probe 2026-11-20: 27/27 cache=0).
-        None — хвоста нет, стабилен весь запрос.
+        Снимок контекста добавляется и сохраняется один раз при старте хода.
+        Следующие итерации только дополняют историю, поэтому предыдущий
+        запрос остаётся точным префиксом следующего.
         """
         # Уплотняем только копию для запроса. Полная история остаётся
         # доступна компрессии и экспорту сессии.
@@ -1339,17 +1349,8 @@ class AgentLoop:
         _compact_consumed_read_results(
             history, stable_upto=_compactable_before(history)
         )
-        tail = volatile_block(
-            self._work_state_handle(),
-            self.session.read_paths or None,
-            mode=self.session.mode,
-        )
-        if not tail:
-            return history, None
-        return (
-            [*history, {"role": "user", "content": tail}],
-            len(history),
-        )
+        # Вся история запроса теперь стабильна: в том числе снимок контекста.
+        return history, len(history)
 
     def _request_messages(self) -> list[dict[str, Any]]:
         """Сообщения запроса без метаданных кэша (см. _request_payload)."""

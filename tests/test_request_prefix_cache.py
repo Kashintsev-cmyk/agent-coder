@@ -120,8 +120,8 @@ async def test_system_message_identical_between_iterations(tmp_path) -> None:
     assert "a.py" in session.read_paths
 
 
-async def test_volatile_block_appended_to_last_message(tmp_path) -> None:
-    """Волатильный блок уходит в запрос последним сообщением."""
+async def test_context_snapshot_is_persisted_and_requests_grow_by_append(tmp_path) -> None:
+    """Снимок контекста сохраняется один раз; следующий запрос продолжает префикс."""
     client = _RecordingClient()
     session = _session(tmp_path)
     session.work_state = {"findings": ["факт из цикла"]}
@@ -129,16 +129,18 @@ async def test_volatile_block_appended_to_last_message(tmp_path) -> None:
 
     await loop.run("прочитай a.py")
 
-    last = client.sent[0][-1]
-    assert last["role"] == "user", "волатильный блок — последним сообщением"
-    content = last["content"]
+    snapshot = client.sent[0][1]
+    assert snapshot["role"] == "user"
+    content = snapshot["content"]
     assert isinstance(content, str)
     assert "[WORK_STATE]" in content
     assert "факт из цикла" in content
+    assert client.sent[1][: len(client.sent[0])] == client.sent[0]
+    assert session.messages[1] == snapshot
 
 
-async def test_volatile_block_not_persisted_in_history(tmp_path) -> None:
-    """Волатильный блок не пишется в session.messages (иначе история пухнет)."""
+async def test_context_snapshot_is_not_rebuilt_each_iteration(tmp_path) -> None:
+    """В истории остаётся один исходный снимок, без дублирования на каждом запросе."""
     client = _RecordingClient()
     session = _session(tmp_path)
     session.work_state = {"findings": ["факт"]}
@@ -146,11 +148,14 @@ async def test_volatile_block_not_persisted_in_history(tmp_path) -> None:
 
     await loop.run("прочитай a.py")
 
-    for msg in session.messages:
-        content = msg.get("content")
-        text = content if isinstance(content, str) else str(content)
-        assert "[ПРОЧИТАННЫЕ ФАЙЛЫ]" not in text
-        assert "[WORK_STATE]" not in text
+    snapshots = [
+        msg
+        for msg in session.messages
+        if msg.get("role") == "user"
+        and "[КОНТЕКСТ СЕССИИ — начало хода]" in str(msg.get("content", ""))
+    ]
+    assert len(snapshots) == 1
+    assert "[WORK_STATE]" in snapshots[0]["content"]
 
 
 async def test_history_is_prefix_of_request(tmp_path) -> None:
