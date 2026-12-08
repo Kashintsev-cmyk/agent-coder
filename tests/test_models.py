@@ -321,6 +321,7 @@ def test_reasoning_levels_gpt6_has_none_no_minimal():
 
 def test_default_reasoning_sol_is_low():
     from agent_coder.models import default_reasoning_for
+
     assert default_reasoning_for("openai/gpt-6.1-sol") == "low"
     assert default_reasoning_for("openai/gpt-6.1-terra") == "none"
     assert default_reasoning_for("openai/gpt-6-luna") == "none"
@@ -328,6 +329,7 @@ def test_default_reasoning_sol_is_low():
 
 def test_reasoning_levels_sol_no_none():
     from agent_coder.models import reasoning_levels_for
+
     levels = reasoning_levels_for("openai/gpt-6.1-sol", True)
     assert "none" not in levels
     assert "low" in levels

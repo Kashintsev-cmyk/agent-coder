@@ -199,6 +199,7 @@ def _build_request_kwargs(
         GPT6_REASONING_MODELS,
         REASONING_NO_NONE_MODELS,
     )
+
     # Каталог RouterAI не отражает effort на endpoint'ах Claude 5.5 и GPT-6
     # (0/N и 1/N), поэтому доверяем тем же наборам, что и UI
     # (models.reasoning_levels_for), а не только catalog.reasoning_effort.
