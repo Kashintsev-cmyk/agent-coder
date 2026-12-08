@@ -65,17 +65,20 @@ class TestHaiku5_5:
         assert "top_p" not in kwargs
         assert "top_k" not in kwargs
 
-    def test_effort_not_sent_when_catalog_disables_capability(self) -> None:
+    def test_effort_sent_for_claude_when_catalog_disables_capability(self) -> None:
+        # Каталог RouterAI не отражает effort на endpoint'ах Claude 5.5,
+        # но клиент доверяет ANTHROPIC_ADAPTIVE_REASONING_MODELS (как и UI).
         kwargs = _build_request_kwargs(
             "anthropic/claude-haiku-5.5", MSG, reasoning_effort="medium"
         )
-        assert "reasoning" not in kwargs.get("extra_body", {})
+        assert kwargs["extra_body"]["reasoning"]["effort"] == "medium"
 
-    def test_none_not_sent_when_catalog_disables_capability(self) -> None:
+    def test_none_maps_to_low_for_claude(self) -> None:
+        # Claude 5.5 не принимает "none" (400) — минимальный уровень low.
         kwargs = _build_request_kwargs(
             "anthropic/claude-haiku-5.5", MSG, reasoning_effort="none"
         )
-        assert "reasoning" not in kwargs.get("extra_body", {})
+        assert kwargs["extra_body"]["reasoning"]["effort"] == "low"
 
     def test_no_effort_and_no_baseline_omits_key(self) -> None:
         # Пустой профиль: незаданный effort оставляем дефолту провайдера.
@@ -135,11 +138,12 @@ class TestDeepSeekV4_1Flash:
         )
         assert "reasoning" not in kwargs.get("extra_body", {})
 
-    def test_effort_not_sent_for_gpt_luna_when_catalog_disables_it(self) -> None:
+    def test_effort_sent_for_gpt_luna_when_catalog_disables_it(self) -> None:
+        # gpt-6-luna в GPT6_REASONING_MODELS — effort шлётся, none принимается.
         kwargs = _build_request_kwargs(
             "openai/gpt-6-luna", MSG, reasoning_effort="none"
         )
-        assert "reasoning" not in kwargs.get("extra_body", {})
+        assert kwargs["extra_body"]["reasoning"]["effort"] == "none"
 
     def test_explicit_none_sent_to_other_effort_model(self) -> None:
         kwargs = _build_request_kwargs(

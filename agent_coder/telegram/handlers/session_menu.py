@@ -141,7 +141,7 @@ async def cb_menu_reasoning(query: CallbackQuery) -> None:
         await query.answer("Нет сессии", show_alert=True)
         return
     m = catalog.get(session.model)
-    from agent_coder.models import reasoning_levels_for
+    from agent_coder.models import REASONING_NO_NONE_MODELS, reasoning_levels_for
 
     levels = reasoning_levels_for(session.model, bool(m and m.reasoning_effort))
     if not levels:
@@ -149,12 +149,18 @@ async def cb_menu_reasoning(query: CallbackQuery) -> None:
             "Модель не поддерживает настройку уровня reasoning", show_alert=True
         )
         return
-    note = (
-        "\n\n<i>none проверен на отдельных маршрутах RouterAI; "
-        "другой endpoint может его игнорировать.</i>"
-        if "none" in levels
-        else ""
-    )
+    if "none" in levels:
+        note = (
+            "\n\n<i>none проверен на отдельных маршрутах RouterAI; "
+            "другой endpoint может его игнорировать.</i>"
+        )
+    elif session.model in REASONING_NO_NONE_MODELS:
+        note = (
+            "\n\n<i>Модель не принимает «none» (400). "
+            "Минимальный уровень — low; «выключено» = не отправлять параметр.</i>"
+        )
+    else:
+        note = ""
     await query.message.edit_text(
         f"💭 <b>Уровень reasoning</b>\n\nТекущий: "
         f"<b>{session.reasoning_effort or 'не задано'}</b>"

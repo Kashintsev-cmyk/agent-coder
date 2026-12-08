@@ -672,11 +672,27 @@ GPT6_REASONING_MODELS = frozenset(
     }
 )
 
+# GPT-6 модели, которые НЕ принимают reasoning_effort="none" (400).
+# Probe 2026-12-08: openai/gpt-6.1-sol + none → RouterAI вернул {"error": ...}.
+# Для них «выключено» = минимальный уровень low.
+GPT6_NO_NONE_MODELS = frozenset({"openai/gpt-6.1-sol"})
+
 
 def default_reasoning_for(model_id: str) -> str:
-    """Дефолт reasoning для модели; общий дефолт остальных моделей не меняем."""
-    if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
+    """Дефолт reasoning для модели.
+
+    Политика: reasoning выключен по умолчанию (`none`) для всех GPT/Claude,
+    кроме моделей из REASONING_NO_NONE_MODELS — они не принимают `none`
+    (400), для них минимальный поддерживаемый уровень `low`.
+    Остальные модели — общий DEFAULT_REASONING (не меняем).
+    """
+    if model_id in REASONING_NO_NONE_MODELS or model_id in GPT6_NO_NONE_MODELS:
         return "low"
+    if (
+        model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS
+        or model_id in GPT6_REASONING_MODELS
+    ):
+        return "none"
     return DEFAULT_REASONING
 
 
@@ -743,7 +759,10 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     # Единый набор для GPT-6 Luna/Terra/Sol. `minimal` у Luna отвечает 400;
     # `ultra` не включаем. Для Terra/Sol используется единый UI без live-пробы.
     if model_id in GPT6_REASONING_MODELS:
-        return ["none", "low", "medium", "high", "xhigh", "max"]
+        gpt6 = ["none", "low", "medium", "high", "xhigh", "max"]
+        if model_id in GPT6_NO_NONE_MODELS:
+            gpt6 = [lvl for lvl in gpt6 if lvl != "none"]
+        return gpt6
     if supports_effort:
         return levels
     # Каталог не подтверждает поддержку effort, но "none" проверен пробой —

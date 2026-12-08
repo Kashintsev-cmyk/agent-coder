@@ -547,3 +547,44 @@ def test_cache_anchor_is_idempotent():
     once = _apply_cache_anchor(_msgs(), stable_count=4)
     twice = _apply_cache_anchor(once, stable_count=4)
     assert twice[3]["content"] == once[3]["content"]
+
+
+def test_reasoning_none_claude_maps_to_low():
+    kw = _build_request_kwargs(
+        "anthropic/claude-haiku-5.5", [], reasoning_effort="none"
+    )
+    assert kw["extra_body"]["reasoning"]["effort"] == "low"
+
+
+def test_reasoning_xhigh_claude_passes_through():
+    kw = _build_request_kwargs(
+        "anthropic/claude-opus-5.5", [], reasoning_effort="xhigh"
+    )
+    assert kw["extra_body"]["reasoning"]["effort"] == "xhigh"
+
+
+def test_reasoning_none_sol_maps_to_low():
+    # Probe 2026-12-08: Sol + none → RouterAI возвращает {"error": ...}.
+    # Клиент страхует: none → low (по аналогии с Claude 5.5).
+    kw = _build_request_kwargs("openai/gpt-6.1-sol", [], reasoning_effort="none")
+    assert kw["extra_body"]["reasoning"]["effort"] == "low"
+
+
+def test_reasoning_none_terra_passes_through():
+    kw = _build_request_kwargs("openai/gpt-6.1-terra", [], reasoning_effort="none")
+    assert kw["extra_body"]["reasoning"]["effort"] == "none"
+
+
+def test_reasoning_none_luna_passes_through():
+    kw = _build_request_kwargs("openai/gpt-6-luna", [], reasoning_effort="none")
+    assert kw["extra_body"]["reasoning"]["effort"] == "none"
+
+
+def test_reasoning_xhigh_gpt6_passes_through():
+    kw = _build_request_kwargs("openai/gpt-6.1-sol", [], reasoning_effort="xhigh")
+    assert kw["extra_body"]["reasoning"]["effort"] == "xhigh"
+
+
+def test_claude_no_temperature():
+    kw = _build_request_kwargs("anthropic/claude-haiku-5.5", [], temperature=0.0)
+    assert "temperature" not in kw

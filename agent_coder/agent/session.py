@@ -149,6 +149,8 @@ class Session:
         project: str = "",
         chat_id: int = 0,
     ) -> Session:
+        from agent_coder.models import default_reasoning_for
+
         return cls(
             id=uuid.uuid4().hex[:8],
             workspace=workspace,
@@ -157,16 +159,8 @@ class Session:
             project=project,
             chat_id=chat_id,
             title=title,
-            # DeepSeek reasoning выключен по умолчанию; уровень выбирает пользователь.
-            reasoning_effort=(
-                "none"
-                if model
-                in {
-                    "deepseek/deepseek-v4.1-flash-1017",
-                    "deepseek/deepseek-v4-pro-0813",
-                }
-                else ""
-            ),
+            # Единый дефолт reasoning для новой сессии.
+            reasoning_effort=default_reasoning_for(model),
             verbosity="",
             web_search=web_search,
             model_manual=model_manual,

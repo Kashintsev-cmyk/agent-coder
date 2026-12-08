@@ -193,16 +193,26 @@ def _build_request_kwargs(
         kwargs["temperature"] = temperature
 
     effort = reasoning_effort
-    if effort and _supports(model, "reasoning_effort") is True:
-        from agent_coder.models import (
-            ANTHROPIC_ADAPTIVE_REASONING_MODELS,
-            REASONING_NO_NONE_MODELS,
-        )
-
-        if effort == "none" and model in REASONING_NO_NONE_MODELS:
-            # Для моделей, которым нужен reasoning, используем минимальный уровень.
-            if model in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
-                kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": "low"}
+    from agent_coder.models import (
+        ANTHROPIC_ADAPTIVE_REASONING_MODELS,
+        GPT6_NO_NONE_MODELS,
+        GPT6_REASONING_MODELS,
+        REASONING_NO_NONE_MODELS,
+    )
+    # Каталог RouterAI не отражает effort на endpoint'ах Claude 5.5 и GPT-6
+    # (0/N и 1/N), поэтому доверяем тем же наборам, что и UI
+    # (models.reasoning_levels_for), а не только catalog.reasoning_effort.
+    supports_effort = (
+        _supports(model, "reasoning_effort") is True
+        or model in ANTHROPIC_ADAPTIVE_REASONING_MODELS
+        or model in GPT6_REASONING_MODELS
+    )
+    if effort and supports_effort:
+        if effort == "none" and (
+            model in REASONING_NO_NONE_MODELS or model in GPT6_NO_NONE_MODELS
+        ):
+            # Claude 5.5 и GPT-6 Sol не принимают "none" (400) — минимальный уровень.
+            kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": "low"}
         else:
             kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": effort}
 
@@ -392,6 +402,9 @@ class LLMClient:
         choices = getattr(response, "choices", None)
         if not choices:
             extra = getattr(response, "model_extra", None)
+            provider_error = None
+            if isinstance(extra, dict):
+                provider_error = extra.get("error")
             extra_keys = (
                 sorted(
                     _safe_log_text(key, 80) for key in extra if isinstance(key, str)
@@ -411,10 +424,12 @@ class LLMClient:
                 type(getattr(response, "usage", None)).__name__,
                 extra_keys,
             )
-            raise LLMError(
-                "LLM-провайдер вернул пустой ответ (отсутствует choices).",
-                retryable=False,
-            )
+            if provider_error is not None:
+                logger.warning("LLM provider error payload: %r", provider_error)
+            msg = "LLM-провайдер вернул пустой ответ (отсутствует choices)."
+            if provider_error is not None:
+                msg = f"{msg} Провайдер: {provider_error!r}"
+            raise LLMError(msg, retryable=False)
 
         usage = _extract_usage(response)
         provider = _extract_provider(response)
