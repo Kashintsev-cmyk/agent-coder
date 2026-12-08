@@ -10,9 +10,11 @@ from agent_coder.agent.loop import (
     AgentLoop,
     LoopEvents,
     _is_verification_call,
+    summarize_result,
 )
 from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
+from agent_coder.agent.verification import needs_verification
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
 from agent_coder.tools.registry import ToolExecutionResult, ToolStatus
 
@@ -302,6 +304,64 @@ def test_verification_command_classification(command: str, expected: bool) -> No
     assert _is_verification_call(call, "запусти pytest -q") is expected
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        # A30: рантайм-артефакты не требуют проверки кода
+        ("data/market_cache/moex_prices.json", False),
+        ("data/state/capital.json", False),
+        ("db/trading.db", False),
+        ("logs/trading.log", False),
+        # документация
+        ("ARCH_V2.md", False),
+        # код и конфигурация сборки
+        ("agent_coder/agent/loop.py", True),
+        ("src/app.ts", True),
+        ("pyproject.toml", True),
+        ("requirements-dev.in", True),
+        (".github/workflows/ci.yml", True),
+    ],
+)
+def test_needs_verification_classifies_paths(path: str, expected: bool) -> None:
+    assert needs_verification(path) is expected
+
+
+def test_verification_exclude_paths_is_escape_hatch(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "agent_coder.agent.verification.config.VERIFICATION_EXCLUDE_PATHS",
+        ["agent_coder/templates"],
+    )
+
+    assert not needs_verification("agent_coder/templates/pyproject-snippet.toml")
+    assert needs_verification("agent_coder/agent/loop.py")
+
+
+def test_summarize_result_reports_outcome_explicitly() -> None:
+    from agent_coder.agent.loop import LoopResult
+
+    completed = LoopResult(
+        iterations_used=4,
+        completed=True,
+        files_changed=True,
+        changed_paths=("agent_coder/agent/loop.py",),
+        verification_required=True,
+        verification_passed=True,
+        successful_checks=1,
+    )
+    summary = summarize_result(completed)
+    assert "задача завершена" in summary
+    assert "изменено файлов: 1" in summary
+    assert "проверка пройдена" in summary
+
+    runtime_only = LoopResult(
+        completed=True, files_changed=True, changed_paths=("logs/trading.log",)
+    )
+    assert "проверка не требовалась" in summarize_result(runtime_only)
+
+    unfinished = LoopResult(limit_reached=True, files_changed=True)
+    assert "задача не завершена" in summarize_result(unfinished)
+
+
 def test_explicit_criterion_requires_exact_command() -> None:
     request = "Критерий проверки: `custom-check --strict`"
     exact = ToolCall(
@@ -442,6 +502,62 @@ async def test_run_command_without_workspace_mutation_needs_no_verification(
         "ПРОВЕРКА ИЗМЕНЕНИЙ" in str(message.get("content", ""))
         for message in session.messages
     )
+
+
+@pytest.mark.asyncio
+async def test_runtime_artifacts_do_not_require_verification(tmp_path) -> None:
+    """A30: прогон, писавший в data/db/logs, не должен требовать pytest."""
+
+    class _RuntimeRegistry(_Registry):
+        def get(self, name):
+            if name != "run_command":
+                return super().get(name)
+
+            class _Tool:
+                read_only = False
+                needs_approval = staticmethod(lambda args: False)
+
+                async def executor(self, args, ctx):
+                    for rel in (
+                        "data/market_cache/moex_prices.json",
+                        "db/trading.db",
+                        "logs/trading.log",
+                    ):
+                        path = Path(ctx.workspace) / rel
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text("artifact", encoding="utf-8")
+                    return ToolExecutionResult(
+                        "command done",
+                        ToolStatus.SUCCESS_EFFECT_UNKNOWN,
+                        exit_code=0,
+                    )
+
+            return _Tool()
+
+    session = _session(str(tmp_path))
+    client = _Client([("run_command", {"command": "custom-run"}), None])
+    loop = AgentLoop(
+        client=client,
+        registry=_RuntimeRegistry(),
+        session=session,
+        events=_events(),
+    )
+
+    result = await loop.run("запусти прогон")
+
+    assert result.completed
+    assert result.verification_required is False
+    assert session.task_state == {}
+    assert set(result.changed_paths) == {
+        "data/market_cache/moex_prices.json",
+        "db/trading.db",
+        "logs/trading.log",
+    }
+    assert not any(
+        "ПРОВЕРКА ИЗМЕНЕНИЙ" in str(message.get("content", ""))
+        for message in session.messages
+    )
+    assert "задача завершена" in summarize_result(result)
 
 
 @pytest.mark.asyncio

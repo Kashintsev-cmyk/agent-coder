@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from agent_coder import __version__
-from agent_coder.agent.loop import AgentLoop, LoopEvents
+from agent_coder.agent.loop import AgentLoop, LoopEvents, summarize_result
 from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
@@ -77,10 +77,11 @@ async def run_once(args: argparse.Namespace, session: Session) -> int:
             events=_events(),
             yolo=args.yolo or session.yolo,
         )
-        await loop.run(args.task)
+        result = await loop.run(args.task)
+        ui.print_task_summary(summarize_result(result), completed=result.completed)
         ui.print_total_usage(session.total_usage, session.request_count)
         session.save()
-        return 0
+        return 0 if result.completed else 1
     finally:
         try:
             await client.close()
@@ -126,8 +127,11 @@ async def run_repl(args: argparse.Namespace, session: Session) -> int:
                 yolo=args.yolo or session.yolo,
             )
             try:
-                await loop.run(
+                result = await loop.run(
                     "продолжи" if continuation else line, continuation=continuation
+                )
+                ui.print_task_summary(
+                    summarize_result(result), completed=result.completed
                 )
             except KeyboardInterrupt:
                 ui.print_info("Прервано.")

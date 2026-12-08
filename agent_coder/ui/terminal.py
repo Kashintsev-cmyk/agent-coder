@@ -80,6 +80,14 @@ def print_success(message: str) -> None:
     console.print(f"[bold green]✓[/bold green] {message}")
 
 
+def print_task_summary(summary: str, *, completed: bool) -> None:
+    """Итог задачи: явный статус завершения, а не тишина."""
+    if completed:
+        console.print(f"\n[bold green]✓[/bold green] [bold]{summary}[/bold]")
+    else:
+        console.print(f"\n[bold yellow]⏸[/bold yellow] [bold]{summary}[/bold]")
+
+
 async def ask_approval(tc: ToolCall) -> bool:
     console.print()
     console.print(

@@ -340,9 +340,9 @@ endpoint'ы RouterAI могут обрабатывать параметр ина
 |---|---|---|
 | `DEFAULT_WORKSPACE` | `~/projects` | Workspace по умолчанию |
 | `AGENT_CODER_AGENTS_MD_MAX_BYTES` | `8192` | Лимит размера `AGENTS.md`, байт |
-| `MAX_ITERATIONS` | `200` | Fallback-лимит |
-| `MAX_ITERATIONS_PLAN` | — | Отдельного лимита в коде нет; fallback к `MAX_ITERATIONS` |
-| `MAX_ITERATIONS_ACT` | — | Отдельного лимита в коде нет; fallback к `MAX_ITERATIONS` |
+| `MAX_ITERATIONS` | `200` | Единый лимит итераций |
+| `MAX_ITERATIONS_PLAN` | — | Устаревший ключ: читается, только если `MAX_ITERATIONS` не задан |
+| `MAX_ITERATIONS_ACT` | — | Устаревший ключ: читается последним fallback'ом после `MAX_ITERATIONS_PLAN` |
 | `MAX_COST_PER_TASK` | `200.0` | Максимальные расходы на одну задачу, ₽ |
 | `MAX_COST_PER_SESSION` | `300.0` | Максимальные расходы на сессию, ₽ |
 | `LOG_LEVEL` | `INFO` | Зарезервировано |
@@ -372,6 +372,7 @@ endpoint'ы RouterAI могут обрабатывать параметр ина
 | `CACHE_GUARD_STREAK` | `2` | Защита кеша: стоп после N плохих запросов подряд |
 | `SESSIONS_DIR` | `<base>/sessions` | Каталог сессий (state, история, медиа) |
 | `WORK_STATE_DEDUP` | `1` | Дедуп findings по «файл:строка» в work-state (0 — выкл) |
+| `VERIFICATION_EXCLUDE_PATHS` | пусто | Пути через запятую, не требующие проверки изменений, даже если это код (escape hatch для генераторов) |
 
 ## Telegram-бот
 
@@ -475,8 +476,8 @@ CI (GitHub Actions) запускает Ruff lint/format, mypy, Bandit, pip-audit
 - Агент работает только через RouterAI; других провайдеров нет.
 - `--max-iterations N` переопределяет `MAX_ITERATIONS_*` **только если
   указан явно**. Без флага используются значения из `.env`.
-- `MODEL_FAST` и `LOG_LEVEL` читаются из окружения, но в коде пока
-  не используются — зарезервированы.
+- `LOG_LEVEL` читается из окружения; `MODEL_FAST` в `config.py` отсутствует
+  (зарезервированные имена в документации).
 - Стоимость хранится как `float`. Для UI этого достаточно; для биллинга
   точность не гарантируется (переход на `Decimal` — при появлении задачи).
 - PDF-отчётов нет — только Markdown.

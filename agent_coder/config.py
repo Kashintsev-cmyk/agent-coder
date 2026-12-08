@@ -367,6 +367,16 @@ class Config:
         "off",
     )
 
+    # Escape hatch для гейта проверки изменений: пути/префиксы, которые не
+    # требуют проверки, даже если это код (генераторы, snapshot-фикстуры).
+    # Белый список кода и рантайм-артефактов живёт в agent/verification.py.
+    _verification_exclude_raw: str = os.getenv("VERIFICATION_EXCLUDE_PATHS", "")
+    VERIFICATION_EXCLUDE_PATHS: ClassVar[list[str]] = [
+        part.replace("\\", "/").strip().strip("/").lstrip("./")
+        for part in _verification_exclude_raw.split(",")
+        if part.strip()
+    ]
+
     # Логи
     # Зарезервировано на будущее (не используется в коде)
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")

@@ -197,6 +197,87 @@ async def test_auto_continue_stops_when_wave_has_no_progress(monkeypatch) -> Non
 
 
 @pytest.mark.asyncio
+async def test_completed_task_sends_explicit_summary_without_continue_button(
+    monkeypatch,
+) -> None:
+    """Нормальный финал не должен выдаваться за «лимит итераций» (A31)."""
+    monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
+    monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
+    monkeypatch.setattr(task_handlers.config, "MAX_AUTO_CONTINUE", 0)
+    ended: list[bool] = []
+
+    class _Loop:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def run(self, text, *, images, continuation):
+            return SimpleNamespace(
+                watchdog_triggered=False,
+                provider_error=False,
+                cost_limit_reached=False,
+                no_progress=False,
+                limit_reached=False,
+                completed=True,
+                iterations_used=3,
+                files_changed=True,
+                new_work_state_facts=False,
+                successful_checks=1,
+                changed_paths=("agent_coder/agent/loop.py",),
+                verification_required=True,
+                verification_passed=True,
+                final_text="готово",
+            )
+
+    monkeypatch.setattr(task_handlers, "AgentLoop", _Loop)
+    session = SimpleNamespace(
+        id="session-3",
+        task_state={"id": "task-3"},
+        mode=Mode.ACT,
+        yolo=False,
+        end_task=lambda: ended.append(True),
+        save=lambda: None,
+    )
+    bot = _FakeBot()
+
+    await task_handlers._run_task(bot, 42, session, "исправь код")
+
+    texts = [text for _, text, _ in bot.messages]
+    assert any(text.startswith("✅") for text in texts)
+    assert not any("Лимит итераций" in text for text in texts)
+    assert not any("reply_markup" in kwargs for _, _, kwargs in bot.messages)
+
+
+@pytest.mark.asyncio
+async def test_unexpected_error_closes_task(monkeypatch) -> None:
+    monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
+    monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
+
+    class _Loop:
+        def __init__(self, **kwargs) -> None:
+            pass
+
+        async def run(self, *args, **kwargs):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(task_handlers, "AgentLoop", _Loop)
+    ended: list[bool] = []
+    session = SimpleNamespace(
+        id="session-4",
+        task_state={"id": "task-4"},
+        mode=Mode.ACT,
+        yolo=False,
+        end_task=lambda: ended.append(True),
+        save=lambda: None,
+    )
+    bot = _FakeBot()
+
+    await task_handlers._run_task(bot, 42, session, "request")
+
+    assert ended == [True]
+    assert any("Ошибка" in text for _, text, _ in bot.messages)
+
+
+@pytest.mark.asyncio
 async def test_cancellation_closes_task_and_cleans_running_state(monkeypatch) -> None:
     monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)

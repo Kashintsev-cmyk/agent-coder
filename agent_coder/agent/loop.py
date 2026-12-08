@@ -47,7 +47,6 @@ from agent_coder.tools.registry import (
 
 logger = logging.getLogger(__name__)
 
-
 _PROJECT_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
 
@@ -123,6 +122,46 @@ class LoopResult:
     successful_checks: int = 0  # успешные проверки за этот запуск
     error_message: str = ""  # текст для UI (cost/provider/no_progress)
     task_cost: float = 0.0  # потрачено на задачу (₽), для UI
+    completed: bool = False  # задача закрыта: финальный ответ после проверок
+    final_text: str = ""  # последний текст ассистента (итог задачи)
+    changed_paths: tuple[str, ...] = ()  # изменённые пути за запуск (для итога)
+    verification_required: bool = False  # изменённый код требует проверки
+    verification_passed: bool = False  # требуемая проверка прошла
+
+
+def summarize_result(result: LoopResult, *, limit: int = 3) -> str:
+    """Однострочный итог запуска для UI («что произошло»).
+
+    Пользователь должен видеть завершение задачи явно, а не догадываться по
+    отсутствию сообщений: что изменено, чем проверено, закрыта ли задача.
+    """
+    changed = list(result.changed_paths)
+    if changed:
+        head = ", ".join(changed[:limit])
+        if len(changed) > limit:
+            head += f" (+{len(changed) - limit})"
+        impact = f"изменено файлов: {len(changed)} — {head}"
+    elif result.files_changed:
+        impact = "изменения есть, пути не определены"
+    else:
+        impact = "файлы не изменялись"
+
+    if result.successful_checks:
+        check = f"проверка пройдена ({result.successful_checks})"
+    elif result.verification_required and result.completed:
+        check = "проверка не требовалась"
+    elif result.verification_required:
+        check = "проверка не пройдена"
+    else:
+        check = "проверка не требовалась"
+
+    status = "задача завершена" if result.completed else "задача не завершена"
+    parts = [status, impact, check]
+    if result.new_work_state_facts:
+        parts.append("work_state обновлён")
+    if result.completed and result.iterations_used:
+        parts.append(f"итераций: {result.iterations_used}")
+    return " · ".join(parts)
 
 
 async def _maybe_await(fn, *args) -> None:
@@ -444,6 +483,8 @@ class AgentLoop:
         files_changed_this_run = False
         new_work_state_facts = False
         successful_checks = 0
+        final_text = ""
+        verification_required = False
         verification_passed = bool(task_state.get("verification_passed", False))
         verification_reminder_sent = bool(
             task_state.get("verification_reminder_sent", False)
@@ -867,6 +908,7 @@ class AgentLoop:
                     self.session.save()
                     continue
                 if assistant_msg.content:
+                    final_text = assistant_msg.content
                     await _maybe_await(
                         self.events.on_assistant_text, assistant_msg.content
                     )
@@ -947,6 +989,9 @@ class AgentLoop:
                     ):
                         verification_passed = False
                         verification_reminder_sent = False
+                verification_required = requires_verification(
+                    changed_paths, possible_mutation=possible_mutation
+                )
                 check_succeeded = (
                     _is_verification_call(tc, str(task_state.get("request", task)))
                     and tool_outcome.status
@@ -1156,6 +1201,15 @@ class AgentLoop:
             iterations_used=iteration,
             consecutive_errors=consecutive_errors,
             work_state_updates=work_state_updates,
+            files_changed=files_changed_this_run,
+            new_work_state_facts=new_work_state_facts,
+            successful_checks=successful_checks,
+            task_cost=self.session.total_usage.cost - start_cost,
+            completed=True,
+            final_text=final_text,
+            changed_paths=tuple(sorted(changed_paths)),
+            verification_required=verification_required,
+            verification_passed=verification_passed,
         )
 
     async def _report_nested_usage(self, usage: Usage) -> None:

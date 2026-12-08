@@ -5,19 +5,149 @@ import shlex
 from collections.abc import Iterable
 from pathlib import Path
 
+from agent_coder.config import config
 from agent_coder.llm.types import ToolCall
 
-_DOCUMENTATION_SUFFIXES = frozenset({".md", ".rst", ".adoc"})
+# Проверка нужна для кода и конфигурации сборки (A30). Раньше правило было
+# чёрным списком: «всё, кроме документации, требует проверки» — из-за этого
+# прогон задачи, который писал в data/, db/ или logs/, требовал pytest от
+# торговых артефактов (moex_prices.json, trading.db, trading.log).
+_CODE_SUFFIXES = frozenset(
+    {
+        ".py",
+        ".pyi",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".go",
+        ".rs",
+        ".java",
+        ".kt",
+        ".kts",
+        ".c",
+        ".h",
+        ".cc",
+        ".cpp",
+        ".hpp",
+        ".cs",
+        ".rb",
+        ".php",
+        ".sql",
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".html",
+        ".css",
+        ".scss",
+        ".sass",
+        ".vue",
+        ".svelte",
+        ".proto",
+        ".tf",
+    }
+)
+# Конфигурации сборки/линта/CI: их поломка ломает проверку сама по себе.
+_CONFIG_SUFFIXES = frozenset({".toml", ".cfg", ".ini", ".yml", ".yaml"})
+_CONFIG_NAMES = frozenset(
+    {
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "tox.ini",
+        "pytest.ini",
+        "mypy.ini",
+        ".flake8",
+        "makefile",
+        "dockerfile",
+        "package.json",
+        "tsconfig.json",
+        "requirements.in",
+        "requirements.txt",
+        "requirements-dev.in",
+        "requirements-dev.txt",
+        "uv.lock",
+        "poetry.lock",
+        "pipfile",
+    }
+)
+# Рантайм-артефакты: данные, БД, логи, кеши, сборка. Их изменение — следствие
+# работы, а не правка кода; целевой проверки для них не существует.
+_RUNTIME_DIRS = frozenset(
+    {
+        "data",
+        "db",
+        "database",
+        "logs",
+        "log",
+        "tmp",
+        "temp",
+        "var",
+        "sessions",
+        "media",
+        "uploads",
+        "cache",
+        "caches",
+        "dist",
+        "build",
+        "htmlcov",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+    }
+)
+_RUNTIME_SUFFIXES = frozenset(
+    {".log", ".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".pyc", ".pid"}
+)
+
+
+def _normalized(path: str) -> str:
+    return path.replace("\\", "/").strip().lstrip("./")
+
+
+def _is_excluded(normalized: str) -> bool:
+    """Путь исключён явной настройкой VERIFICATION_EXCLUDE_PATHS."""
+    prefixes = config.VERIFICATION_EXCLUDE_PATHS
+    return any(
+        normalized == prefix or normalized.startswith(prefix + "/")
+        for prefix in prefixes
+    )
+
+
+def needs_verification(path: str) -> bool:
+    """Требует ли проверки один изменённый путь.
+
+    Правило белого списка: код и конфигурация сборки — да; документы,
+    данные, БД, логи, кеши и артефакты сборки — нет. Escape hatch для
+    генераторов, пишущих в код, — VERIFICATION_EXCLUDE_PATHS.
+    """
+    normalized = _normalized(path)
+    if not normalized or _is_excluded(normalized):
+        return False
+    parts = [part for part in normalized.split("/") if part]
+    name = parts[-1]
+    if name.lower() in _CONFIG_NAMES:
+        return True
+    suffix = Path(name).suffix.lower()
+    if suffix in _RUNTIME_SUFFIXES:
+        return False
+    if any(part.lower() in _RUNTIME_DIRS for part in parts[:-1]):
+        return False
+    return suffix in _CODE_SUFFIXES or suffix in _CONFIG_SUFFIXES
 
 
 VERIFICATION_POLICY_PROMPT = """## Проверка изменений
 
-Проверка требуется при изменении кода или когда мутация workspace неясна. Если
-изменена только документация, не запускай тесты/линтер автоматически. Для кода
-выбери одну целевую проверку по затронутому поведению; широкий `run_checks` и
-`check_project_standard` используй только если этого требует scope или пользователь.
-Не заявляй, что изменения проверены, если подходящая проверка не прошла или не
-запускалась."""
+Проверка требуется при изменении кода или конфигурации сборки и когда мутация
+workspace неясна. Если изменены только документация, данные, БД, логи или другие
+артефакты выполнения (data/, db/, logs/, *.json-выгрузки), не запускай тесты и
+линтер автоматически. Для кода выбери одну целевую проверку по затронутому
+поведению; широкий `run_checks` и `check_project_standard` используй только если
+этого требует scope или пользователь. Не заявляй, что изменения проверены, если
+подходящая проверка не прошла или не запускалась."""
 
 
 def requires_verification(
@@ -26,12 +156,7 @@ def requires_verification(
     """Require a completion check for code changes or an unknown mutation."""
     if possible_mutation:
         return True
-    paths = tuple(changed_paths)
-    if not paths:
-        return False
-    return any(
-        Path(path).suffix.lower() not in _DOCUMENTATION_SUFFIXES for path in paths
-    )
+    return any(needs_verification(path) for path in changed_paths)
 
 
 def is_verification_command(command: str) -> bool:

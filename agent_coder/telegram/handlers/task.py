@@ -15,6 +15,7 @@ from aiogram import Bot, F
 from aiogram.types import CallbackQuery, Message
 
 from agent_coder.agent.loop import AgentLoop
+from agent_coder.agent.loop import summarize_result as loop_result_summary
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
@@ -523,10 +524,26 @@ async def _run_task(
             if result.cost_limit_reached or result.no_progress:
                 return
 
-            # Задача завершена нормально
+            # Задача завершена в этой волне — показываем итог явно.
+            # Проверяем раньше limit_reached: end_task() уже очистил
+            # task_state, кнопка «Продолжить» была бы мёртвой.
+            if getattr(result, "completed", False):
+                try:
+                    await bot.send_message(
+                        chat_id,
+                        f"✅ {loop_result_summary(result)}",
+                        parse_mode="HTML",
+                    )
+                except Exception as e:
+                    logger.warning("completion summary failed: %s", e)
+                return
 
-            # В ACT продолжаем автоматически только если эта волна дала
-            # наблюдаемый результат; лимит сам по себе прогрессом не является.
+            if not getattr(result, "limit_reached", False):
+                # Неизвестный исход без флагов — не выдаём его за успех.
+                return
+
+            # Лимит итераций: продолжаем автоматически только если эта волна
+            # дала наблюдаемый результат; лимит сам по себе прогрессом не является.
             has_progress = (
                 bool(getattr(result, "files_changed", False))
                 or bool(getattr(result, "new_work_state_facts", False))
@@ -577,6 +594,11 @@ async def _run_task(
         raise
     except Exception as e:
         logger.exception("task failed")
+        # Задача не должна оставаться «активной» после падения: иначе кнопка
+        # «Продолжить» вводит в заблуждение и продолжает мёртвый task_state.
+        with suppress(Exception):
+            session.end_task()
+            session.save()
         with suppress(Exception):
             await bot.send_message(chat_id, f"❌ Ошибка: {e}")
     finally:
