@@ -124,7 +124,14 @@ async def test_context_snapshot_is_persisted_and_requests_grow_by_append(tmp_pat
     """Снимок контекста сохраняется один раз; следующий запрос продолжает префикс."""
     client = _RecordingClient()
     session = _session(tmp_path)
-    session.work_state = {"findings": ["факт из цикла"]}
+    session.work_state = {
+        "user_requests": ["исходный запрос"],
+        "findings": ["факт из цикла"],
+        "done": ["готовый пункт"],
+        "todo": ["следующий шаг"],
+        "open_questions": ["открытый вопрос"],
+    }
+    session.read_paths = {"src/one.py": "module digest"}
     loop = _loop(session, client)
 
     await loop.run("прочитай a.py")
@@ -135,6 +142,13 @@ async def test_context_snapshot_is_persisted_and_requests_grow_by_append(tmp_pat
     assert isinstance(content, str)
     assert "[WORK_STATE]" in content
     assert "факт из цикла" in content
+    assert "исходный запрос" in content
+    assert "готовый пункт" in content
+    assert "следующий шаг" in content
+    assert "открытый вопрос" in content
+    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ]" in content
+    assert "src/one.py" in content
+    assert "module digest" in content
     assert client.sent[1][: len(client.sent[0])] == client.sent[0]
     assert session.messages[1] == snapshot
 

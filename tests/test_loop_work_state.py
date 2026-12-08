@@ -56,7 +56,7 @@ def test_work_state_handle_shares_live_dict() -> None:
 
 
 def test_refresh_system_prompt_excludes_work_state() -> None:
-    """System стабилен: work_state в него не попадает, он в хвосте запроса."""
+    """Work state не попадает в system prompt и не добавляется при сборке запроса."""
     s = _session()
     s.work_state = {"findings": ["src/x.py"], "todo": ["fix y"]}
     loop = _loop(s)
@@ -65,11 +65,7 @@ def test_refresh_system_prompt_excludes_work_state() -> None:
     assert system["role"] == "system"
     assert "[WORK_STATE]" not in system["content"]
     assert "src/x.py" not in system["content"]
-    tail = loop._request_messages()[-1]
-    assert tail["role"] == "user"
-    assert "[WORK_STATE]" in tail["content"]
-    assert "src/x.py" in tail["content"]
-    assert "fix y" in tail["content"]
+    assert loop._request_messages() == s.messages
 
 
 def test_refresh_system_prompt_empty_state_no_block() -> None:
@@ -81,7 +77,7 @@ def test_refresh_system_prompt_empty_state_no_block() -> None:
 
 
 def test_refresh_updates_existing_system_message() -> None:
-    """Повторный refresh не дублирует system; волатильное меняется только в хвосте."""
+    """Повторный refresh не дублирует system и не меняет историю запроса."""
     s = _session()
     loop = _loop(s)
     loop._refresh_system_prompt()
@@ -91,41 +87,7 @@ def test_refresh_updates_existing_system_message() -> None:
     loop._refresh_system_prompt()
     assert len(s.messages) == n_before  # не добавилось второе system
     assert s.messages[0]["content"] == system_before  # стабильный префикс цел
-    assert "[WORK_STATE]" in loop._request_messages()[-1]["content"]
-    assert "[WORK_STATE]" not in s.messages[-1].get("content", "")
-
-
-def test_request_payload_contains_all_work_state_fields() -> None:
-    for mode in (Mode.PLAN, Mode.ACT):
-        session = Session(
-            id=f"test-{mode.value}",
-            workspace="/tmp",
-            model="m",
-            mode=mode,
-        )
-        session.work_state = {
-            "user_requests": ["request"],
-            "findings": ["finding"],
-            "done": ["completed"],
-            "todo": ["next"],
-            "open_questions": ["question"],
-        }
-        session.read_paths = {"src/one.py": "module digest"}
-        loop = _loop(session)
-        loop._refresh_system_prompt()
-        stable_prompt = session.messages[0]["content"]
-
-        payload = loop._request_messages()
-        dynamic_tail = payload[-1]["content"]
-        assert payload[-1]["role"] == "user"
-        assert "[ПРОЧИТАННЫЕ ФАЙЛЫ]" in dynamic_tail
-        assert "finding" in dynamic_tail
-        assert "completed" in dynamic_tail
-
-        session.work_state["findings"] = ["updated finding"]
-        loop._refresh_system_prompt()
-        assert session.messages[0]["content"] == stable_prompt
-        assert "updated finding" in loop._request_messages()[-1]["content"]
+    assert loop._request_messages() == s.messages
 
 
 # --- B9.1: reminder + post-audit guard ---------------------------------
