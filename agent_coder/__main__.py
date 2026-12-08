@@ -218,32 +218,31 @@ async def _handle_slash(line: str, session: Session) -> bool:
     return False
 
 
+CLI_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("/plan, /act", "устаревшие алиасы; PLAN — единственный режим"),
+    ("/session", "текущая сессия"),
+    ("/sessions", "список всех сессий"),
+    ("/title <text>", "задать заголовок"),
+    ("/switch <id>", "переключиться на сессию"),
+    ("/clear", "очистить историю"),
+    ("/cost", "стоимость сессии"),
+    ("/model", "выбрать модель"),
+    ("/tier [default|flex|priority]", "тариф сессии"),
+    ("/continue", "продолжить незавершённую задачу"),
+    ("/reasoning", "уровень рассуждений"),
+    ("/yolo [on|off]", "без подтверждений опасных операций"),
+    ("/history", "последние сообщения"),
+    ("/help", "справка"),
+    ("/exit, /quit, /q", "выход"),
+)
+
+
 def _print_help() -> None:
-    ui.print_info(
-        "Режим:\n"
-        "  PLAN — единый режим исследования и правок\n"
-        "  /plan и /act — устаревшие команды-алиасы для PLAN\n"
-        "\n"
-        "Сессия:\n"
-        "  /session       — текущая сессия\n"
-        "  /sessions      — список всех сессий\n"
-        "  /title <text>  — задать заголовок\n"
-        "  /switch <id>   — переключиться на сессию\n"
-        "  /clear         — очистить историю\n"
-        "  /cost          — стоимость сессии\n"
-        "\n"
-        "Настройки:\n"
-        "  /model         — выбрать модель\n"
-        "  /tier [default|flex|priority] — тариф сессии\n"
-        "  /continue      — продолжить незавершённую задачу\n"
-        "  /reasoning     — уровень рассуждений\n"
-        "  /yolo [on|off] — без подтверждений опасных операций\n"
-        "\n"
-        "Прочее:\n"
-        "  /history       — последние сообщения\n"
-        "  /help          — справка\n"
-        "  /exit          — выход"
-    )
+    lines = ["PLAN — единый режим исследования и правок", ""]
+    width = max(len(name) for name, _ in CLI_COMMANDS)
+    for name, desc in CLI_COMMANDS:
+        lines.append(f"  {name:<{width}} — {desc}")
+    ui.print_info("\n".join(lines))
 
 
 def _print_history(session: Session) -> None:
