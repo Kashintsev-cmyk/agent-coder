@@ -5,6 +5,7 @@
 `plan/act`) и `/continue` (обрабатывается вне _handle_slash) исключаются
 из сравнения — они не отдельные команды.
 """
+
 from __future__ import annotations
 
 import re
@@ -39,7 +40,7 @@ def _handled_commands() -> set[str]:
     names: set[str] = set()
     for m2 in re.finditer(r'cmd == "([^"]+)"', body):
         names.add(m2.group(1))
-    for m2 in re.finditer(r'cmd in \(([^)]+)\)', body):
+    for m2 in re.finditer(r"cmd in \(([^)]+)\)", body):
         for tok in re.findall(r'"([^"]+)"', m2.group(1)):
             names.add(tok)
     return names - _ALIASES - _SPECIAL
