@@ -635,9 +635,11 @@ def feature_badges(m: ModelInfo | None) -> str:
     return "".join(parts)
 
 
+# Градации reasoning, известные API. "minimal" в списке НЕТ: живой probe
+# 2026-11-22 показал HTTP 400 у gpt-6-luna ("minimal" не поддержан
+# GPT-5.1-семейством) — предлагать уровень, который ломает запрос, нельзя.
 REASONING_LEVELS = [
     "none",
-    "minimal",
     "low",
     "medium",
     "high",
@@ -645,9 +647,20 @@ REASONING_LEVELS = [
     "max",
     "ultra",
 ]
-DEFAULT_REASONING = "medium"
 
-# Модели, где reasoning_effort="none" проверен прямым запросом к RouterAI.
+# Политика по умолчанию: reasoning ВЫКЛЮЧЕН. Провайдер не должен сам
+# выбирать уровень рассуждений — это прямая статья расходов (замер
+# 2026-11-22: DeepSeek flash без параметров тратил 18 reasoning-токенов,
+# с effort=none — 0, стоимость падала в 5 раз). Включает только
+# пользователь через /reasoning или меню сессии.
+DEFAULT_REASONING = "none"
+
+# Модели, где reasoning_effort="none" проверен прямым запросом к RouterAI
+# и реально выключает рассуждения. Источник: probe 2026-11-22
+# (scripts/reasoning_probe.py).
+#   deepseek/deepseek-v4.1-flash-1017 — 18 → 0 reasoning-токенов;
+#   deepseek/deepseek-v4-pro-0813    — тот же upstream-класс;
+#   openai/gpt-6-luna                — 13 → 0 reasoning-токенов.
 # Это best effort: другой endpoint той же модели может повести себя иначе.
 REASONING_NONE_MODELS = frozenset(
     {
@@ -657,14 +670,32 @@ REASONING_NONE_MODELS = frozenset(
     }
 )
 
+# Модели, которые НЕ принимают "none" и отвечают 400. Для них «выключено»
+# выражается отсутствием параметра: reasoning остаётся на дефолте
+# провайдера. Probe 2026-11-22, точный ответ API:
+#   Invalid value for reasoning_effort on model "anthropic/claude-haiku-5.5":
+#   "none". Supported values are: low, medium, high, xhigh, max.
+REASONING_NO_NONE_MODELS = frozenset(
+    {
+        "anthropic/claude-haiku-5.5",
+    }
+)
+
 
 def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
-    """Уровни reasoning, разрешённые для модели в UI."""
+    """Уровни reasoning, разрешённые для модели в UI.
+
+    "none" показывается только там, где он проверен и принимается.
+    Модели из REASONING_NO_NONE_MODELS получают список без "none":
+    отправить им "none" нельзя (400), «выключено» = не отправлять параметр.
+    """
+    levels = list(REASONING_LEVELS)
+    if model_id in REASONING_NO_NONE_MODELS:
+        levels = [level for level in levels if level != "none"]
     if supports_effort:
-        levels = [level for level in REASONING_LEVELS if level != "none"]
-        if model_id in REASONING_NONE_MODELS:
-            return REASONING_LEVELS.copy()
         return levels
+    # Каталог не подтверждает поддержку effort, но "none" проверен пробой —
+    # оставляем единственный рабочий уровень.
     if model_id in REASONING_NONE_MODELS:
         return ["none"]
     return []

@@ -8,6 +8,8 @@ from agent_coder.config import config
 from agent_coder.model_catalog import catalog
 from agent_coder.models import (
     CAPABILITIES,
+    DEFAULT_REASONING,
+    REASONING_LEVELS,
     ModelInfo,
     _make_placeholder,
     capabilities,
@@ -163,10 +165,31 @@ def test_supports_delegates_to_catalog(monkeypatch):
 
 
 def test_reasoning_levels_only_include_none_for_probed_models():
+    # "none" реально выключает reasoning — проверено пробой (18 → 0 токенов).
     assert "none" in reasoning_levels_for("deepseek/deepseek-v4.1-flash-1017", True)
     assert reasoning_levels_for("openai/gpt-6-luna", False) == ["none"]
-    assert "none" not in reasoning_levels_for("z-ai/glm-5.3-flash", True)
+    # Модель без подтверждённой поддержки effort и без пробы — уровень не предлагаем.
+    assert reasoning_levels_for("z-ai/glm-5.3-flash", False) == []
     assert reasoning_levels_for("unknown/model", False) == []
+
+
+def test_none_hidden_for_models_that_reject_it():
+    # Haiku 5.5 отвечает 400 на "none": supported values — low..max.
+    levels = reasoning_levels_for("anthropic/claude-haiku-5.5", True)
+    assert "none" not in levels
+    assert levels  # остальные уровни остаются доступны пользователю
+
+
+def test_minimal_not_offered_anywhere():
+    # "minimal" даёт 400 у gpt-6-luna (GPT-5.1-семейство) — не предлагаем.
+    assert "minimal" not in REASONING_LEVELS
+    for model_id in ("deepseek/deepseek-v4.1-flash-1017", "openai/gpt-6-luna"):
+        assert "minimal" not in reasoning_levels_for(model_id, True)
+
+
+def test_default_reasoning_is_disabled():
+    # Политика: все настройки выключены по умолчанию, выбор — за пользователем.
+    assert DEFAULT_REASONING == "none"
 
 
 # --- feature_badges ---

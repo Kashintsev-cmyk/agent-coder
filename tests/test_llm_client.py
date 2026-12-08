@@ -297,19 +297,19 @@ def test_temperature_zero_is_passed():
 
 def test_reasoning_effort_medium():
     kw = _build_request_kwargs("m", [], reasoning_effort="medium")
-    assert kw["reasoning_effort"] == "medium"
+    assert kw["extra_body"]["reasoning"] == {"effort": "medium"}
 
 
 def test_reasoning_effort_none_passed():
     kw = _build_request_kwargs(
         "deepseek/deepseek-v4.1-flash-1017", [], reasoning_effort="none"
     )
-    assert kw["reasoning_effort"] == "none"
+    assert kw["extra_body"]["reasoning"] == {"effort": "none"}
 
 
 def test_reasoning_effort_empty_skipped():
     kw = _build_request_kwargs("m", [], reasoning_effort="")
-    assert "reasoning_effort" not in kw
+    assert "reasoning" not in kw.get("extra_body", {})
 
 
 def test_web_search_on(monkeypatch):
@@ -355,7 +355,7 @@ def test_all_options_together():
     assert kw["tools"] == [{"type": "function"}]
     assert kw["tool_choice"] == "required"
     assert kw["temperature"] == 0.2
-    assert kw["reasoning_effort"] == "high"
+    assert kw["extra_body"]["reasoning"] == {"effort": "high"}
     assert kw["extra_body"]["plugins"][0]["id"] == "web"
 
 
@@ -392,7 +392,7 @@ def test_all_with_service_tier():
         web_search=True,
         service_tier="flex",
     )
-    assert kw["reasoning_effort"] == "medium"
+    assert kw["extra_body"]["reasoning"] == {"effort": "medium"}
     assert kw["extra_body"]["plugins"][0]["id"] == "web"
     assert kw["service_tier"] == "flex"
 

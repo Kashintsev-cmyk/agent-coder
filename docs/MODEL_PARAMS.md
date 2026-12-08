@@ -1,0 +1,147 @@
+# Параметры моделей: настройки, факты и порядок сверки
+
+Справочник по тому, **какие параметры уходят провайдеру**, **что из них
+реально работает** и **как это перепроверить**. Нужен, чтобы не гадать при
+добавлении модели и не ломать стоимость незаметно.
+
+Сверено живыми probe 2026-11-22 (`scripts/reasoning_probe.py`).
+Официальные доки — вторичный источник: RouterAI их частично не соблюдает
+(см. §4).
+
+## 1. Политика по умолчанию: всё выключено
+
+**Принцип:** провайдер не выбирает за нас параметры. Любой параметр, влияющий
+на поведение или стоимость, по умолчанию **не отправляется или отправляется
+как «выключено»**. Управление — за пользователем (`/reasoning`, меню сессии,
+`/verbosity`).
+
+Почему: незаданный `reasoning_effort` у DeepSeek включал рассуждения сам —
+18 reasoning-токенов на тривиальном запросе. `effort=none` гасит их в 0 и
+снижает стоимость **в 5 раз** (0.002250 → 0.000429 ₽).
+
+Константы в `agent_coder/models.py`:
+
+| Константа | Значение | Смысл |
+|---|---|---|
+| `DEFAULT_REASONING` | `"none"` | reasoning выключен по умолчанию |
+| `REASONING_LEVELS` | none, low, medium, high, xhigh, max, ultra | **без `minimal`** — см. §3 |
+| `REASONING_NONE_MODELS` | deepseek-flash-1017, deepseek-pro-0813, gpt-6-luna | где `none` проверен и работает |
+| `REASONING_NO_NONE_MODELS` | claude-haiku-5.5 | где `none` даёт 400 |
+
+## 2. Форма запроса
+
+Отправляется **unified-объект** `reasoning` через `extra_body`:
+
+```python
+extra_body = {"reasoning": {"effort": "none"}}
+```
+
+Так рекомендует OpenRouter (RouterAI совместим по контракту), и probe
+подтвердил: RouterAI транслирует `reasoning.effort` → `reasoning_effort`
+у всех трёх проверенных провайдеров (DeepSeek, Anthropic, OpenAI).
+
+Top-level `reasoning_effort` больше не используется.
+
+## 3. Матрица параметров по моделям
+
+Замеры probe 2026-11-22. `reasoning_tokens` — из usage ответа.
+
+| Модель | `none` | `minimal` | Уровни, что реально включают | `verbosity` |
+|---|---|---|---|---|
+| `deepseek/deepseek-v4.1-flash-1017` | ✅ 18→0 | принят, без эффекта | `low`/`high` ≈ шум (18–25) | `high` влияет нестабильно |
+| `deepseek/deepseek-v4-pro-0813` | ✅ (тот же класс) | — | не проверялось | не проверялось |
+| `openai/gpt-6-luna` | ✅ 13→0 | ❌ **400** | medium/high (13→15) | не влияет (13–14) |
+| `anthropic/claude-haiku-5.5` | ❌ **400** | ❌ не входит в список API | только `high` (output 3→20) | не влияет вообще |
+
+Точный ответ API по Haiku:
+```
+Invalid value for reasoning_effort on model "anthropic/claude-haiku-5.5": "none".
+Supported values are: low, medium, high, xhigh, max
+```
+
+**Следствие:** «выключено» для Haiku выражается **отсутствием параметра**
+(reasoning остаётся на дефолте провайдера — по пробе это output 3 токена,
+фактически выключено).
+
+## 4. Ловушки
+
+### Anthropic `thinking` через RouterAI не работает
+
+Официальная дока Anthropic говорит, что reasoning включается так:
+```json
+"thinking": {"type": "enabled", "budget_tokens": 4096}
+```
+Probe 2026-11-22: RouterAI принимает эту форму с HTTP 200, но **эффекта
+ноль** — output 3 токена при `budget_tokens` 1024 и 4096, как и при
+`disabled`. Работает только `reasoning.effort` → `reasoning_effort`.
+
+### DeepSeek не документирует `reasoning_effort`
+
+В официальном API DeepSeek такого параметра нет: режим выбирается **именем
+модели** (`deepseek-reasoner` vs `deepseek-chat`). Наш `effort` уходит через
+прокси-слой RouterAI, поэтому поведение не гарантировано контрактом
+провайдера. Значения `low`/`medium`/`high` для DeepSeek — не документированная
+им градация, а трансляция.
+
+### `exclude` скрывает рассуждения, но не экономит
+
+`reasoning: {"effort": "high", "exclude": true}` у Haiku убирает reasoning
+из ответа (len 83 → 0), но `output_tokens` и `cost` **те же** (20,
+0.001407 ₽). Это косметика вывода, а не рычаг стоимости. У DeepSeek
+`exclude` не работает вовсе.
+
+### `minimal` — дырявый уровень
+
+GPT-5.1-семейство (и `gpt-6-luna` с ним) отвечает **400** на `minimal`.
+Поэтому уровень убран из `REASONING_LEVELS` целиком: предлагать в UI
+значение, которое ломает запрос, нельзя.
+
+## 5. Как перепроверить
+
+Все данные получены `scripts/reasoning_probe.py` — он гоняет **боевой**
+`_build_request_kwargs` и `LLMClient`, а не копию логики.
+
+```bash
+# все модели и все кейсы (реальные платные запросы)
+.venv/bin/python scripts/reasoning_probe.py
+
+# одна модель
+.venv/bin/python scripts/reasoning_probe.py --models anthropic/claude-haiku-5.5
+```
+
+Скрипт проверяет два набора кейсов:
+
+- `CASES` — наши параметры (`reasoning_effort`, `verbosity`, `temperature`,
+  `max_tokens`) через боевую сборку kwargs;
+- `FORM_CASES` — сырые формы (`reasoning`, `thinking`, `include_reasoning`)
+  через `extra_body` напрямую.
+
+Метрики: `reasoning_tokens`, `output_tokens`, `input_tokens`, `cost`,
+длина и начало текста рассуждений.
+
+### Важно при интерпретации
+
+Рассуждения **недетерминированы**: один и тот же кейс в двух прогонах дал
+18 и 25 reasoning-токенов. Разброс сопоставим с разницей между уровнями
+effort. Устойчив только бинарный эффект (`none` → 0). Для утверждений
+о градации нужно 5–10 повторов на кейс.
+
+## 6. Порядок сверки при добавлении модели
+
+1. Добавить профиль в `agent_coder/llm/profiles.py` (пустой `{}` = sampling
+   не отправляется).
+2. Добавить ID в `agent_coder/config.py` (`CURATED_MODEL_IDS`).
+3. Прогнать `scripts/reasoning_probe.py --models <id>`.
+4. По результату:
+   - `none` работает → добавить в `REASONING_NONE_MODELS`;
+   - `none` даёт 400 → добавить в `REASONING_NO_NONE_MODELS`;
+   - какие уровни реально включают reasoning → зафиксировать здесь в §3.
+5. Обновить тесты в `tests/test_models.py` и `tests/test_model_profiles.py`.
+
+## 7. Замеры и даты
+
+| Дата | Что проверено | Итог |
+|---|---|---|
+| 2026-11-21 | `/models` vs `/models/{id}/endpoints` | агрегат врёт: `reasoning_effort` 0/5 у Haiku |
+| 2026-11-22 | 3 модели × 10 кейсов через боевой клиент | `none` гасит reasoning у DeepSeek/Luna, 400 у Haiku |
+| 2026-11-22 | unified `reasoning`, `thinking`, `include_reasoning` | RouterAI транслирует `reasoning.effort`; `thinking` игнорируется |

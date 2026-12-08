@@ -43,7 +43,9 @@ def test_good_request_resets_streak() -> None:
     assert g.observe(110_000, 0, 110_000) is False  # плохой
     assert g.observe(111_000, 110_000, 1_000) is False  # восстановился
     assert g.bad_run == 0
-    assert g.observe(112_000, 0, 10_000) is False  # обычный промах: серия началась заново
+    assert (
+        g.observe(112_000, 0, 10_000) is False
+    )  # обычный промах: серия началась заново
 
 
 def test_provider_without_cache_is_not_tripped() -> None:
@@ -175,6 +177,32 @@ async def test_loop_disabled_guard_does_not_stop(monkeypatch) -> None:
         res = await loop.run(f"задача {i}")
         assert not res.cache_guard_tripped
     assert client.calls == 3
+
+
+def test_low_hit_run_tracks_uncached_history() -> None:
+    """Кеш читается, но только system: серию видно, сессию не останавливаем.
+
+    Эталон — сессия a3067c91: input 50-70k, cache_read стабильно ~7350
+    (один system prompt). Критерий `bad` такое не ловит (read не падает),
+    поэтому нужен отдельный счётчик.
+    """
+    g = _guard()
+    for _ in range(5):
+        # Прогрев: предыдущий запрос тоже читал только префикс.
+        assert g.observe(60_000, 7_350, 52_650) is False
+    assert g.low_hit_run == 5
+    assert g.bad_run == 0
+
+
+def test_low_hit_run_resets_when_cache_works() -> None:
+    g = _guard()
+    for _ in range(3):
+        g.observe(60_000, 7_350, 52_650)
+    assert g.low_hit_run == 3
+
+    # История начала кешироваться — серия обнулилась.
+    assert g.observe(62_000, 55_000, 7_000) is False
+    assert g.low_hit_run == 0
 
 
 def test_stops_immediately_on_catastrophic_cache_reset() -> None:

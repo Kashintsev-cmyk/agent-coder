@@ -65,21 +65,26 @@ class TestHaiku5_5:
         assert "top_p" not in kwargs
         assert "top_k" not in kwargs
 
-    def test_reasoning_effort_gated_by_capability(self) -> None:
-        # 2026-11-21: /endpoints показал reasoning_effort 0/5 у haiku, хотя
-        # агрегат /models его обещает. Параметр не отправляем — иначе UI
-        # показывал бы уровень reasoning, который провайдер игнорирует.
+    def test_explicit_reasoning_effort_sent_despite_capability(self) -> None:
+        # supported_parameters у RouterAI неполны: явный выбор пользователя
+        # передаём, даже если /endpoints показывает reasoning_effort 0/5.
         kwargs = _build_request_kwargs(
             "anthropic/claude-haiku-5.5", MSG, reasoning_effort="medium"
         )
-        assert "reasoning_effort" not in kwargs
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "medium"}
 
-    def test_reasoning_effort_none_omitted(self) -> None:
-        # verify.py передаёт session.reasoning_effort; при "none" — не уходит.
+    def test_explicit_none_not_sent_for_model_that_rejects_it(self) -> None:
+        # Haiku 5.5 отвечает 400 на "none" (supported values: low..max).
+        # «Выключено» для неё = параметр не отправляем.
         kwargs = _build_request_kwargs(
             "anthropic/claude-haiku-5.5", MSG, reasoning_effort="none"
         )
-        assert "reasoning_effort" not in kwargs
+        assert "reasoning" not in kwargs.get("extra_body", {})
+
+    def test_no_effort_and_no_baseline_omits_key(self) -> None:
+        # Пустой профиль: незаданный effort оставляем дефолту провайдера.
+        kwargs = _build_request_kwargs("anthropic/claude-haiku-5.5", MSG)
+        assert "reasoning" not in kwargs.get("extra_body", {})
 
 
 class TestDeepSeekV4_1Flash:
@@ -91,44 +96,61 @@ class TestDeepSeekV4_1Flash:
         assert "top_p" not in profile
         assert "top_k" not in profile
 
-    def test_baseline_reasoning_effort_applied(self) -> None:
-        kwargs = _build_request_kwargs("deepseek/deepseek-v4.1-flash", MSG)
-        assert kwargs["reasoning_effort"] == "high"
+    def test_no_baseline_reasoning_effort(self) -> None:
+        # Незаданный effort оставляем дефолту провайдера: свой "high" не навязываем.
+        for model_id in (
+            "deepseek/deepseek-v4.1-flash",
+            "deepseek/deepseek-v4.1-flash-1017",
+        ):
+            assert "reasoning_effort" not in MODEL_PROFILES[model_id]
+            kwargs = _build_request_kwargs(model_id, MSG)
+            assert "reasoning" not in kwargs.get("extra_body", {})
 
-    def test_explicit_reasoning_overrides_profile(self) -> None:
+    def test_explicit_reasoning_sent(self) -> None:
         kwargs = _build_request_kwargs(
             "deepseek/deepseek-v4.1-flash", MSG, reasoning_effort="low"
         )
-        assert kwargs["reasoning_effort"] == "low"
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "low"}
 
-    def test_explicit_none_disables_profile_baseline(self) -> None:
+    def test_explicit_none_sent(self) -> None:
+        # none — рабочий способ выключить reasoning (проверено пробой).
         kwargs = _build_request_kwargs(
             "deepseek/deepseek-v4.1-flash-1017", MSG, reasoning_effort="none"
         )
-        assert kwargs["reasoning_effort"] == "none"
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
 
-    def test_explicit_none_allowed_for_probed_gpt_luna(self) -> None:
+    def test_explicit_effort_sent_when_capability_false(self, monkeypatch) -> None:
+        # Неполные supported_parameters не повод отбрасывать явный выбор.
+        from agent_coder.llm import client as llm_client
+
+        monkeypatch.setattr(llm_client, "_supports", lambda model, cap: False)
+        kwargs = _build_request_kwargs(
+            "deepseek/deepseek-v4.1-flash-1017", MSG, reasoning_effort="medium"
+        )
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "medium"}
+
+    def test_explicit_none_sent_when_capability_missing(self, monkeypatch) -> None:
+        from agent_coder.llm import client as llm_client
+
+        monkeypatch.setattr(llm_client, "_supports", lambda model, cap: None)
+        kwargs = _build_request_kwargs(
+            "zz-ai/unlisted-model", MSG, reasoning_effort="none"
+        )
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
+
+    def test_explicit_effort_sent_for_probed_gpt_luna(self) -> None:
         # Fallback-каталог помечает GPT-6 Luna как не поддерживающую effort,
         # но прямой probe подтвердил none на маршруте OpenAI.
         kwargs = _build_request_kwargs(
             "openai/gpt-6-luna", MSG, reasoning_effort="none"
         )
-        assert kwargs["reasoning_effort"] == "none"
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
 
-    def test_explicit_none_not_forced_for_unprobed_unsupported_model(self) -> None:
-        kwargs = _build_request_kwargs(
-            "anthropic/claude-haiku-5.5", MSG, reasoning_effort="none"
-        )
-        assert "reasoning_effort" not in kwargs
-
-    def test_explicit_none_not_sent_to_other_effort_model(self, monkeypatch) -> None:
-        from agent_coder.llm import client as llm_client
-
-        monkeypatch.setattr(llm_client, "_supports", lambda model, cap: True)
+    def test_explicit_none_sent_to_other_effort_model(self) -> None:
         kwargs = _build_request_kwargs(
             "z-ai/glm-5.3-flash", MSG, reasoning_effort="none"
         )
-        assert "reasoning_effort" not in kwargs
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
 
     def test_explicit_temperature_ignored(self) -> None:
         # loop.py передаёт 0.2 — для thinking mode это игнор, профиль важнее.
@@ -154,14 +176,15 @@ class TestGlm5_3Flash:
         kwargs = _build_request_kwargs("z-ai/glm-5.3-flash", MSG)
         assert kwargs["temperature"] == 1.0
         assert kwargs["top_p"] == 0.95
-        assert kwargs["reasoning_effort"] == "max"
+        # Baseline reasoning убран: выключено по умолчанию, выбор — за пользователем.
+        assert "reasoning" not in kwargs.get("extra_body", {})
 
-    def test_explicit_reasoning_overrides_max(self) -> None:
-        # Пользователь выбрал "medium" — не зажимаем на "max".
+    def test_explicit_reasoning_sent(self) -> None:
+        # Пользователь выбрал "medium" — уходит как есть.
         kwargs = _build_request_kwargs(
             "z-ai/glm-5.3-flash", MSG, reasoning_effort="medium"
         )
-        assert kwargs["reasoning_effort"] == "medium"
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "medium"}
 
 
 class TestMistralNemo:
@@ -185,4 +208,4 @@ class TestUnknownModel:
         kwargs = _build_request_kwargs(
             "some/unknown-model", MSG, reasoning_effort="low"
         )
-        assert kwargs["reasoning_effort"] == "low"
+        assert kwargs["extra_body"]["reasoning"] == {"effort": "low"}

@@ -162,10 +162,19 @@ def _build_request_kwargs(
     Nemo 0.35). Пустой профиль = sampling не отправляем (Claude 4.7+,
     GPT-5/6 отклоняют любое не-дефолтное значение).
 
-    `reasoning_effort` — пользовательский выбор важнее профиля: если
-    задан явно, уходит как есть, включая "none"; если None/"" — берётся
-    baseline из профиля (DeepSeek "high", GLM "max"). "none" отключает
-    профильный baseline на endpoint'ах, которые поддерживают этот параметр.
+    `reasoning_effort` — явный пользовательский выбор пользователя. Политика:
+    по умолчанию reasoning ВЫКЛЮЧЕН (`DEFAULT_REASONING = "none"`), уровни
+    выбирает пользователь через /reasoning или меню сессии. Значение
+    отправляется без фильтрации по каталогу RouterAI: `supported_parameters`
+    описывает опубликованные возможности и может быть неполным.
+
+    Форма запроса — unified-объект `reasoning: {effort: ...}` в extra_body
+    (рекомендация OpenRouter, с которым совместим RouterAI). Probe 2026-11-22
+    подтвердил, что RouterAI транслирует его в reasoning_effort у всех трёх
+    проверенных провайдеров, включая Anthropic.
+
+    Модели из REASONING_NO_NONE_MODELS не принимают "none" (HTTP 400), для
+    них «выключено» = параметр не отправляется.
 
     Для моделей вне реестра (profile is None) — legacy-поведение:
     явный `temperature` уходит как есть.
@@ -192,27 +201,24 @@ def _build_request_kwargs(
         # Модель вне реестра: legacy-поведение.
         kwargs["temperature"] = temperature
 
-    # Гейт по capability модели. /models отдаёт АГРЕГАТ supported_parameters
-    # по всем провайдерам, и он может обещать параметр, которого нет ни у
-    # одного endpoint: `reasoning_effort` заявлен у всех 8 curated-моделей, а
-    # фактически поддерживается у 2 (deepseek) — у haiku/gpt-6*/sonnet/opus
-    # 0/N endpoints. RouterAI такой параметр молча игнорирует (probe
-    # 2026-11-21: HTTP 200 с параметром и без), но отправлять его бессмысленно:
-    # UI показывал бы уровень reasoning, который ни на что не влияет.
+    # Политика: reasoning выключен по умолчанию (DEFAULT_REASONING = "none"),
+    # уровень выбирает пользователь. Форма — unified-объект `reasoning`,
+    # который RouterAI транслирует провайдерам (probe 2026-11-22).
     effort_supported = _supports(model, "reasoning_effort")
-    if reasoning_effort == "none":
-        # none проверен только для перечисленных моделей. Не выводим его
-        # из общей capability: некоторые модели принимают effort, но явно
-        # отвергают значение "none".
-        from agent_coder.models import REASONING_NONE_MODELS
+    effort = reasoning_effort
+    if not effort and profile is not None and effort_supported is not False:
+        # Профильный baseline — только если профиль его задаёт явно.
+        effort = profile.get("reasoning_effort")
 
-        if model in REASONING_NONE_MODELS:
-            kwargs["reasoning_effort"] = "none"
-    elif effort_supported is not False:
-        if reasoning_effort:
-            kwargs["reasoning_effort"] = reasoning_effort
-        elif profile is not None and "reasoning_effort" in profile:
-            kwargs["reasoning_effort"] = profile["reasoning_effort"]
+    if effort:
+        from agent_coder.models import REASONING_NO_NONE_MODELS
+
+        if effort == "none" and model in REASONING_NO_NONE_MODELS:
+            # Модель отвечает 400 на "none" (Haiku 5.5: supported values are
+            # low..max). «Выключено» для неё = параметр не отправляем.
+            pass
+        else:
+            kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": effort}
 
     if web_search:
         # plugins — расширение RouterAI, которого нет в сигнатуре
@@ -229,7 +235,8 @@ def _build_request_kwargs(
         ]
     if service_tier and service_tier not in ("default", ""):
         kwargs["service_tier"] = service_tier
-    if verbosity and _supports(model, "verbosity") is not False:
+    if verbosity:
+        # Явный выбор пользователя передаём даже при неполной endpoint metadata.
         kwargs["verbosity"] = verbosity
     if session_id:
         # Sticky-роутинг RouterAI: один и тот же x-session-id держит запросы

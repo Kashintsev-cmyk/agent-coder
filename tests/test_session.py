@@ -73,7 +73,8 @@ class TestRoundtrip:
 
         data["total_usage"] = asdict(Usage())
         restored = Session.from_dict(data)
-        assert restored.reasoning_effort  # подставлен дефолт
+        # Дефолт подставлен и означает «reasoning выключен».
+        assert restored.reasoning_effort == "none"
 
 
 class TestSaveLoad:
