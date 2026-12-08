@@ -666,6 +666,14 @@ ANTHROPIC_ADAPTIVE_REASONING_MODELS = frozenset(
     }
 )
 
+GPT6_REASONING_MODELS = frozenset(
+    {
+        "openai/gpt-6-luna",
+        "openai/gpt-6.1-terra",
+        "openai/gpt-6.1-sol",
+    }
+)
+
 
 def default_reasoning_for(model_id: str) -> str:
     """Дефолт reasoning для модели; общий дефолт остальных моделей не меняем."""
@@ -675,19 +683,16 @@ def default_reasoning_for(model_id: str) -> str:
 
 
 def default_verbosity_for(model_id: str) -> str:
-    """Краткий ответ по умолчанию для моделей, настроенных в проекте."""
-    if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
-        return "low"
-    if model_id == "openai/gpt-6-luna":
+    """Краткий ответ по умолчанию для Claude 5.5 и GPT-6."""
+    if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS | GPT6_REASONING_MODELS:
         return "low"
     return ""
 
 
 def verbosity_levels_for(model_id: str, supports_verbosity: bool) -> list[str]:
-    """Уровни verbosity в UI с учётом проверенных моделей RouterAI."""
+    """Уровни verbosity в UI для настроенных моделей и по каталогу."""
     if (
-        model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS
-        or model_id == "openai/gpt-6-luna"
+        model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS | GPT6_REASONING_MODELS
         or supports_verbosity
     ):
         return list(VERBOSITY_LEVELS)
@@ -737,9 +742,9 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     # но прямые запросы подтверждают уровни для этих моделей.
     if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS:
         return ["low", "medium", "high", "xhigh", "max"]
-    # GPT-6 Luna: прямые пробы RouterAI подтвердили эти уровни.
-    # `minimal` отвечает 400; `ultra` не проверялся, поэтому не показываем.
-    if model_id == "openai/gpt-6-luna":
+    # Единый набор для GPT-6 Luna/Terra/Sol. `minimal` у Luna отвечает 400;
+    # `ultra` не включаем. Для Terra/Sol используется единый UI без live-пробы.
+    if model_id in GPT6_REASONING_MODELS:
         return ["none", "low", "medium", "high", "xhigh", "max"]
     if supports_effort:
         return levels
