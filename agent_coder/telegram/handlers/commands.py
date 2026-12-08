@@ -27,6 +27,7 @@ from agent_coder.llm.client import LLMClient
 from agent_coder.llm.types import format_cost
 from agent_coder.telegram import keyboards
 from agent_coder.telegram import state as tg_state
+from agent_coder.telegram.commands_registry import render_help_text
 from agent_coder.telegram.renderer import html_escape
 
 from .project_utils import (
@@ -74,35 +75,9 @@ async def cmd_start(message: Message) -> None:
         "AI-агент для работы с кодом на сервере.\n\n"
         "📝 <b>Задача:</b>\n"
         "  Отправь текст, файл (.txt/.md) или фото.\n"
-        "  Сообщение с <code>?</code> в конце — быстрый вопрос без изменений.\n"
-        "\n"
-        "🚀 <b>Основное:</b>\n"
-        "  /projects — список проектов\n"
-        "  /new &lt;name&gt; — создать/открыть проект в <code>~/bots/</code>\n"
-        "  /sessions — все сессии\n"
-        "  /current — текущая сессия\n"
-        "\n"
-        "🐙 <b>GitHub:</b>\n"
-        "  /clone user/repo — клонировать репо\n"
-        "  /ghnew &lt;name&gt; — создать репо на GitHub + push\n"
-        "\n"
-        "⚙️ <b>Настройки сессии:</b>\n"
-        "  /model — выбрать модель\n"
-        "  /reasoning — уровень рассуждений\n"
-        "  PLAN — единый режим: исследование и правки\n"
-        "  /yolo [on|off] — без подтверждений (⚡ осторожно)\n"
-        "\n"
-        "💰 <b>Информация:</b>\n"
-        "  /cost — стоимость сессии\n"
-        "  /balance — баланс RouterAI\n"
-        "  /server — диагностика сервера\n"
-        "  /history — история сессии\n"
-        "  /delete — удалить сессию\n"
-        "\n"
-        "🛑 <b>Управление:</b>\n"
-        "  /cancel — прервать задачу\n"
-        "  /help — эта справка\n"
-    )
+        "  Сообщение с <code>?</code> в конце — быстрый вопрос "
+        "без изменений.\n\n"
+    ) + render_help_text()
     await message.answer(
         text,
         reply_markup=keyboards.projects_keyboard(projects),
@@ -112,7 +87,7 @@ async def cmd_start(message: Message) -> None:
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
-    await cmd_start(message)
+    await message.answer(render_help_text(), parse_mode="HTML")
 
 
 # ---------- /projects ----------

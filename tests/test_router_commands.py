@@ -47,10 +47,8 @@ def test_yolo_is_declared_in_bot_menu():
 
 
 def test_yolo_is_documented_in_help():
-    """Регресс: /yolo упомянута в тексте справки /start (он же /help)."""
-    import inspect
+    """Регресс: /yolo есть в реестре команд (и потому в /help и docs/COMMANDS.md)."""
+    from agent_coder.telegram.commands_registry import COMMANDS
 
-    from agent_coder.telegram.handlers import commands
-
-    src = inspect.getsource(commands.cmd_start)
-    assert "/yolo" in src
+    names = {spec.name for spec in COMMANDS}
+    assert "yolo" in names, "/yolo отсутствует в commands_registry.py"
