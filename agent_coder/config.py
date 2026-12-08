@@ -252,8 +252,8 @@ class Config:
                 "openai/gpt-6-luna=250000,"
                 "openai/gpt-6.1-terra=250000,"
                 "openai/gpt-6.1-sol=250000,"
-                "anthropic/claude-sonnet-5.5=400000,"
-                "anthropic/claude-opus-5.5=400000",
+                "anthropic/claude-sonnet-5.5=250000,"
+                "anthropic/claude-opus-5.5=250000",
             )
         )
     )

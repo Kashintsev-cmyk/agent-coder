@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -655,17 +656,38 @@ def _register_success(session_id: str) -> None:
     _fail_until.pop(session_id, None)
 
 
-def _summary_model_for(target_model: str) -> str:
-    """Выбрать модель для сжатия по типу целевой модели сессии.
+def _summary_model_for(target_model: str, estimated_tokens: int = 0) -> str:
+    """Выбрать модель для сжатия, не платя tier-множитель за сам summary.
 
-    Claude (anthropic/*) → Haiku 5.5: вход сжатия обычно < 100K,
-    цена $0.10/$0.50 за 1M, без скачка ×5.
-    GPT/остальные → Luna: порог 272K, длинный контекст остаётся
-    в дешёвом диапазоне.
+    Индустриальный паттерн: порог сжатия = min(доля окна, pricing cliff).
+    Здесь тот же принцип для суммаризатора: если оценка входа превышает
+    tier_threshold кандидата — берём deepseek-flash (tier_threshold=0,
+    без скачка ×2/×5).
+
+    Claude → Haiku 5.5 (tier 100K), GPT/остальные → Luna (tier 272K).
+    При превышении их tier_threshold — deepseek/deepseek-v4.1-flash-1017.
     """
+    from agent_coder.model_catalog import catalog
+
+    # Env-override: SUMMARY_MODEL=<model_id> — принудительный суммаризатор.
+    # Дефолт — deepseek-flash (tier=0, укладывается в max_tokens, точен в коде).
+    # Qwen3.8-omni-flash — опция: дешевле за токен, но раздувается и обрезается.
+    forced = os.getenv("SUMMARY_MODEL")
+    if forced:
+        return forced
+
     if target_model.startswith("anthropic/"):
-        return "anthropic/claude-haiku-5.5"
-    return "openai/gpt-6-luna"
+        candidate = "anthropic/claude-haiku-5.5"
+    elif target_model.startswith("deepseek/"):
+        candidate = "deepseek/deepseek-v4.1-flash-1017"
+    else:
+        candidate = "openai/gpt-6-luna"
+
+    m = catalog.get(candidate)
+    if m and m.tier_threshold and estimated_tokens > m.tier_threshold:
+        # Не платим ×2/×5: deepseek-flash без tier-скачка.
+        return "deepseek/deepseek-v4.1-flash-1017"
+    return candidate
 
 
 async def compress(session, client) -> CompressionResult | None:
@@ -760,12 +782,18 @@ async def compress(session, client) -> CompressionResult | None:
     ptl_retries = _PTL_MAX_RETRIES
     while True:
         try:
+            summary_input = estimate_tokens(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user_content},
+                ]
+            )
             resp = await client.chat(
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_content},
                 ],
-                model=_summary_model_for(session.model),
+                model=_summary_model_for(session.model, summary_input),
                 reasoning_effort="none",
                 temperature=0.0,
                 session_id=session.id,

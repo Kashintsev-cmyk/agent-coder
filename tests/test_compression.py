@@ -768,7 +768,7 @@ async def test_compression_cost_zero_for_unpriced_model(monkeypatch):
     from agent_coder.agent import compression
 
     monkeypatch.setattr(
-        compression, "_summary_model_for", lambda _target: "нет/такой-модели"
+        compression, "_summary_model_for", lambda _target, _tokens=0: "нет/такой-модели"
     )
     s = _session_for_compress()
     comp = await compression.compress(s, _ZeroCostClient(reply="СЖАТО"))
