@@ -91,3 +91,17 @@ def test_sidebar_drawer():
     assert "sidebar-toggle" in js
     assert "sidebar-overlay" in js
     assert "sidebar-collapsed" in js
+
+
+def test_composer_toolbar_and_stats():
+    """Композер: модель, web-search, reasoning + бар статистики."""
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert 'id="model-select"' in html
+    assert 'id="web-search-toggle"' in html
+    assert 'id="reasoning-select"' in html
+    assert 'id="session-stats-bar"' in html
+    assert 'id="stat-in"' in html
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "loadModels" in js
+    assert "toggleWebSearch" in js
+    assert "if (!text || !String(text).trim()) return;" in js

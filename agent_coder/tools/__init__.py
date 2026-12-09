@@ -21,7 +21,7 @@ from agent_coder.tools.work_state import update_work_state_tool
 from agent_coder.tools.write_file import write_file_tool
 
 
-def build_registry() -> ToolRegistry:
+def build_registry(*, include_web_search: bool = True) -> ToolRegistry:
     registry = ToolRegistry()
     # Чтение
     registry.register(read_file_tool)
@@ -31,8 +31,10 @@ def build_registry() -> ToolRegistry:
     registry.register(search_history_tool)
     registry.register(check_project_standard_tool)
     registry.register(run_checks_tool)
-    # Интернет (в отличие от search — тот ищет по локальному проекту)
-    registry.register(web_search_tool)
+    # Интернет (в отличие от search — тот ищет по локальному проекту).
+    # В web UI инструмент включается только по явному выбору пользователя.
+    if include_web_search:
+        registry.register(web_search_tool)
     # Правка
     registry.register(write_file_tool)
     registry.register(edit_file_tool)

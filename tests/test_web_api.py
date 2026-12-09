@@ -4,12 +4,13 @@ import hashlib
 import hmac
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from agent_coder import web as web_module
-from agent_coder.web_auth import issue_session
+from agent_coder.web_auth import csrf_token, issue_session
 
 
 @pytest.fixture
@@ -68,3 +69,250 @@ async def test_health_and_pwa_assets(client: TestClient) -> None:
     assert "Content-Security-Policy" in index.headers
     icon = await client.get("/icons/icon.svg")
     assert icon.status == 200
+
+
+def _authenticated_headers(client: TestClient) -> dict[str, str]:
+    token = issue_session("secret", 123)
+    client.session.cookie_jar.update_cookies({"agent_coder_session": token})
+    return {"X-CSRF-Token": csrf_token("secret", token)}
+
+
+@pytest.mark.asyncio
+async def test_models_endpoint_returns_curated_capabilities(client: TestClient) -> None:
+    assert (await client.get("/api/models")).status == 401
+    _authenticated_headers(client)
+    response = await client.get("/api/models")
+    assert response.status == 200
+    models = await response.json()
+    assert models
+    assert {"id", "name", "reasoning_levels", "web_search"} <= models[0].keys()
+
+
+@pytest.mark.asyncio
+async def test_start_task_rejects_unknown_model_without_mutation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved: list[bool] = []
+    session = SimpleNamespace(
+        id="test-session",
+        model=web_module.catalog.default().id,
+        model_manual=False,
+        web_search=False,
+        reasoning_effort="",
+        save=lambda: saved.append(True),
+    )
+    monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
+    headers = _authenticated_headers(client)
+    response = await client.post(
+        "/api/sessions/test-session/tasks",
+        json={"prompt": "test", "model": "unknown/not-a-model", "web_search": True},
+        headers=headers,
+    )
+    assert response.status == 400
+    assert session.model_manual is False
+    assert session.web_search is False
+    assert saved == []
+
+
+@pytest.mark.asyncio
+async def test_start_task_applies_valid_composer_settings(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = next(
+        item
+        for item in web_module.catalog.all()
+        if web_module.reasoning_levels_for(item.id, item.reasoning_effort)
+    )
+    effort = web_module.reasoning_levels_for(model.id, model.reasoning_effort)[0]
+    saved: list[bool] = []
+    session = SimpleNamespace(
+        id="test-session",
+        model=web_module.catalog.default().id,
+        model_manual=False,
+        web_search=False,
+        reasoning_effort="",
+        save=lambda: saved.append(True),
+    )
+
+    async def fake_run_task(*_args) -> None:
+        return None
+
+    monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
+    monkeypatch.setattr(web_module, "_run_task", fake_run_task)
+    response = await client.post(
+        "/api/sessions/test-session/tasks",
+        json={
+            "prompt": "test",
+            "model": model.id,
+            "web_search": True,
+            "reasoning_effort": effort,
+        },
+        headers=_authenticated_headers(client),
+    )
+    assert response.status == 202
+    assert session.model == model.id
+    assert session.model_manual is True
+    assert session.web_search is True
+    assert session.reasoning_effort == effort
+    assert saved == [True]
+
+
+def test_web_search_tool_can_be_excluded_from_web_registry() -> None:
+    from agent_coder.tools import build_registry
+
+    assert build_registry(include_web_search=True).get("web_search") is not None
+    assert build_registry(include_web_search=False).get("web_search") is None
+
+
+@pytest.mark.asyncio
+async def test_session_rename_checks_auth_and_updates_title(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved: list[bool] = []
+    session = SimpleNamespace(
+        id="owned-session",
+        title="Старое имя",
+        rename=lambda value: setattr(session, "title", value),
+        save=lambda: saved.append(True),
+    )
+    monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
+
+    unauthorized = await client.post(
+        "/api/sessions/owned-session/rename", json={"name": "Новое имя"}
+    )
+    assert unauthorized.status == 401
+
+    response = await client.post(
+        "/api/sessions/owned-session/rename",
+        json={"name": "  Новое имя  "},
+        headers=_authenticated_headers(client),
+    )
+    assert response.status == 200
+    assert await response.json() == {"id": "owned-session", "title": "Новое имя"}
+    assert saved == [True]
+
+
+@pytest.mark.asyncio
+async def test_session_rename_rejects_empty_name(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = SimpleNamespace(
+        id="owned-session",
+        title="Старое имя",
+        rename=lambda value: setattr(session, "title", value),
+        save=lambda: pytest.fail("invalid rename must not save"),
+    )
+    monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
+
+    response = await client.post(
+        "/api/sessions/owned-session/rename",
+        json={"name": "   "},
+        headers=_authenticated_headers(client),
+    )
+    assert response.status == 400
+    assert session.title == "Старое имя"
+
+
+@pytest.mark.asyncio
+async def test_session_export_includes_only_user_and_assistant_messages(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = SimpleNamespace(
+        id="owned-session",
+        title="Экспорт",
+        messages=[
+            {"role": "user", "content": "Запрос"},
+            {"role": "assistant", "content": "Ответ"},
+            {"role": "tool", "content": "Секретный вывод инструмента"},
+        ],
+    )
+    monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
+
+    response = await client.get(
+        "/api/sessions/owned-session/export",
+        headers=_authenticated_headers(client),
+    )
+    body = await response.text()
+    assert response.status == 200
+    assert response.content_type == "text/markdown"
+    assert "# Экспорт" in body
+    assert "Запрос" in body
+    assert "Ответ" in body
+    assert "Секретный вывод инструмента" not in body
+
+
+@pytest.mark.asyncio
+async def test_session_delete_rejects_last_session(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = SimpleNamespace(
+        id="owned-session",
+        workspace="/project",
+        delete=lambda: pytest.fail("last session must not be deleted"),
+    )
+    monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
+    monkeypatch.setattr(
+        web_module.Session,
+        "list_all",
+        classmethod(lambda cls, chat_id=None: [session]),
+    )
+    monkeypatch.setattr(web_module, "_projects", lambda: [{"path": "/project"}])
+
+    response = await client.post(
+        "/api/sessions/owned-session/delete",
+        json={},
+        headers=_authenticated_headers(client),
+    )
+    assert response.status == 409
+
+
+@pytest.mark.asyncio
+async def test_session_delete_rejects_active_task(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = SimpleNamespace(
+        id="owned-session",
+        workspace="/project",
+        delete=lambda: pytest.fail("active session must not be deleted"),
+    )
+    monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
+    state = client.server.app[web_module.APP_STATE]
+    state.tasks["active-task"] = web_module.WebTask(
+        task_id="active-task", session_id="owned-session"
+    )
+
+    response = await client.post(
+        "/api/sessions/owned-session/delete",
+        json={},
+        headers=_authenticated_headers(client),
+    )
+    assert response.status == 409
+
+
+@pytest.mark.asyncio
+async def test_session_delete_removes_owned_session(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deleted: list[bool] = []
+    session = SimpleNamespace(
+        id="owned-session",
+        workspace="/project",
+        delete=lambda: deleted.append(True) or 3,
+    )
+    other = SimpleNamespace(id="other-session", workspace="/project")
+    monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
+    monkeypatch.setattr(
+        web_module.Session,
+        "list_all",
+        classmethod(lambda cls, chat_id=None: [session, other]),
+    )
+    monkeypatch.setattr(web_module, "_projects", lambda: [{"path": "/project"}])
+
+    response = await client.post(
+        "/api/sessions/owned-session/delete",
+        json={},
+        headers=_authenticated_headers(client),
+    )
+    assert response.status == 200
+    assert await response.json() == {"ok": True, "removed": 3}
+    assert deleted == [True]

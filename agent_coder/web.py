@@ -20,6 +20,8 @@ from agent_coder.agent.session import Session
 from agent_coder.config import WEB_HOST, WEB_PORT, config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import router
+from agent_coder.model_catalog import catalog
+from agent_coder.models import reasoning_levels_for
 from agent_coder.telegram.handlers.shared import _list_projects
 from agent_coder.tools import build_registry
 from agent_coder.web_auth import (
@@ -119,6 +121,9 @@ def _session_json(session: Session) -> dict[str, Any]:
         "project": session.project,
         "workspace": session.workspace,
         "model": session.model,
+        "model_manual": session.model_manual,
+        "web_search": session.web_search,
+        "reasoning_effort": session.reasoning_effort,
         "mode": session.mode.value,
         "title": session.title or session.preview(),
         "preview": session.preview(),
@@ -263,6 +268,22 @@ async def me(request: web.Request) -> web.Response:
     )
 
 
+async def list_models(_: web.Request) -> web.Response:
+    return _json_response(
+        [
+            {
+                "id": model.id,
+                "name": model.name,
+                "reasoning_levels": reasoning_levels_for(
+                    model.id, model.reasoning_effort
+                ),
+                "web_search": model.web_search_builtin,
+            }
+            for model in catalog.all()
+        ]
+    )
+
+
 async def list_projects(_: web.Request) -> web.Response:
     return _json_response(_projects())
 
@@ -276,6 +297,82 @@ async def list_sessions(request: web.Request) -> web.Response:
             for session in sessions
             if session.workspace in projects
         ]
+    )
+
+
+async def rename_session(request: web.Request) -> web.Response:
+    session = _session_owned(request.match_info["session_id"], request[USER_ID])
+    if session is None:
+        return _json_response({"error": "session not found"}, 404)
+    try:
+        payload = await _body(request)
+    except web.HTTPException as exc:
+        return _json_response({"error": exc.text}, exc.status)
+    title = str(payload.get("name", "")).strip()
+    if not title or len(title) > 80:
+        return _json_response({"error": "name must be 1..80 characters"}, 400)
+    session.rename(title)
+    session.save()
+    return _json_response({"id": session.id, "title": session.title})
+
+
+async def delete_session(request: web.Request) -> web.Response:
+    session = _session_owned(request.match_info["session_id"], request[USER_ID])
+    if session is None:
+        return _json_response({"error": "session not found"}, 404)
+
+    state: WebState = request.app[APP_STATE]
+    async with state.lock:
+        if any(
+            task.session_id == session.id
+            and task.status in {"running", "waiting_approval"}
+            for task in state.tasks.values()
+        ):
+            return _json_response({"error": "session has an active task"}, 409)
+
+        owned_sessions = Session.list_all(chat_id=request[USER_ID])
+        project_paths = {item["path"] for item in _projects()}
+        visible_sessions = [
+            item for item in owned_sessions if item.workspace in project_paths
+        ]
+        if len(visible_sessions) <= 1:
+            return _json_response({"error": "cannot delete the last session"}, 409)
+
+        removed = session.delete()
+        for task_id, task in list(state.tasks.items()):
+            if task.session_id == session.id:
+                state.tasks.pop(task_id, None)
+
+    return _json_response({"ok": True, "removed": removed})
+
+
+async def export_session(request: web.Request) -> web.Response:
+    session = _session_owned(request.match_info["session_id"], request[USER_ID])
+    if session is None:
+        return _json_response({"error": "session not found"}, 404)
+
+    from agent_coder.agent.session import content_to_text
+
+    lines = [f"# {session.title or session.preview() or 'Сессия'}", ""]
+    for message in session.messages:
+        role = message.get("role")
+        if role not in {"user", "assistant"}:
+            continue
+        content = content_to_text(message.get("content")).strip()
+        if not content:
+            continue
+        label = "Вы" if role == "user" else "agent-coder"
+        lines.extend((f"## {label}", "", content, ""))
+
+    return web.Response(
+        text="\\n".join(lines),
+        content_type="text/markdown",
+        charset="utf-8",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="agent-coder-{session.id}.md"'
+            )
+        },
     )
 
 
@@ -358,6 +455,34 @@ async def start_task(request: web.Request) -> web.Response:
     prompt = str(payload.get("prompt", "")).strip()
     if not prompt or len(prompt) > 12_000:
         return _json_response({"error": "prompt must be 1..12000 characters"}, 400)
+
+    # Сначала валидируем весь payload, не меняя сессию при ошибке.
+    selected_model = payload.get("model")
+    if selected_model is not None:
+        selected_model = str(selected_model).strip()
+    model_info = (
+        next((item for item in catalog.all() if item.id == selected_model), None)
+        if selected_model
+        else catalog.get(session.model)
+    )
+    if selected_model and model_info is None:
+        return _json_response({"error": "unknown model"}, 400)
+
+    web_search = payload.get("web_search")
+    if web_search is not None and not isinstance(web_search, bool):
+        return _json_response({"error": "web_search must be boolean"}, 400)
+
+    effort = payload.get("reasoning_effort")
+    if effort is not None:
+        effort = str(effort)
+        target_model = selected_model or session.model
+        target_info = catalog.get(target_model)
+        allowed_efforts = reasoning_levels_for(
+            target_model, bool(target_info and target_info.reasoning_effort)
+        )
+        if effort and effort not in allowed_efforts:
+            return _json_response({"error": "unsupported reasoning level"}, 400)
+
     state: WebState = request.app[APP_STATE]
     async with state.lock:
         if any(
@@ -366,6 +491,19 @@ async def start_task(request: web.Request) -> web.Response:
             for task in state.tasks.values()
         ):
             return _json_response({"error": "session already has an active task"}, 409)
+
+        if selected_model is not None:
+            if selected_model:
+                session.model = selected_model
+                session.model_manual = True
+            else:
+                session.model_manual = False
+        if web_search is not None:
+            session.web_search = web_search
+        if effort is not None:
+            session.reasoning_effort = effort
+        session.save()
+
         task_state = WebTask(task_id=secrets.token_urlsafe(12), session_id=session_id)
         state.tasks[task_state.task_id] = task_state
         task_state.task = asyncio.create_task(
@@ -433,7 +571,7 @@ async def _run_task(
             loop = AgentLoop(
                 client=client,
                 session=session,
-                registry=build_registry(),
+                registry=build_registry(include_web_search=session.web_search),
                 events=events,
                 yolo=False,
             )
@@ -510,9 +648,13 @@ def create_app() -> web.Application:
     app.router.add_post("/api/auth/telegram", telegram_login)
     app.router.add_post("/api/logout", logout)
     app.router.add_get("/api/me", me)
+    app.router.add_get("/api/models", list_models)
     app.router.add_get("/api/projects", list_projects)
     app.router.add_get("/api/sessions", list_sessions)
     app.router.add_post("/api/sessions", create_session)
+    app.router.add_post("/api/sessions/{session_id}/rename", rename_session)
+    app.router.add_post("/api/sessions/{session_id}/delete", delete_session)
+    app.router.add_get("/api/sessions/{session_id}/export", export_session)
     app.router.add_get("/api/sessions/{session_id}", session_detail)
     app.router.add_post("/api/sessions/{session_id}/tasks", start_task)
     app.router.add_get("/api/tasks/{task_id}/events", task_events)

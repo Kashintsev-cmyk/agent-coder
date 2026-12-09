@@ -3,74 +3,130 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b1020">
+  <meta name="theme-color" content="#212121">
   <meta name="description" content="Личный веб-интерфейс agent-coder">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>agent-coder</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
-  <title>agent-coder</title>
 </head>
 <body>
   <main class="app">
     <section id="login" class="login-view hidden">
       <div class="login-card">
-        <h2>Вход через Telegram</h2>
-        <p>Доступ разрешён только владельцу.</p>
+        <img class="welcome-mark" src="/icons/icon.svg" alt="">
+        <h1>agent-coder</h1>
+        <p>Войдите через Telegram, чтобы продолжить.</p>
         <div id="telegram-login"></div>
         <p id="login-error" class="error"></p>
+        <small>Доступ разрешён только владельцу.</small>
       </div>
     </section>
 
     <section id="workspace" class="workspace hidden">
       <aside id="sessions-sidebar" class="sidebar">
         <div class="sidebar-top">
-          <h1 class="brand">agent-coder</h1>
-          <label class="project-picker">
-            Проект
-            <select id="project"></select>
-          </label>
-          <button id="new-session" class="new-session-btn">Новая сессия</button>
+          <div class="sidebar-brand-info">
+            <a class="brand" href="/" aria-label="agent-coder">
+              <img class="brand-mark" src="/icons/icon.svg" alt="">
+              <span class="brand-name">agent-coder</span>
+            </a>
+            <label class="project-picker">
+              Проект
+              <select id="project" aria-label="Выбрать проект"></select>
+            </label>
+          </div>
+          <div class="sidebar-top-actions">
+            <button id="chat-search-toggle" type="button" class="icon-btn"
+              aria-label="Поиск по чату" title="Поиск (Ctrl+F)">⌕</button>
+          </div>
         </div>
-        <div id="session-list" class="session-list"></div>
+
+        <div class="sidebar-heading">
+          <h2>Сессии</h2>
+          <button id="new-session" class="new-session-btn" type="button">
+            <span aria-hidden="true">＋</span><span>Новая сессия</span>
+          </button>
+        </div>
+
+        <div id="session-list" class="session-list" role="listbox"
+          aria-label="Список сессий"></div>
+
         <div class="sidebar-bottom">
-          <button id="logout" class="quiet hidden">Выйти</button>
+          <button id="logout" class="quiet hidden" type="button">Выйти</button>
         </div>
       </aside>
 
       <div id="sidebar-overlay" class="sidebar-overlay hidden" aria-hidden="true"></div>
-      <main class="chat-main">
-        <header class="chat-header">
-          <button id="sidebar-toggle" type="button" class="icon-btn" aria-label="Меню" title="Меню">☰</button>
-          <h2 id="current-session-title">Выберите сессию</h2>
-          <span id="status" class="status">Готов</span>
-          <button id="chat-search-toggle" type="button" class="icon-btn" aria-label="Поиск по чату" title="Поиск (Ctrl+F)">🔍</button>
+
+      <section class="chat-main">
+        <header class="chat-heading">
+          <button id="sidebar-toggle" type="button" class="icon-btn"
+            aria-label="Свернуть или открыть меню" title="Меню">☰</button>
+          <div class="conversation-title">
+            <div class="eyebrow">РАБОЧАЯ СЕССИЯ</div>
+            <h1 id="current-session-title">Выберите сессию</h1>
+          </div>
+          <span id="status" class="status" aria-live="polite">Готов</span>
         </header>
 
         <div id="chat-search" class="chat-search hidden" role="search">
-          <input id="chat-search-input" type="search" placeholder="Поиск по чату…" aria-label="Поиск по чату">
+          <input id="chat-search-input" type="search"
+            placeholder="Найти в этой сессии…" aria-label="Поиск по чату">
           <span id="chat-search-count" class="chat-search-count" aria-live="polite"></span>
-          <button id="chat-search-prev" type="button" aria-label="Предыдущее совпадение">↑</button>
-          <button id="chat-search-next" type="button" aria-label="Следующее совпадение">↓</button>
-          <button id="chat-search-close" type="button" aria-label="Закрыть поиск">×</button>
+          <button id="chat-search-prev" type="button"
+            aria-label="Предыдущее совпадение">↑</button>
+          <button id="chat-search-next" type="button"
+            aria-label="Следующее совпадение">↓</button>
+          <button id="chat-search-close" type="button"
+            aria-label="Закрыть поиск">×</button>
         </div>
 
         <div class="stream-wrapper">
-          <div id="stream" class="stream">
+          <div id="stream" class="stream" aria-live="polite">
             <p class="muted empty-state">Выберите или создайте сессию и отправьте задачу.</p>
           </div>
-          <button id="scroll-to-bottom" class="scroll-to-bottom hidden" aria-label="Прокрутить вниз">↓</button>
+          <button id="scroll-to-bottom" class="scroll-to-bottom hidden"
+            type="button" aria-label="Перейти к последнему сообщению"
+            title="Перейти к последнему сообщению">↓</button>
         </div>
 
         <div class="composer-wrapper">
           <form id="prompt-form" class="composer">
-            <textarea id="prompt" maxlength="12000" rows="3" placeholder="Опишите задачу…" required></textarea>
-            <button id="send" type="submit">Запустить</button>
+            <textarea id="prompt" maxlength="12000" rows="1"
+              placeholder="Напишите сообщение…" aria-label="Ваше сообщение"
+              required></textarea>
+            <div class="composer-toolbar">
+              <select id="model-select" class="model-select" aria-label="Выбрать модель">
+                <option value="">Авто</option>
+              </select>
+              <button id="web-search-toggle" type="button" class="tool-btn"
+                aria-pressed="false" title="Умный веб-поиск">🌐 Поиск</button>
+              <select id="reasoning-select" class="reasoning-select"
+                aria-label="Уровень рассуждений">
+                <option value="none">Без рассуждений</option>
+                <option value="low">Низкие</option>
+                <option value="medium">Средние</option>
+                <option value="high">Высокие</option>
+              </select>
+              <div class="composer-spacer"></div>
+              <button id="send" type="submit" class="send-btn"
+                aria-label="Отправить">↑</button>
+            </div>
           </form>
-          <div id="session-stats" class="session-stats"></div>
+          <div id="session-stats-bar" class="session-stats-bar"
+            aria-label="Статистика сессии">
+            Вход <span id="stat-in">0</span>
+            · Кэш <span id="stat-cache">0</span>
+            · Выход <span id="stat-out">0</span>
+            · Стоимость <span id="stat-cost">0.00 ₽</span>
+            · Контекст <span id="stat-ctx">0 / 0</span>
+          </div>
         </div>
-      </main>
+      </section>
     </section>
   </main>
   <script src="/app.js" defer></script>

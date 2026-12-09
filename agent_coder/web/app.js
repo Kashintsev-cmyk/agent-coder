@@ -4,6 +4,7 @@ let pollTimer = null;
 let currentSessionId = null;
 let totalCost = 0;
 let totalTokens = 0;
+let availableModels = [];
 
 const $ = (id) => document.getElementById(id);
 const stream = () => $("stream");
@@ -126,6 +127,7 @@ function appendToStream(el) {
 }
 
 function addMessage(role, text) {
+  if (!text || !String(text).trim()) return;
   const box = document.createElement("article");
   box.className = `message ${role}`;
   const label = document.createElement("span"); label.className = "role"; label.textContent = role === "user" ? "Вы" : "agent-coder";
@@ -167,7 +169,19 @@ function updateStats(usage) {
   taskInput += inp;
   taskOutput += out;
   taskCost += cost;
-  $("session-stats").textContent = `Токенов: ${totalTokens.toLocaleString()} · Стоимость: $${totalCost.toFixed(4)}`;
+  const incStat = (id, val) => {
+    const el = $(id);
+    if (!el) return;
+    const cur = Number(el.textContent.replace(/[^0-9.]/g, "")) || 0;
+    el.textContent = (cur + val).toLocaleString();
+  };
+  incStat("stat-in", inp);
+  incStat("stat-out", out);
+  const costEl = $("stat-cost");
+  if (costEl) {
+    const cur = Number(costEl.textContent.replace(/[^0-9.]/g, "")) || 0;
+    costEl.textContent = `${(cur + cost).toFixed(2)} ₽`;
+  }
 }
 
 function appendTaskStats() {
@@ -302,11 +316,75 @@ async function onTelegramAuth(user) {
 }
 window.onTelegramAuth = onTelegramAuth;
 
+async function loadModels() {
+  const sel = $("model-select");
+  if (!sel) return;
+  try {
+    const models = await api("/models");
+    if (Array.isArray(models) && models.length) {
+      availableModels = models;
+      sel.replaceChildren(
+        new Option("Авто", ""),
+        ...models.map((m) => new Option(m.name || m.id, m.id)),
+      );
+      return;
+    }
+  } catch (e) { console.warn("models load failed", e); }
+  if (sel.options.length === 0) sel.append(new Option("Авто", ""));
+}
+
+function updateReasoningOptions(modelId, selected = "") {
+  const sel = $("reasoning-select");
+  if (!sel) return;
+  const model = availableModels.find((item) => item.id === modelId);
+  const levels = model?.reasoning_levels || [];
+  if (!levels.length) {
+    sel.replaceChildren(new Option("Недоступно для модели", ""));
+    sel.disabled = true;
+    return;
+  }
+  sel.disabled = false;
+  const labels = {
+    none: "Без рассуждений",
+    low: "Низкие",
+    medium: "Средние",
+    high: "Высокие",
+    xhigh: "Очень высокие",
+    max: "Максимальные",
+    minimal: "Минимальные",
+  };
+  sel.replaceChildren(
+    ...levels.map((level) => new Option(labels[level] || level, level)),
+  );
+  sel.value = levels.includes(selected) ? selected : levels[0];
+}
+
+function updateWebSearchButton(enabled) {
+  const btn = $("web-search-toggle");
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", String(Boolean(enabled)));
+  btn.classList.toggle("active", Boolean(enabled));
+  btn.textContent = enabled ? "🌐 Поиск ✓" : "🌐 Поиск";
+  btn.title = enabled ? "Поиск в интернете включён" : "Поиск в интернете выключен";
+}
+
+function toggleWebSearch() {
+  const btn = $("web-search-toggle");
+  const active = btn.getAttribute("aria-pressed") === "true";
+  const next = !active;
+  btn.setAttribute("aria-pressed", String(next));
+  btn.classList.toggle("active", next);
+  btn.textContent = next ? "🌐 Поиск ✓" : "🌐 Поиск";
+  btn.title = next ? "Умный веб-поиск включён" : "Умный веб-поиск выключен";
+}
+
 async function enterApp() {
   $("login").classList.add("hidden");
   $("workspace").classList.remove("hidden");
   $("logout").classList.remove("hidden");
-  const [me, projects, sessions] = await Promise.all([api("/me"), api("/projects"), api("/sessions")]);
+  const [me, projects, sessions] = await Promise.all([
+    api("/me"), api("/projects"), api("/sessions"), loadModels(),
+  ]);
   csrf = me.csrf;
   $("project").replaceChildren(...projects.map((project) => new Option(project.name, project.path)));
   renderSessions(sessions);
@@ -314,22 +392,154 @@ async function enterApp() {
 }
 
 function renderSessions(sessions) {
-  const list = $("session-list"); list.replaceChildren();
+  const list = $("session-list");
+  list.replaceChildren();
   for (const session of sessions) {
+    const row = document.createElement("div");
+    row.className = `session-row${session.id === currentSessionId ? " active" : ""}`;
+    row.dataset.sessionId = session.id;
+
     const button = document.createElement("button");
-    button.className = "session-item" + (session.id === currentSessionId ? " active" : "");
+    button.className = "session-item";
     button.type = "button";
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(session.id === currentSessionId));
     button.textContent = session.title || session.preview || "Новая сессия";
+
     const detail = document.createElement("span");
     detail.textContent = `${session.project || "проект"} · ${session.mode} · ${session.model}`;
     button.append(detail);
-    button.onclick = async () => {
-      await loadSession(session.id);
-      renderSessions(sessions);
-    };
-    list.append(button);
+
+    const more = document.createElement("button");
+    more.className = "session-more";
+    more.type = "button";
+    more.textContent = "⋯";
+    more.title = "Действия с сессией";
+    more.setAttribute("aria-label", `Действия: ${session.title || session.preview || "сессия"}`);
+    more.setAttribute("aria-expanded", "false");
+
+    const menu = document.createElement("div");
+    menu.className = "session-menu hidden";
+    menu.setAttribute("role", "menu");
+    for (const [action, label] of [
+      ["rename", "Переименовать"],
+      ["download", "Скачать Markdown"],
+      ["delete", "Удалить"],
+    ]) {
+      const item = document.createElement("button");
+      item.className = `session-menu-action${action === "delete" ? " danger" : ""}`;
+      item.type = "button";
+      item.dataset.action = action;
+      item.setAttribute("role", "menuitem");
+      item.textContent = label;
+      menu.append(item);
+    }
+
+    row.append(button, more, menu);
+    list.append(row);
   }
 }
+
+async function handleSessionAction(action, sessionId, row) {
+  const title = row.querySelector(".session-item").firstChild.textContent.trim();
+
+  if (action === "rename") {
+    const name = window.prompt("Новое имя сессии:", title);
+    if (name === null || !name.trim()) return;
+    await api(`/sessions/${encodeURIComponent(sessionId)}/rename`, {
+      method: "POST",
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    await refreshSessions();
+    if (sessionId === currentSessionId) {
+      const detail = await api(`/sessions/${encodeURIComponent(sessionId)}`);
+      $("current-session-title").textContent =
+        detail.session?.title || detail.session?.project || "Рабочая сессия";
+    }
+    return;
+  }
+
+  if (action === "delete") {
+    if (!window.confirm(`Удалить сессию «${title}»? Это действие нельзя отменить.`)) return;
+    await api(`/sessions/${encodeURIComponent(sessionId)}/delete`, {
+      method: "POST",
+      body: "{}",
+    });
+    const deletedCurrent = sessionId === currentSessionId;
+    if (deletedCurrent) currentSessionId = null;
+    const sessions = await api("/sessions");
+    renderSessions(sessions);
+    if (deletedCurrent && sessions.length) {
+      await loadSession(sessions[0].id);
+      renderSessions(sessions);
+    }
+    return;
+  }
+
+  if (action === "download") {
+    const response = await fetch(
+      `/api/sessions/${encodeURIComponent(sessionId)}/export`,
+      { credentials: "same-origin" },
+    );
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || `Не удалось скачать сессию (HTTP ${response.status})`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `agent-coder-${sessionId}.md`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+$("session-list").addEventListener("click", async (event) => {
+  const row = event.target.closest(".session-row");
+  if (!row) return;
+
+  const more = event.target.closest(".session-more");
+  if (more) {
+    const menu = row.querySelector(".session-menu");
+    const opening = menu.classList.contains("hidden");
+    document.querySelectorAll(".session-menu").forEach((item) => item.classList.add("hidden"));
+    document.querySelectorAll(".session-more").forEach((item) => item.setAttribute("aria-expanded", "false"));
+    menu.classList.toggle("hidden", !opening);
+    more.setAttribute("aria-expanded", String(opening));
+    return;
+  }
+
+  const action = event.target.closest(".session-menu-action");
+  if (action) {
+    row.querySelector(".session-menu").classList.add("hidden");
+    row.querySelector(".session-more").setAttribute("aria-expanded", "false");
+    try {
+      await handleSessionAction(action.dataset.action, row.dataset.sessionId, row);
+    } catch (error) {
+      addEvent("Ошибка", error.message);
+    }
+    return;
+  }
+
+  if (event.target.closest(".session-item")) {
+    try {
+      await loadSession(row.dataset.sessionId);
+      renderSessions(await api("/sessions"));
+      closeSidebarMobile();
+    } catch (error) {
+      addEvent("Ошибка", error.message);
+    }
+  }
+});
+
+document.addEventListener("click", (event) => {
+  if (event.target.closest(".session-row")) return;
+  document.querySelectorAll(".session-menu").forEach((menu) => menu.classList.add("hidden"));
+  document.querySelectorAll(".session-more").forEach((button) => {
+    button.setAttribute("aria-expanded", "false");
+  });
+});
 
 async function refreshSessions() {
   renderSessions(await api("/sessions"));
@@ -340,10 +550,29 @@ async function loadSession(id) {
   currentSessionId = id;
   const data = await api(`/sessions/${encodeURIComponent(id)}`);
   stream().replaceChildren();
-  totalCost = 0; totalTokens = 0; $("session-stats").textContent = "";
+  totalCost = 0; totalTokens = 0;
+  const statIn = $("stat-in"); if (statIn) statIn.textContent = "0";
+  const statOut = $("stat-out"); if (statOut) statOut.textContent = "0";
+  const statCache = $("stat-cache"); if (statCache) statCache.textContent = "0";
+  const statCost = $("stat-cost"); if (statCost) statCost.textContent = "0.00 ₽";
+  const statCtx = $("stat-ctx"); if (statCtx) statCtx.textContent = "0 / 0";
   for (const message of data.messages || []) addMessage(message.role, message.content);
   if (data.diff) addEvent("Текущий diff", data.diff);
-  $("current-session-title").textContent = data.title || "Рабочая сессия";
+  const session = data.session || {};
+  $("current-session-title").textContent =
+    session.title || session.project || "Рабочая сессия";
+  const modelSelect = $("model-select");
+  if (modelSelect && session.model) {
+    modelSelect.value = session.model_manual &&
+      availableModels.some((item) => item.id === session.model)
+      ? session.model
+      : "";
+  }
+  updateReasoningOptions(
+    modelSelect?.value || session.model || "",
+    session.reasoning_effort || "",
+  );
+  updateWebSearchButton(Boolean(session.web_search));
   stream().scrollTop = stream().scrollHeight;
 }
 
@@ -357,10 +586,16 @@ async function startTask(event) {
   resetTaskUi();
   taskStartedAt = Date.now();
   showTyping();
-  $("status").textContent = "Агент работает…";
+  $("status").textContent = "В работе…";
   $("status").className = "status running";
+  const model = $("model-select")?.value ?? "";
+  const webSearch = $("web-search-toggle")?.getAttribute("aria-pressed") === "true";
+  const reasoning = $("reasoning-select")?.value ?? "";
   try {
-    const result = await api(`/sessions/${encodeURIComponent(currentSessionId)}/tasks`, { method: "POST", body: JSON.stringify({ prompt }) });
+    const result = await api(`/sessions/${encodeURIComponent(currentSessionId)}/tasks`, {
+      method: "POST",
+      body: JSON.stringify({ prompt, model, web_search: webSearch, reasoning_effort: reasoning }),
+    });
     activeTask = { id: result.task_id, after: 0 };
     clearInterval(pollTimer);
     pollTimer = setInterval(pollEvents, 1200);
@@ -406,7 +641,7 @@ async function pollEvents() {
       else if (item.type === "error") addEvent("Ошибка", item.text);
       else if (item.type === "tool_result") addEvent("Результат инструмента", `${item.tool}: ${item.result}`);
     }
-    $("status").textContent = result.status === "running" ? "Агент работает…" : result.status === "waiting_approval" ? "Ожидает подтверждения" : result.status;
+    $("status").textContent = result.status === "running" ? "В работе…" : result.status === "waiting_approval" ? "Ожидает подтверждения" : "Завершено";
     if (!["running", "waiting_approval"].includes(result.status)) {
       hideTyping();
       clearInterval(pollTimer); activeTask = null; $("send").disabled = false; await refreshSessions();
@@ -452,7 +687,8 @@ document.addEventListener("keydown", (event) => {
 // --- drawer-сайдбар ---
 const sidebarIsMobile = () => window.matchMedia("(max-width: 760px)").matches;
 function closeSidebarMobile() {
-  closeSidebarMobile();
+  if (!sidebarIsMobile()) return;
+  $("sessions-sidebar").classList.remove("open");
   $("sidebar-overlay").classList.add("hidden");
 }
 $("sidebar-toggle").addEventListener("click", () => {
@@ -485,6 +721,13 @@ $("new-session").addEventListener("click", async () => {
   } catch (error) { addEvent("Ошибка", error.message); }
 });
 
+$("model-select").addEventListener("change", (event) => {
+  updateReasoningOptions(event.target.value);
+});
+$("web-search-toggle").addEventListener("click", () => {
+  const enabled = $("web-search-toggle").getAttribute("aria-pressed") !== "true";
+  updateWebSearchButton(enabled);
+});
 $("prompt-form").addEventListener("submit", startTask);
 $("logout").addEventListener("click", async () => { try { await api("/logout", { method: "POST", body: "{}" }); } finally { location.reload(); } });
 
