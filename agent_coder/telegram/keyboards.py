@@ -168,6 +168,50 @@ def models_keyboard(current_model: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def pre_run_reasoning_keyboard(
+    model: str,
+    default_level: str,
+    *,
+    task_id: str,
+) -> InlineKeyboardMarkup:
+    """Кнопки выбора reasoning перед запуском задачи (per-message).
+
+    Не меняет session.reasoning_effort — выбранный уровень применяется
+    только к этому запуску. Для моделей без `none` (Claude 5.5, gpt-6.1-sol)
+    кнопка `none` заменяется на `low`.
+    """
+    from agent_coder.models import reasoning_levels_for
+
+    levels = reasoning_levels_for(model, True)
+    if not levels:
+        levels = ["none", "low", "high", "max"]
+
+    # Для моделей без `none` — показываем `low` как «минимум».
+    buttons: list[InlineKeyboardButton] = []
+    for level in levels:
+        label = level
+        if level == default_level:
+            label = f"✅ {level}"
+        buttons.append(
+            InlineKeyboardButton(
+                text=label,
+                callback_data=f"pre_run_reason:{task_id}:{level}",
+            )
+        )
+
+    # Раскладка по 3 в ряд
+    rows = [buttons[i : i + 3] for i in range(0, len(buttons), 3)]
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text="❌ Отмена",
+                callback_data=f"pre_run_cancel:{task_id}",
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def reasoning_keyboard(
     current: str, levels: list[str] | None = None
 ) -> InlineKeyboardMarkup:

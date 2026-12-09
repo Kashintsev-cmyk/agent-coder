@@ -436,6 +436,21 @@ async def _start_task(
             parse_mode="HTML",
         )
 
+    # Per-message reasoning: для сложных задач предложить уровень.
+    from agent_coder.model_catalog import catalog
+    from agent_coder.telegram.handlers.pre_run import maybe_offer_reasoning
+
+    m = catalog.get(session.model)
+    supports_effort = bool(m and m.reasoning_effort)
+    if await maybe_offer_reasoning(
+        message,
+        session=session,
+        text=task_text,
+        images=images,
+        supports_effort=supports_effort,
+    ):
+        return  # запуск произойдёт после выбора уровня в callback
+
     task = asyncio.create_task(
         _run_task(bot, chat_id, session, task_text, images=images)
     )
@@ -453,6 +468,7 @@ async def _run_task(
     images: list[Path] | None = None,
     *,
     continuation: bool = False,
+    reasoning_override: str | None = None,
 ) -> None:
     """Точка входа задачи.
 
@@ -468,6 +484,9 @@ async def _run_task(
 
         client = LLMClient()
         await client.start()
+
+        if reasoning_override is not None:
+            session.reasoning_effort = reasoning_override
 
         loop = AgentLoop(
             client=client,

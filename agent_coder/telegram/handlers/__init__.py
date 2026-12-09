@@ -18,6 +18,7 @@ from . import (  # noqa: F401
     inspect,
     migrate,
     ops,
+    pre_run,
     session_menu,
     task,
 )
