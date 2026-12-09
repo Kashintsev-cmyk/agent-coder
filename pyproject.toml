@@ -6,19 +6,21 @@ license-files = ["LICENSE"]
 description = "CLI coding agent powered by RouterAI"
 requires-python = ">=3.12"
 dependencies = [
+    "aiohttp>=3.14.4,<4",
     "openai>=1.50.0",
     "httpx>=0.27.0",
     "python-dotenv>=1.0.0",
     "rich>=13.0.0",
     "aiogram>=3.13,<4",
-    # Security floors for transitive dependencies used by aiogram/httpx.
-    "aiohttp>=3.14.4",
+    # Security floor for aiohttp used by the web API and aiogram.
+    "aiohttp>=3.14.4,<4",
     "certifi>=2026.10.18",
 ]
 
 [project.scripts]
 agent-coder = "agent_coder.__main__:main"
 agent-coder-bot = "agent_coder.telegram.bot:main"
+agent-coder-web = "agent_coder.web:main"
 agent-coder-migrate = "agent_coder.migrate:main"
 agent-coder-scaffold = "agent_coder.scaffold_cli:main"
 
@@ -52,6 +54,8 @@ asyncio_mode = "auto"
 include = ["agent_coder*"]
 
 [tool.setuptools.package-data]
+"agent_coder.web" = ["*.html", "*.js", "*.css", "*.webmanifest", "icons/*.svg"]
+"agent_coder.web.icons" = ["*.svg"]
 "agent_coder.templates" = [
     "*.md",
     "*.toml",

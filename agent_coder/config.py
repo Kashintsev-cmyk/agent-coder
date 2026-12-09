@@ -7,6 +7,10 @@ from typing import ClassVar
 
 from dotenv import load_dotenv
 
+# Web adapter settings are consumed directly by agent_coder.web.
+WEB_HOST = os.getenv("WEB_HOST", "127.0.0.1")
+WEB_PORT = os.getenv("WEB_PORT", "8770")
+
 # BASE_DIR — до load_dotenv, чтобы .env искался относительно кода,
 # а не текущей рабочей директории процесса.
 BASE_DIR = Path(__file__).resolve().parent.parent

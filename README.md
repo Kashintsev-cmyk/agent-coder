@@ -84,17 +84,25 @@ remote-helper'ов, с точным учётом стоимости каждой
     cp .env.example .env
     # отредактируй .env — вставь ROUTERAI_API_KEY
 
-Устанавливаются четыре команды:
+Устанавливаются пять команд:
 - `agent-coder` — CLI
 - `agent-coder-bot` — Telegram-бот (нужен `TELEGRAM_TOKEN`)
 - `agent-coder-migrate` — утилита миграции
 - `agent-coder-scaffold` — создание проекта по шаблону
+- `agent-coder-web` — личный веб-интерфейс (PWA, опционально)
 
-### Первый запуск (CLI)
+### Первый запуск (веб, личный PWA)
 
-    agent-coder --cwd /path/to/project "проанализируй структуру проекта"
+1. В `.env` задай `TELEGRAM_TOKEN`, `WEB_TELEGRAM_BOT_USERNAME` (username бота
+   без `@`), `WEB_ALLOWED_USER_IDS` (разрешённые Telegram user ID через запятую)
+   и длинный случайный `WEB_SESSION_SECRET`.
+2. Запусти `agent-coder-web` из установленного окружения.
+3. Открой `http://127.0.0.1:8770` на той же машине. Для доступа через сеть
+   оставь сервис за HTTPS reverse proxy и не выставляй порт напрямую в интернет.
 
-Без задачи — откроется REPL.
+`WEB_HOST` и `WEB_PORT` можно переопределить в `.env`. Login Widget должен быть
+настроен в Telegram для соответствующего домена. API и задачи доступны только
+авторизованному пользователю; изменения требуют CSRF-токен.
 
 ### Первый запуск (Telegram)
 
@@ -102,6 +110,7 @@ remote-helper'ов, с точным учётом стоимости каждой
     agent-coder-bot
 
 Открой бота → `/start` → `/projects` → выбери проект → отправь задачу.
+
 
 ## Использование
 

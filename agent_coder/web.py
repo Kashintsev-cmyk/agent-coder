@@ -1,0 +1,519 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import secrets
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from aiohttp import web
+
+from agent_coder.agent.loop import AgentLoop, LoopEvents
+from agent_coder.agent.modes import Mode
+from agent_coder.agent.session import Session
+from agent_coder.config import WEB_HOST, WEB_PORT, config
+from agent_coder.llm.client import LLMClient
+from agent_coder.llm.router import router
+from agent_coder.telegram.handlers.shared import _list_projects
+from agent_coder.tools import build_registry
+from agent_coder.web_auth import (
+    csrf_token,
+    issue_session,
+    verify_csrf,
+    verify_session,
+    verify_telegram_login,
+)
+
+logger = logging.getLogger(__name__)
+WEB_DIR = Path(__file__).with_name("web")
+MAX_BODY = 64 * 1024
+SESSION_COOKIE = "agent_coder_session"
+CSRF_HEADER = "X-CSRF-Token"
+
+
+@dataclass
+class PendingApproval:
+    request_id: str
+    tool_name: str
+    arguments: dict[str, Any]
+    future: asyncio.Future[bool]
+    created_at: float = field(default_factory=time.time)
+
+
+@dataclass
+class WebTask:
+    task_id: str
+    session_id: str
+    status: str = "running"
+    events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=500))
+    approvals: dict[str, PendingApproval] = field(default_factory=dict)
+    task: asyncio.Task[None] | None = None
+    next_event_id: int = 1
+
+    def emit(self, kind: str, **payload: Any) -> None:
+        self.events.append({"id": self.next_event_id, "type": kind, **payload})
+        self.next_event_id += 1
+
+
+class WebState:
+    def __init__(self) -> None:
+        self.tasks: dict[str, WebTask] = {}
+        self.lock = asyncio.Lock()
+
+
+APP_STATE = web.AppKey("state", WebState)
+USER_ID = web.RequestKey("user_id", int)
+
+
+def _telegram_allowed_ids() -> set[int]:
+    raw = os.getenv("WEB_ALLOWED_USER_IDS", "")
+    ids: set[int] = set()
+    for item in raw.split(","):
+        try:
+            if item.strip():
+                ids.add(int(item.strip()))
+        except ValueError:
+            logger.warning("Ignoring invalid WEB_ALLOWED_USER_IDS value")
+    if config.TELEGRAM_USER_ID:
+        ids.add(config.TELEGRAM_USER_ID)
+    return {value for value in ids if value > 0}
+
+
+def _web_secret() -> str:
+    return os.getenv("WEB_SESSION_SECRET", "").strip()
+
+
+def _bot_token() -> str:
+    return config.TELEGRAM_TOKEN.strip()
+
+
+def _projects() -> list[dict[str, str]]:
+    projects: list[dict[str, str]] = []
+    for path in _list_projects():
+        try:
+            resolved = path.resolve(strict=True)
+            if path.is_symlink() or not resolved.is_dir():
+                continue
+            projects.append({"name": path.name, "path": str(resolved)})
+        except OSError:
+            continue
+    return projects
+
+
+def _project_for_path(path_value: str) -> dict[str, str] | None:
+    resolved = Path(path_value).resolve(strict=True)
+    return next(
+        (project for project in _projects() if project["path"] == str(resolved)), None
+    )
+
+
+def _session_json(session: Session) -> dict[str, Any]:
+    return {
+        "id": session.id,
+        "project": session.project,
+        "workspace": session.workspace,
+        "model": session.model,
+        "mode": session.mode.value,
+        "title": session.title or session.preview(),
+        "preview": session.preview(),
+        "updated_at": session.updated_at,
+    }
+
+
+def _session_owned(session_id: str, user_id: int) -> Session | None:
+    session = Session.load(session_id)
+    if session is None or session.chat_id != user_id:
+        return None
+    if _project_for_path(session.workspace) is None:
+        return None
+    return session
+
+
+def _json_response(data: Any, status: int = 200) -> web.Response:
+    return web.json_response(
+        data, status=status, dumps=lambda value: json.dumps(value, ensure_ascii=False)
+    )
+
+
+@web.middleware
+async def auth_middleware(request: web.Request, handler):
+    if request.path in {
+        "/",
+        "/app.js",
+        "/style.css",
+        "/manifest.webmanifest",
+        "/sw.js",
+        "/icons/icon.svg",
+        "/api/auth/telegram",
+        "/api/health",
+        "/api/public-config",
+    }:
+        return await handler(request)
+    secret = _web_secret()
+    token = request.cookies.get(SESSION_COOKIE)
+    user_id = verify_session(secret, token)
+    if user_id is None or user_id not in _telegram_allowed_ids():
+        return _json_response({"error": "unauthorized"}, 401)
+    request[USER_ID] = user_id
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and not verify_csrf(
+        secret, token, request.headers.get(CSRF_HEADER)
+    ):
+        return _json_response({"error": "csrf"}, 403)
+    return await handler(request)
+
+
+async def _body(request: web.Request) -> dict[str, Any]:
+    if request.content_length is not None and request.content_length > MAX_BODY:
+        raise web.HTTPRequestEntityTooLarge(
+            max_size=MAX_BODY, actual_size=request.content_length
+        )
+    try:
+        value = await request.json()
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise web.HTTPBadRequest(text="Expected JSON body") from exc
+    if not isinstance(value, dict):
+        raise web.HTTPBadRequest(text="Expected JSON object")
+    return value
+
+
+async def index(_: web.Request) -> web.FileResponse:
+    response = web.FileResponse(WEB_DIR / "index.html")
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' https://telegram.org; "
+        "style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+        "frame-src https://oauth.telegram.org; base-uri 'self'; frame-ancestors 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+async def asset(request: web.Request) -> web.FileResponse:
+    name = request.match_info["name"]
+    if request.path.startswith("/icons/"):
+        name = f"icons/{name}"
+    if name not in {
+        "app.js",
+        "style.css",
+        "manifest.webmanifest",
+        "sw.js",
+        "icons/icon.svg",
+    }:
+        raise web.HTTPNotFound()
+    return web.FileResponse(WEB_DIR / name)
+
+
+async def health(_: web.Request) -> web.Response:
+    return _json_response({"ok": True})
+
+
+async def web_config(_: web.Request) -> web.Response:
+    username = os.getenv("WEB_TELEGRAM_BOT_USERNAME", "").strip().lstrip("@")
+    return _json_response({"telegram_bot_username": username})
+
+
+async def telegram_login(request: web.Request) -> web.Response:
+    if not _web_secret() or not _bot_token():
+        return _json_response({"error": "web auth is not configured"}, 503)
+    try:
+        data = await _body(request)
+    except web.HTTPException as exc:
+        return _json_response({"error": exc.text}, exc.status)
+    normalized = {str(key): str(value) for key, value in data.items()}
+    user_id = verify_telegram_login(normalized, _bot_token())
+    if user_id is None or user_id not in _telegram_allowed_ids():
+        return _json_response({"error": "telegram login rejected"}, 403)
+    token = issue_session(_web_secret(), user_id)
+    response = _json_response({"ok": True, "csrf": csrf_token(_web_secret(), token)})
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        httponly=True,
+        secure=True,
+        samesite="Lax",
+        max_age=7 * 86400,
+        path="/",
+    )
+    return response
+
+
+async def logout(request: web.Request) -> web.Response:
+    response = _json_response({"ok": True})
+    response.del_cookie(SESSION_COOKIE, path="/")
+    return response
+
+
+async def me(request: web.Request) -> web.Response:
+    return _json_response(
+        {
+            "user_id": request[USER_ID],
+            "csrf": csrf_token(_web_secret(), request.cookies[SESSION_COOKIE]),
+        }
+    )
+
+
+async def list_projects(_: web.Request) -> web.Response:
+    return _json_response(_projects())
+
+
+async def list_sessions(request: web.Request) -> web.Response:
+    sessions = Session.list_all(chat_id=request[USER_ID])
+    projects = {item["path"] for item in _projects()}
+    return _json_response(
+        [
+            _session_json(session)
+            for session in sessions
+            if session.workspace in projects
+        ]
+    )
+
+
+async def create_session(request: web.Request) -> web.Response:
+    try:
+        payload = await _body(request)
+        project_path = str(payload.get("project", ""))
+        project = _project_for_path(project_path)
+    except (web.HTTPException, OSError, RuntimeError) as exc:
+        if isinstance(exc, web.HTTPException):
+            return _json_response({"error": exc.text}, exc.status)
+        project = None
+    if project is None:
+        return _json_response({"error": "unknown project"}, 400)
+    mode = Mode.PLAN
+    model = router.resolve(mode.value) or config.DEFAULT_MODEL_ID
+    session = Session.new(
+        workspace=project["path"],
+        model=model,
+        mode=mode,
+        project=project["name"],
+        chat_id=request[USER_ID],
+    )
+    session.save()
+    return _json_response(_session_json(session), 201)
+
+
+async def session_detail(request: web.Request) -> web.Response:
+    session = _session_owned(request.match_info["session_id"], request[USER_ID])
+    if session is None:
+        return _json_response({"error": "session not found"}, 404)
+    messages = []
+    for item in session.messages:
+        role = item.get("role")
+        if role in {"user", "assistant"}:
+            content = item.get("content", "")
+            if isinstance(content, list):
+                content = "\n".join(
+                    str(part.get("text", ""))
+                    for part in content
+                    if isinstance(part, dict)
+                )
+            messages.append({"role": role, "content": str(content)[:20_000]})
+    diff = await _git_diff(session.workspace)
+    return _json_response(
+        {"session": _session_json(session), "messages": messages[-100:], "diff": diff}
+    )
+
+
+async def _git_diff(workspace: str) -> str:
+    proc = await asyncio.create_subprocess_exec(
+        "git",
+        "-C",
+        workspace,
+        "diff",
+        "--",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        output, error = await asyncio.wait_for(proc.communicate(), timeout=10)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return "git diff timed out"
+    if proc.returncode:
+        return (error or b"").decode("utf-8", "replace")[:1000]
+    return (output or b"").decode("utf-8", "replace")[:50_000]
+
+
+async def start_task(request: web.Request) -> web.Response:
+    session_id = request.match_info["session_id"]
+    session = _session_owned(session_id, request[USER_ID])
+    if session is None:
+        return _json_response({"error": "session not found"}, 404)
+    try:
+        payload = await _body(request)
+    except web.HTTPException as exc:
+        return _json_response({"error": exc.text}, exc.status)
+    prompt = str(payload.get("prompt", "")).strip()
+    if not prompt or len(prompt) > 12_000:
+        return _json_response({"error": "prompt must be 1..12000 characters"}, 400)
+    state: WebState = request.app[APP_STATE]
+    async with state.lock:
+        if any(
+            task.session_id == session_id
+            and task.status in {"running", "waiting_approval"}
+            for task in state.tasks.values()
+        ):
+            return _json_response({"error": "session already has an active task"}, 409)
+        task_state = WebTask(task_id=secrets.token_urlsafe(12), session_id=session_id)
+        state.tasks[task_state.task_id] = task_state
+        task_state.task = asyncio.create_task(
+            _run_task(request.app, task_state, session, prompt)
+        )
+    return _json_response(
+        {"task_id": task_state.task_id, "status": task_state.status}, 202
+    )
+
+
+async def _run_task(
+    app: web.Application, web_task: WebTask, session: Session, prompt: str
+) -> None:
+    def emit(kind: str, **data: Any) -> None:
+        web_task.emit(kind, **data)
+
+    async def approval(tool_call) -> bool:
+        request_id = secrets.token_urlsafe(10)
+        future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        pending = PendingApproval(
+            request_id=request_id,
+            tool_name=tool_call.name,
+            arguments=tool_call.arguments,
+            future=future,
+        )
+        web_task.approvals[request_id] = pending
+        web_task.status = "waiting_approval"
+        emit(
+            "approval_required",
+            request_id=request_id,
+            tool=pending.tool_name,
+            arguments=pending.arguments,
+        )
+        try:
+            return await asyncio.wait_for(future, timeout=10 * 60)
+        except TimeoutError:
+            emit("approval_expired", request_id=request_id)
+            return False
+        finally:
+            web_task.approvals.pop(request_id, None)
+            if web_task.status == "waiting_approval":
+                web_task.status = "running"
+
+    events = LoopEvents(
+        on_assistant_text=lambda text: emit("assistant", text=text),
+        on_tool_call=lambda tc: emit("tool_call", tool=tc.name, arguments=tc.arguments),
+        on_tool_result=lambda tc, result: emit(
+            "tool_result", tool=tc.name, result=result[:20_000]
+        ),
+        on_usage=lambda usage: emit(
+            "usage",
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cost=usage.cost,
+        ),
+        on_error=lambda text: emit("error", text=text),
+        request_approval=approval,
+        on_reasoning=None,
+    )
+    try:
+        session.add_message({"role": "user", "content": prompt})
+        session.save()
+        client = LLMClient()
+        try:
+            loop = AgentLoop(
+                client=client,
+                session=session,
+                registry=build_registry(),
+                events=events,
+                yolo=False,
+            )
+            result = await loop.run(prompt)
+        finally:
+            await client.close()
+        session.save()
+        web_task.status = "complete" if result.completed else "stopped"
+        emit(
+            "complete",
+            summary=result.final_text,
+            completed=result.completed,
+            cost=result.task_cost,
+            changed_paths=list(result.changed_paths),
+            verification_required=result.verification_required,
+            verification_passed=result.verification_passed,
+        )
+    except asyncio.CancelledError:
+        web_task.status = "cancelled"
+        emit("error", text="Task cancelled")
+        raise
+    except Exception as exc:
+        logger.exception("Web task failed")
+        web_task.status = "error"
+        emit("error", text=str(exc))
+    finally:
+        with contextlib.suppress(Exception):
+            session.save()
+
+
+async def task_events(request: web.Request) -> web.Response:
+    task = request.app[APP_STATE].tasks.get(request.match_info["task_id"])
+    if task is None or task.session_id not in {
+        session.id for session in Session.list_all(chat_id=request[USER_ID])
+    }:
+        return _json_response({"error": "task not found"}, 404)
+    try:
+        after = max(0, int(request.query.get("after", "0")))
+    except ValueError:
+        after = 0
+    return _json_response(
+        {
+            "status": task.status,
+            "events": [event for event in task.events if event["id"] > after],
+        }
+    )
+
+
+async def answer_approval(request: web.Request) -> web.Response:
+    task = request.app[APP_STATE].tasks.get(request.match_info["task_id"])
+    if task is None or task.session_id not in {
+        session.id for session in Session.list_all(chat_id=request[USER_ID])
+    }:
+        return _json_response({"error": "task not found"}, 404)
+    try:
+        payload = await _body(request)
+    except web.HTTPException as exc:
+        return _json_response({"error": exc.text}, exc.status)
+    pending = task.approvals.get(str(payload.get("request_id", "")))
+    if pending is None or pending.future.done():
+        return _json_response({"error": "approval request expired"}, 404)
+    pending.future.set_result(bool(payload.get("approve", False)))
+    return _json_response({"ok": True})
+
+
+def create_app() -> web.Application:
+    app = web.Application(middlewares=[auth_middleware], client_max_size=MAX_BODY)
+    app[APP_STATE] = WebState()
+    app.router.add_get("/", index)
+    app.router.add_get("/icons/{name}", asset)
+    app.router.add_get("/{name:app.js|style.css|manifest.webmanifest|sw.js}", asset)
+    app.router.add_get("/api/health", health)
+    app.router.add_get("/api/public-config", web_config)
+    app.router.add_post("/api/auth/telegram", telegram_login)
+    app.router.add_post("/api/logout", logout)
+    app.router.add_get("/api/me", me)
+    app.router.add_get("/api/projects", list_projects)
+    app.router.add_get("/api/sessions", list_sessions)
+    app.router.add_post("/api/sessions", create_session)
+    app.router.add_get("/api/sessions/{session_id}", session_detail)
+    app.router.add_post("/api/sessions/{session_id}/tasks", start_task)
+    app.router.add_get("/api/tasks/{task_id}/events", task_events)
+    app.router.add_post("/api/tasks/{task_id}/approval", answer_approval)
+    return app
+
+
+def main() -> None:
+    web.run_app(create_app(), host=WEB_HOST, port=int(WEB_PORT), print=None)
