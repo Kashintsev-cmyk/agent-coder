@@ -117,6 +117,7 @@ class LoopResult:
     tier_hint: bool = False  # flex может быть одной из причин временной ошибки
     work_state_updates: int = 0  # B9.1: сколько раз state реально менялся
     files_changed: bool = False  # было ли изменение файлов за этот запуск
+    new_files_read: int = 0  # сколько НОВЫХ файлов прочитано за прогон
     new_work_state_facts: bool = False  # появились ли новые факты за этот запуск
     successful_checks: int = 0  # успешные проверки за этот запуск
     error_message: str = ""  # текст для UI (cost/provider/no_progress)
@@ -414,6 +415,7 @@ class AgentLoop:
         self.session = session
         self.events = events
         self.yolo = yolo
+        self._new_files_read_this_iter = 0
         # Состояние fallback-роутера на время одного run().
         self._router_state = RouterState(
             manual_model=session.model if session.model_manual else None,
@@ -580,9 +582,11 @@ class AgentLoop:
         work_state_updates = 0
 
         iteration = 0
+        total_new_files_read = 0  # аккумулятор за весь прогон
         while iteration < max_iter:
             iteration += 1
             logger.debug("Итерация %d", iteration)
+            self._new_files_read_this_iter = 0  # сброс на каждой итерации
             fixed = self.session.sanitize_tool_calls()
             if fixed:
                 logger.warning("Восстановлено %d dangling tool_calls", fixed)
@@ -624,11 +628,27 @@ class AgentLoop:
             # Берём max(факт, оценка всей истории в шкале провайдера):
             # оценка покрывает хвост, добавившийся после прошлого запроса.
             if last_llm_messages_len == 0 and self.session.last_input_tokens > 0:
-                whole = compression.estimate_tokens(self.session.messages)
-                effective_tokens = max(
-                    self.session.last_input_tokens, round(whole * ratio)
-                )
+                # Первая итерация нового прогона: last_llm_messages_len=0, поэтому
+                # new_msgs — ВСЯ история, которую last_input_tokens уже измерил.
+                # Прибавлять её эвристику к факту нельзя — двойной счёт.
+                # Берём max(факт, оценка всей истории в шкале провайдера).
+                raw_whole = compression.estimate_tokens(self.session.messages)
+                if (
+                    self.session.last_input_tokens
+                    and self.session.last_estimate_tokens
+                    and self.session.last_estimate_tokens > 0
+                ):
+                    ratio = (
+                        self.session.last_input_tokens
+                        / self.session.last_estimate_tokens
+                    )
+                    ratio = min(max(ratio, RATIO_FLOOR), RATIO_CEIL)
+                    whole = int(raw_whole * ratio)
+                else:
+                    whole = raw_whole
+                effective_tokens = max(self.session.last_input_tokens, whole)
             else:
+                # Не первая итерация: факт + оценка НОВЫХ сообщений.
                 effective_tokens = self.session.last_input_tokens + delta_tokens
             if effective_tokens > soft or self.session.last_input_tokens > soft:
                 logger.debug(
@@ -1146,6 +1166,13 @@ class AgentLoop:
                     work_state_updates=work_state_updates,
                 )
 
+            # Умная защита: если прочитаны НОВЫЕ файлы — это прогресс,
+            # даже если не было правок. Иначе защита от зацикливания
+            # убивает продуктивное исследование кодовой базы.
+            if getattr(self, "_new_files_read_this_iter", 0) > 0:
+                progress_made = True
+                total_new_files_read += self._new_files_read_this_iter
+
             if progress_made:
                 iterations_since_progress = 0
             elif read_only_iteration:
@@ -1186,6 +1213,7 @@ class AgentLoop:
             return LoopResult(
                 iterations_used=max_iter,
                 limit_reached=True,
+                new_files_read=total_new_files_read,
                 consecutive_errors=consecutive_errors,
                 work_state_updates=work_state_updates,
                 files_changed=files_changed_this_run,
@@ -1284,7 +1312,10 @@ class AgentLoop:
                 read_file_path = path
                 digest = make_read_digest(path, outcome.output)
                 if digest:
+                    is_new = path not in self.session.read_paths
                     self.session.read_paths[path] = digest
+                    if is_new:
+                        self._new_files_read_this_iter += 1  # <--- ИНКРЕМЕНТ
 
         self._append_tool_result(tc, outcome.output)
         await _maybe_await(self.events.on_tool_result, tc, outcome.output)
