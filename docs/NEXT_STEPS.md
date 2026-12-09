@@ -83,6 +83,35 @@
 
 Код: `agent_coder/telegram/handlers/task.py` (`handle_task_photo`).
 
+
+## P2. Единая точка входа (SSOT) для CLI / bot / web
+
+Сейчас три разрозненные entry point:
+- `agent-coder` → `__main__.py` (CLI/REPL)
+- `agent-coder-bot` → `telegram/bot.py:main` (Telegram)
+- `agent-coder.web` → `web.py:main` (aiohttp, отдельный процесс)
+
+`chat_bot` решает это иначе: один процесс `python -m chat_bot`, внутри
+`asyncio.gather` поднимает и Telegram, и web (`bot.py:1789–1798`).
+
+Цель: `agent-coder-serve` — единая точка, которая:
+- читает `.env`;
+- поднимает Telegram-бота (polling);
+- поднимает aiohttp web (порт `WEB_PORT`);
+- корректно гасит оба по SIGTERM;
+- логирует, что и на каком порту слушает.
+
+Флаги для отладки: `--no-bot`, `--no-web`, `--cli`.
+
+Существующие entry points **оставить** (для отладки). Production —
+`agent-coder-serve` (один процесс), как в `chat_bot`.
+
+Код: `agent_coder/serve.py` (новый), `pyproject.toml` (`[project.scripts]`),
+`deploy/agent-coder-bot.service` → `ExecStart=.../agent-coder-serve`.
+
+Пока (2026-12-09) web запущен **отдельным** systemd-юнитом
+`agent-coder-web.service`; это временное решение, не SSOT.
+
 ## P3. Мультиагентность
 
 Сейчас один агент на чат. Можно добавить «субагента» для исследования

@@ -184,8 +184,13 @@ async def _body(request: web.Request) -> dict[str, Any]:
 
 async def index(_: web.Request) -> web.FileResponse:
     response = web.FileResponse(WEB_DIR / "index.html")
+    # 'unsafe-eval' нужен для telegram-widget.js (он использует eval).
+    # Без него виджет входа не загружается (CSP violation в консоли).
+    # Компромисс: сайт — личный, доступ по allowlist (TELEGRAM_USER_ID),
+    # поэтому риск от 'unsafe-eval' ограничен.
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self' https://telegram.org; "
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-eval' https://telegram.org; "
         "style-src 'self'; img-src 'self' data:; connect-src 'self'; "
         "frame-src https://oauth.telegram.org; base-uri 'self'; frame-ancestors 'none'"
     )
@@ -517,3 +522,7 @@ def create_app() -> web.Application:
 
 def main() -> None:
     web.run_app(create_app(), host=WEB_HOST, port=int(WEB_PORT), print=None)
+
+
+if __name__ == "__main__":
+    main()
