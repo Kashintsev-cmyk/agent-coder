@@ -519,6 +519,7 @@ CI (GitHub Actions) запускает Ruff lint/format, mypy, Bandit, pip-audit
 ## Развитие
 
 Актуальные направления и статусы: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Бэклог направлений (безопасность, UX, рефакторинг): [`docs/NEXT_STEPS.md`](docs/NEXT_STEPS.md).
 Подтверждённые баги и технический долг: [`docs/FINDINGS.md`](docs/FINDINGS.md).
 PDF-отчёты пока не планируются; формат отчётов — Markdown.
 
