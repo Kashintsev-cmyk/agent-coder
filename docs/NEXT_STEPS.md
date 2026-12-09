@@ -108,12 +108,24 @@
 - Доступность: `aria-live`, `prefers-reduced-motion`, клавиатура.
 
 **Порядок работ:**
-1. PWA-каркас (100dvh, safe-area, sticky composer).
-2. Копирование сообщения + плавающая стрелка.
-3. Стриминг / прогресс.
-4. Поиск по чату + счётчики.
-5. WebSocket вместо polling.
-6. Оффлайн-режим.
+1. ✅ PWA-каркас — сделано (2026-12-09): `100dvh`, `safe-area-inset`,
+   full-height flex-раскладка. Страница не скроллится, `.messages` —
+   единственный скролл-контейнер; композер прибит к низу через flex,
+   **не** `position: sticky` (sticky ломается на коротком контенте и
+   конфликтует с `overflow:hidden` предков; тот же подход в
+   `chat_bot/web/style.css` — prod).
+   Замер до/после (YaBrowser): `composer.top` 58 752 → 671 при
+   `innerHeight` 736; `pageScrolls: false`.
+   **P1.1b (TODO)**: drawer для `.sidebar` на мобиле — сейчас скрыт,
+   сессии через `<select>` в toolbar; UX провисает.
+   **P1.1c (TODO, если проявится)**: `interactive-widget=resizes-content`
+   в `<meta name="viewport">`, если Android-клавиатура перекрывает
+   композер (chat_bot это не использует — не проверено).
+2. Копирование сообщения + плавающая стрелка «вниз».
+3. Стриминг / прогресс итераций.
+4. Поиск по чату + счётчики токенов/стоимости.
+5. WebSocket вместо polling `/api/tasks/{id}/events`.
+6. Оффлайн-режим через Service Worker.
 
 Источники для сверки: `chat_bot/web/`, индустриальные практики
 (Codex CLI web, OpenHands web, Cline webview).
