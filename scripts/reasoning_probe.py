@@ -115,7 +115,7 @@ MSG = [{"role": "user", "content": PROMPT}]
 
 def _describe(kwargs: dict[str, Any]) -> str:
     """Короткое описание того, что реально уйдёт в запросе."""
-    shown = {}
+    shown: dict[str, Any] = {}
     for key in ("reasoning_effort", "verbosity", "temperature", "max_tokens"):
         if key in kwargs:
             shown[key] = kwargs[key]
