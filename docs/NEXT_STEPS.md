@@ -127,7 +127,9 @@
    **P1.3b (TODO)**: отмена задачи — нужен `/api/tasks/{id}/cancel` в
    `agent_coder/web.py` (сейчас `WebTask.task` = `asyncio.Task`, есть что
    `cancel()`-ить), кнопка «Стоп» в `.chat-header`.
-4. Поиск по чату + счётчики токенов/стоимости.
+4. ✅ Поиск по чату + счётчики токенов/стоимости (2026-12-09):
+   `applyChatSearch` (Ctrl/Cmd+F, `<mark>`-подсветка, «3/17», Enter/Shift+Enter,
+   Escape), per-task `.task-stats` по событию `usage` (вход/выход/стоимость).
 5. WebSocket вместо polling `/api/tasks/{id}/events`.
 6. Оффлайн-режим через Service Worker.
 

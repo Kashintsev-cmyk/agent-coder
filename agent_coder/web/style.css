@@ -103,3 +103,32 @@ select { font: inherit; color: inherit; background: #111c30; border: 1px solid #
 @media (prefers-reduced-motion: reduce) {
   .typing { animation: none; opacity: 1; }
 }
+
+/* Шаг 4: поиск по чату + per-task метрики */
+.icon-btn {
+  background: transparent; border: 1px solid #334155; color: #e5e7eb;
+  border-radius: 8px; padding: 6px 10px; font-size: 1rem;
+}
+.icon-btn:hover { background: #1e293b; }
+.chat-search {
+  display: flex; align-items: center; gap: 6px;
+  padding: 8px 16px; border-bottom: 1px solid #1e293b; background: #0f172a;
+}
+.chat-search input {
+  flex: 1; background: #111c30; border: 1px solid #334155; color: #e5e7eb;
+  border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 0.9rem; outline: none;
+}
+.chat-search input:focus { border-color: #3b82f6; }
+.chat-search-count { color: #94a3b8; font-size: 0.8rem; min-width: 44px; text-align: center; }
+.chat-search button {
+  background: #1e293b; border: 1px solid #334155; color: #e5e7eb;
+  border-radius: 6px; padding: 4px 10px; font-size: 0.85rem;
+}
+.chat-search button:hover { background: #334155; }
+mark.chat-search-hit { background: #fbbf24aa; color: inherit; padding: 0 1px; border-radius: 2px; }
+mark.chat-search-hit.current { background: #f97316; color: #0b1020; }
+.event.task-stats { border-color: #3b82f6; background: #1d4ed811; font-size: 0.8rem; color: #bfdbfe; }
+@media (max-width: 760px) {
+  .chat-search { padding: 6px 10px; }
+  .chat-search-count { min-width: 36px; }
+}

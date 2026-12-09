@@ -3,40 +3,73 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#111827">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="description" content="Личный веб-интерфейс agent-coder">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="description" content="Личный веб-интерфейс agent-coder">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <title>agent-coder</title>
 </head>
 <body>
-  <main class="shell">
-    <header><div><span class="eyebrow">PERSONAL CODING AGENT</span><h1>agent-coder</h1></div><button id="logout" class="quiet hidden">Выйти</button></header>
-    <section id="login" class="card hidden">
-      <h2>Вход через Telegram</h2>
-      <p>Доступ разрешён только владельцу, указанному в настройках сервера.</p>
-      <div id="telegram-login"></div>
-      <p id="login-error" class="error"></p>
-    </section>
-    <section id="workspace" class="hidden">
-      <div class="toolbar card">
-        <label>Проект<select id="project"></select></label>
-        <button id="new-session">Новая сессия</button>
-        <label class="session-picker">Сессия<select id="session"></select></label>
-      </div>
-      <div class="layout">
-        <section class="card conversation">
-          <div class="section-heading"><h2>Рабочая сессия</h2><span id="status" class="status">Готов</span></div>
-          <div id="messages" class="messages"><p class="muted">Выберите или создайте сессию и отправьте задачу.</p></div>
-          <form id="prompt-form"><textarea id="prompt" maxlength="12000" rows="3" placeholder="Опишите задачу…" required></textarea><div class="form-actions"><small>Планирование; опасные действия требуют подтверждения.</small><button id="send" type="submit">Запустить</button></div></form>
-        </section>
-        <aside class="card sidebar"><h2>Проекты и сессии</h2><div id="session-list" class="session-list"></div><h3>События</h3><div id="events" class="event-list"></div></aside>
+  <main class="app">
+    <section id="login" class="login-view hidden">
+      <div class="login-card">
+        <h2>Вход через Telegram</h2>
+        <p>Доступ разрешён только владельцу.</p>
+        <div id="telegram-login"></div>
+        <p id="login-error" class="error"></p>
       </div>
     </section>
-    <footer>agent-coder · интерфейс для личного использования</footer>
+
+    <section id="workspace" class="workspace hidden">
+      <aside class="sidebar">
+        <div class="sidebar-top">
+          <h1 class="brand">agent-coder</h1>
+          <label class="project-picker">
+            Проект
+            <select id="project"></select>
+          </label>
+          <button id="new-session" class="new-session-btn">Новая сессия</button>
+        </div>
+        <div id="session-list" class="session-list"></div>
+        <div class="sidebar-bottom">
+          <button id="logout" class="quiet hidden">Выйти</button>
+        </div>
+      </aside>
+
+      <main class="chat-main">
+        <header class="chat-header">
+          <h2 id="current-session-title">Выберите сессию</h2>
+          <span id="status" class="status">Готов</span>
+          <button id="chat-search-toggle" type="button" class="icon-btn" aria-label="Поиск по чату" title="Поиск (Ctrl+F)">🔍</button>
+        </header>
+
+        <div id="chat-search" class="chat-search hidden" role="search">
+          <input id="chat-search-input" type="search" placeholder="Поиск по чату…" aria-label="Поиск по чату">
+          <span id="chat-search-count" class="chat-search-count" aria-live="polite"></span>
+          <button id="chat-search-prev" type="button" aria-label="Предыдущее совпадение">↑</button>
+          <button id="chat-search-next" type="button" aria-label="Следующее совпадение">↓</button>
+          <button id="chat-search-close" type="button" aria-label="Закрыть поиск">×</button>
+        </div>
+
+        <div class="stream-wrapper">
+          <div id="stream" class="stream">
+            <p class="muted empty-state">Выберите или создайте сессию и отправьте задачу.</p>
+          </div>
+          <button id="scroll-to-bottom" class="scroll-to-bottom hidden" aria-label="Прокрутить вниз">↓</button>
+        </div>
+
+        <div class="composer-wrapper">
+          <form id="prompt-form" class="composer">
+            <textarea id="prompt" maxlength="12000" rows="3" placeholder="Опишите задачу…" required></textarea>
+            <button id="send" type="submit">Запустить</button>
+          </form>
+          <div id="session-stats" class="session-stats"></div>
+        </div>
+      </main>
+    </section>
   </main>
   <script src="/app.js" defer></script>
 </body>

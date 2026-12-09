@@ -14,6 +14,11 @@ let toolCallCount = 0;
 let taskStartedAt = 0;
 let typingEl = null;
 let typingTimer = null;
+let taskInput = 0;
+let taskOutput = 0;
+let taskCost = 0;
+let searchMatches = [];
+let searchIndex = -1;
 
 function plural(n, one, few, many) {
   const m10 = n % 10, m100 = n % 100;
@@ -26,6 +31,9 @@ function resetTaskUi() {
   currentAssistantBubble = null;
   toolCallCount = 0;
   taskStartedAt = 0;
+  taskInput = 0;
+  taskOutput = 0;
+  taskCost = 0;
   hideTyping();
 }
 
@@ -151,9 +159,124 @@ function addEvent(type, text) {
 }
 
 function updateStats(usage) {
-  totalTokens += (usage.input_tokens || 0) + (usage.output_tokens || 0);
-  totalCost += Number(usage.cost) || 0;
+  const inp = Number(usage.input_tokens) || 0;
+  const out = Number(usage.output_tokens) || 0;
+  const cost = Number(usage.cost) || 0;
+  totalTokens += inp + out;
+  totalCost += cost;
+  taskInput += inp;
+  taskOutput += out;
+  taskCost += cost;
   $("session-stats").textContent = `Токенов: ${totalTokens.toLocaleString()} · Стоимость: $${totalCost.toFixed(4)}`;
+}
+
+function appendTaskStats() {
+  if (!taskInput && !taskOutput && !taskCost) return;
+  const el = document.createElement("div");
+  el.className = "event task-stats";
+  const kind = document.createElement("span"); kind.className = "kind"; kind.textContent = "Метрики";
+  const body = document.createElement("div");
+  body.textContent =
+    `вход: ${taskInput.toLocaleString()} · выход: ${taskOutput.toLocaleString()} · стоимость: $${taskCost.toFixed(4)}`;
+  el.append(kind, body);
+  breakAssistantStream();
+  appendToStream(el);
+}
+
+// --- поиск по чату ---
+function openSearch() {
+  $("chat-search").classList.remove("hidden");
+  const input = $("chat-search-input");
+  input.focus();
+  input.select();
+}
+function closeSearch() {
+  $("chat-search").classList.add("hidden");
+  clearSearchHighlights();
+  searchMatches = [];
+  searchIndex = -1;
+  updateSearchCounter();
+}
+function clearSearchHighlights() {
+  stream().querySelectorAll("mark.chat-search-hit").forEach((m) => {
+    const parent = m.parentNode;
+    parent.replaceChild(document.createTextNode(m.textContent || ""), m);
+    parent.normalize();
+  });
+}
+function applyChatSearch() {
+  clearSearchHighlights();
+  searchMatches = [];
+  const q = $("chat-search-input").value.trim();
+  if (!q) { searchIndex = -1; updateSearchCounter(); return; }
+  const needle = q.toLowerCase();
+  const walker = document.createTreeWalker(
+    stream(),
+    NodeFilter.SHOW_TEXT,
+    { acceptNode: (n) => {
+      if (!n.nodeValue || !n.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+      const p = n.parentElement;
+      if (!p) return NodeFilter.FILTER_REJECT;
+      if (p.closest(".role, .message-actions, .kind, .scroll-to-bottom, .typing, .chat-search")) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    } }
+  );
+  const nodes = [];
+  let node;
+  while ((node = walker.nextNode())) nodes.push(node);
+  for (const textNode of nodes) {
+    const text = textNode.nodeValue;
+    const lower = text.toLowerCase();
+    let idx = 0;
+    let lastEnd = 0;
+    const frag = document.createDocumentFragment();
+    let found = false;
+    while ((idx = lower.indexOf(needle, lastEnd)) !== -1) {
+      frag.append(document.createTextNode(text.slice(lastEnd, idx)));
+      const mark = document.createElement("mark");
+      mark.className = "chat-search-hit";
+      mark.textContent = text.slice(idx, idx + q.length);
+      frag.append(mark);
+      searchMatches.push(mark);
+      lastEnd = idx + q.length;
+      found = true;
+    }
+    if (found) {
+      frag.append(document.createTextNode(text.slice(lastEnd)));
+      textNode.parentNode.replaceChild(frag, textNode);
+    }
+  }
+  if (searchMatches.length) {
+    searchIndex = 0;
+    highlightCurrentMatch();
+  } else {
+    searchIndex = -1;
+    updateSearchCounter();
+  }
+}
+function highlightCurrentMatch() {
+  searchMatches.forEach((m, i) => m.classList.toggle("current", i === searchIndex));
+  if (searchIndex >= 0 && searchMatches[searchIndex]) {
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    searchMatches[searchIndex].scrollIntoView({ block: "center", behavior });
+  }
+  updateSearchCounter();
+}
+function moveChatSearch(delta) {
+  if (!searchMatches.length) return;
+  searchIndex = (searchIndex + delta + searchMatches.length) % searchMatches.length;
+  highlightCurrentMatch();
+}
+function updateSearchCounter() {
+  const el = $("chat-search-count");
+  if (!el) return;
+  if (!searchMatches.length) {
+    el.textContent = $("chat-search-input").value.trim() ? "0/0" : "";
+    return;
+  }
+  el.textContent = `${searchIndex + 1}/${searchMatches.length}`;
 }
 
 function showTelegramLogin() {
@@ -273,6 +396,7 @@ async function pollEvents() {
         if (item.summary) addEvent("Итог", item.summary);
         if (item.changed_paths?.length) addEvent("Изменённые файлы", item.changed_paths.join(", "));
         addEvent("Проверки", item.verification_required ? (item.verification_passed ? "Пройдены" : "Требуют внимания") : "Не требовались");
+        appendTaskStats();
       } else if (item.type === "tool_call") {
         toolCallCount += 1;
         breakAssistantStream();
@@ -300,6 +424,29 @@ streamEl.addEventListener("scroll", updateScrollToBottom);
 scrollBtn.addEventListener("click", () => {
   const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
   streamEl.scrollTo({ top: streamEl.scrollHeight, behavior });
+});
+
+// --- шаг 4: поиск по чату (Ctrl/Cmd+F) ---
+$("chat-search-toggle").addEventListener("click", openSearch);
+$("chat-search-close").addEventListener("click", closeSearch);
+$("chat-search-input").addEventListener("input", applyChatSearch);
+$("chat-search-input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    moveChatSearch(event.shiftKey ? -1 : 1);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    closeSearch();
+  }
+});
+$("chat-search-prev").addEventListener("click", () => moveChatSearch(-1));
+$("chat-search-next").addEventListener("click", () => moveChatSearch(1));
+document.addEventListener("keydown", (event) => {
+  const isFind = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f";
+  if (!isFind) return;
+  if ($("workspace").classList.contains("hidden")) return;
+  event.preventDefault();
+  openSearch();
 });
 
 $("new-session").addEventListener("click", async () => {

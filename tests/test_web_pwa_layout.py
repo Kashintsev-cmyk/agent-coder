@@ -56,3 +56,21 @@ def test_streaming_and_typing():
     css = (WEB / "style.css").read_text(encoding="utf-8")
     assert ".typing" in css
     assert "prefers-reduced-motion" in css, "typing-анимация должна уважать reduce"
+
+
+def test_chat_search_and_task_stats():
+    """P1.4: поиск по чату + per-task счётчики токенов/стоимости."""
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "applyChatSearch" in js
+    assert "moveChatSearch" in js
+    assert "chat-search-hit" in js
+    assert "appendTaskStats" in js
+    assert "taskInput" in js and "taskOutput" in js and "taskCost" in js
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert 'id="chat-search"' in html
+    assert 'id="chat-search-input"' in html
+    assert 'id="chat-search-toggle"' in html
+    css = (WEB / "style.css").read_text(encoding="utf-8")
+    assert ".chat-search" in css
+    assert "mark.chat-search-hit" in css
+    assert ".task-stats" in css
