@@ -20,6 +20,16 @@
 | `search` | ripgrep по workspace | `MAX_MATCHES=200`, `MAX_MATCH_LINE_CHARS=300`, timeout 15с, skip кешей | — |
 | `search_history` | Поиск по архиву сжатой истории | `MAX_MATCHES=30`, snippet 540 симв. | — |
 
+## search: fixed_strings
+
+По умолчанию `fixed_strings: true` — поиск литеральный.
+Строки с `(`, `)`, `[`, `]`, `{`, `}`, `.`, `*`, `+`, `?` ищутся как есть,
+без экранирования. Пример: `AgentLoop(` найдётся как есть.
+
+Если нужен regex — передать `fixed_strings: false` и экранировать
+спецсимволы. Без этого `(` воспринимается как начало группы и ripgrep
+падает с ошибкой «unclosed group».
+
 ## Git
 
 | Инструмент | Что делает | Лимиты | Approval |
