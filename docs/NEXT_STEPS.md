@@ -116,8 +116,8 @@
    `chat_bot/web/style.css` — prod).
    Замер до/после (YaBrowser): `composer.top` 58 752 → 671 при
    `innerHeight` 736; `pageScrolls: false`.
-   **P1.1b (TODO)**: drawer для `.sidebar` на мобиле — сейчас скрыт,
-   сессии через `<select>` в toolbar; UX провисает.
+   **P1.1b ✅** (2026-12-09): drawer `.sidebar` — collapsed на десктопе
+   (`localStorage`), выезжает по ☰ на мобиле + overlay + Escape.
    **P1.1c (TODO, если проявится)**: `interactive-widget=resizes-content`
    в `<meta name="viewport">`, если Android-клавиатура перекрывает
    композер (chat_bot это не использует — не проверено).

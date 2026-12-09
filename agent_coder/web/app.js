@@ -449,6 +449,34 @@ document.addEventListener("keydown", (event) => {
   openSearch();
 });
 
+// --- drawer-сайдбар ---
+const sidebarIsMobile = () => window.matchMedia("(max-width: 760px)").matches;
+function closeSidebarMobile() {
+  closeSidebarMobile();
+  $("sidebar-overlay").classList.add("hidden");
+}
+$("sidebar-toggle").addEventListener("click", () => {
+  const sb = $("sessions-sidebar");
+  if (sidebarIsMobile()) {
+    if (sb.classList.toggle("open")) $("sidebar-overlay").classList.remove("hidden");
+    else $("sidebar-overlay").classList.add("hidden");
+  } else {
+    sb.classList.toggle("collapsed");
+    try {
+      localStorage.setItem("sidebar-collapsed", sb.classList.contains("collapsed") ? "1" : "0");
+    } catch {}
+  }
+});
+$("sidebar-overlay").addEventListener("click", closeSidebarMobile);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeSidebarMobile();
+});
+try {
+  if (!sidebarIsMobile() && localStorage.getItem("sidebar-collapsed") === "1") {
+    $("sessions-sidebar").classList.add("collapsed");
+  }
+} catch {}
+
 $("new-session").addEventListener("click", async () => {
   try {
     const session = await api("/sessions", { method: "POST", body: JSON.stringify({ project: $("project").value }) });

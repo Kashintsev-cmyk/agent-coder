@@ -74,3 +74,20 @@ def test_chat_search_and_task_stats():
     assert ".chat-search" in css
     assert "mark.chat-search-hit" in css
     assert ".task-stats" in css
+
+
+def test_sidebar_drawer():
+    """Drawer-сайдбар: collapsed (desktop) + open (mobile) + overlay."""
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert 'id="sessions-sidebar"' in html
+    assert 'id="sidebar-toggle"' in html
+    assert 'id="sidebar-overlay"' in html
+    css = (WEB / "style.css").read_text(encoding="utf-8")
+    assert ".sidebar.collapsed" in css
+    assert ".sidebar.open" in css
+    assert ".sidebar-overlay" in css
+    assert "translateX(-100%)" in css
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "sidebar-toggle" in js
+    assert "sidebar-overlay" in js
+    assert "sidebar-collapsed" in js
