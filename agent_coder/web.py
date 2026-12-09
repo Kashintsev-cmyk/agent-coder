@@ -567,6 +567,7 @@ async def _run_task(
         session.add_message({"role": "user", "content": prompt})
         session.save()
         client = LLMClient()
+        await client.start()
         try:
             loop = AgentLoop(
                 client=client,
