@@ -548,6 +548,9 @@ async def _run_task(
                 bool(getattr(result, "files_changed", False))
                 or bool(getattr(result, "new_work_state_facts", False))
                 or bool(getattr(result, "successful_checks", 0))
+                or bool(
+                    getattr(result, "new_files_read", 0)
+                )  # Исследование — это прогресс!
             )
             if not has_progress:
                 return

@@ -325,7 +325,7 @@ class Config:
 
     # Авто-продолжение: сколько раз бот сам шлёт "продолжи", если агент
     # остановился на лимите, но задача не завершена.
-    MAX_AUTO_CONTINUE: int = int(os.getenv("MAX_AUTO_CONTINUE", "0"))
+    MAX_AUTO_CONTINUE: int = int(os.getenv("MAX_AUTO_CONTINUE", "3"))
 
     # Watchdog: если столько tool-результатов подряд начинаются с "Ошибка" —
     # останавливаемся, чтобы не зациклиться и не сжечь баланс.
