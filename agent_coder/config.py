@@ -127,7 +127,7 @@ def _recommended_from_fit(
             (mid for mid in model_ids if mode in fit.get(mid, [])),
             default,
         )
-        for mode in ("act", "plan")
+        for mode in ("plan",)
     }
 
 
@@ -142,7 +142,7 @@ class Config:
     ROUTERAI_TIMEOUT: float = float(os.getenv("ROUTERAI_TIMEOUT", "300.0"))
 
     # Модели
-    MODEL_MAIN: str = os.getenv("MODEL_MAIN", "deepseek/deepseek-v4.1-flash-1017")
+    MODEL_MAIN: str = os.getenv("MODEL_MAIN", "openai/gpt-6.1-sol")
     # Fallback для RECOMMENDED_MODEL_BY_MODE (см. telegram/handlers/project_utils.py).
 
     # Единый список моделей (B1): UI, роутер, дефолты.
@@ -181,7 +181,7 @@ class Config:
 
     # Модель по умолчанию (должна входить в MODEL_IDS)
     DEFAULT_MODEL_ID: str = os.getenv(
-        "DEFAULT_MODEL_ID", "deepseek/deepseek-v4.1-flash-1017"
+        "DEFAULT_MODEL_ID", "openai/gpt-6.1-sol"
     )
 
     # B1: соответствие «модель → режимы, для которых подходит».
@@ -193,14 +193,14 @@ class Config:
     MODEL_MODE_FIT: ClassVar[dict[str, list[str]]] = {
         # chat_bot fast-tier models. Keep the established mode winners while
         # exposing the same exact IDs as its runtime selector.
-        "deepseek/deepseek-v4.1-flash-1017": ["act", "plan"],
-        "anthropic/claude-haiku-5.5": ["act"],
-        "openai/gpt-6-luna": ["plan", "act"],
-        "deepseek/deepseek-v4-pro-0813": ["plan", "act"],
-        "openai/gpt-6.1-terra": ["plan", "act"],
-        "anthropic/claude-sonnet-5.5": [],
-        "openai/gpt-6.1-sol": ["plan", "act"],
-        "anthropic/claude-opus-5.5": [],
+        "deepseek/deepseek-v4.1-flash-1017": ["plan"],
+        "anthropic/claude-haiku-5.5": ["plan"],
+        "openai/gpt-6-luna": ["plan"],
+        "deepseek/deepseek-v4-pro-0813": ["plan"],
+        "openai/gpt-6.1-terra": ["plan"],
+        "anthropic/claude-sonnet-5.5": ["plan"],
+        "openai/gpt-6.1-sol": ["plan"],
+        "anthropic/claude-opus-5.5": ["plan"],
     }
 
     # Рекомендованная модель по режиму: ПЕРВАЯ в MODEL_IDS, для которой
@@ -217,7 +217,7 @@ class Config:
     # NOTE: fixture has testpaths bug (benchmark_target.py root
     # tests not collected) — 4/6 tasks soft-pass unverified.
     # Re-run after fixture fix; revision possible.
-    RECOMMENDED_MODEL_BY_MODE["act"] = "openai/gpt-6-luna"
+    RECOMMENDED_MODEL_BY_MODE["plan"] = "openai/gpt-6.1-sol"
 
     # Model catalog (кэш метаданных моделей из RouterAI)
     # TTL дискового кэша каталога моделей, часы (минимум 1)
@@ -464,7 +464,7 @@ class Config:
                         f"не подходит для режима (нет в MODEL_MODE_FIT[{mid!r}])"
                     )
             # MODEL_MODE_FIT: ключи ∈ MODEL_IDS, режимы — известные.
-            known_modes = {"act", "plan"}
+            known_modes = {"plan"}
             for mid, modes in cls.MODEL_MODE_FIT.items():
                 if mid not in seen:
                     errors.append(

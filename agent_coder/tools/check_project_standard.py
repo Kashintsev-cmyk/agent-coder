@@ -2,7 +2,7 @@
 
 Читает структуру проекта и pyproject.toml, возвращает JSON с issues.
 Ничего не пишет — правки делает вызывающий агент через write_file/
-edit_file/run_command в ACT.
+edit_file/run_command в PLAN.
 """
 
 from __future__ import annotations

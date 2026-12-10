@@ -494,7 +494,10 @@ async def cb_mode(query: CallbackQuery) -> None:
         await query.answer("Сессия не найдена", show_alert=True)
         return
     # Старые Telegram-кнопки act тоже ведут в единый режим PLAN.
-    mode_map = {"plan": Mode.PLAN, "act": Mode.PLAN}
+    mode_map = {
+        "plan": Mode.PLAN,
+        "act": Mode.PLAN,
+    }  # act — legacy алиас для старых клиентов
     new_mode = mode_map.get(mode_str)
     if new_mode is None:
         await query.answer("Неизвестный режим", show_alert=True)

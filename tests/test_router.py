@@ -22,18 +22,18 @@ def fresh_router():
 def test_resolve_manual_overrides_everything(fresh_router):
     manual = config.MODEL_IDS[-1]
     assert fresh_router.resolve("plan", manual_model=manual) == manual
-    assert fresh_router.resolve("act", manual_model=manual) == manual
+    assert fresh_router.resolve("plan", manual_model=manual) == manual
 
 
 def test_resolve_uses_recommended_for_all_modes(fresh_router):
-    for mode in ("act", "plan"):
+    for mode in ("plan",):
         rec = config.RECOMMENDED_MODEL_BY_MODE[mode]
         assert fresh_router.resolve(mode) == rec
 
 
 def test_resolve_falls_back_when_recommended_does_not_fit(monkeypatch, fresh_router):
     rec = "vendor/recommended-does-not-fit"
-    monkeypatch.setitem(config.RECOMMENDED_MODEL_BY_MODE, "act", rec)
+    monkeypatch.setitem(config.RECOMMENDED_MODEL_BY_MODE, "plan", rec)
     original = fresh_router.fits_context
 
     def fake_fits(model_id, tokens=0):
@@ -42,7 +42,7 @@ def test_resolve_falls_back_when_recommended_does_not_fit(monkeypatch, fresh_rou
         return original(model_id, tokens)
 
     monkeypatch.setattr(fresh_router, "fits_context", fake_fits)
-    chosen = fresh_router.resolve("act")
+    chosen = fresh_router.resolve("plan")
     assert chosen != rec
     assert chosen == config.MODEL_IDS[0]
 

@@ -36,7 +36,7 @@ def resolve_read_target(
         except (ValueError, OSError):
             return None, f"Путь выходит за пределы read-only проекта @{name}"
         if ctx.audit_scopes:
-            return None, "В AUDIT со scope чтение подключённых проектов запрещено"
+            return None, "В PLAN со scope чтение подключённых проектов запрещено"
         return ReadTarget(root, target, True, f"@{name}"), None
 
     root = Path(ctx.workspace).resolve()

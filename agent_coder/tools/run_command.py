@@ -758,7 +758,7 @@ def _scope_violation(cmd: str, scopes: list[str]) -> str | None:
             if not in_scope(rel, scopes):
                 return (
                     f"Ошибка: путь {tok!r} вне области аудита {scopes}. "
-                    f"В AUDIT читай только файлы из указанных путей."
+                    f"В PLAN читай только файлы из указанных путей."
                 )
     return None
 
@@ -834,7 +834,7 @@ run_command_tool = Tool(
     description=(
         "Выполнить shell-команду в рабочей директории. Для поиска и чтения "
         "файлов проекта используй search, read_file или read_files, а не shell. "
-        "В PLAN и AUDIT без "
+        "В PLAN без "
         "подтверждения разрешены только read-only формы из whitelist "
         "(аргументы и флаги тоже ограничены): df, free, uptime, du, lsblk, "
         "blkid, swapon, swapoff --show, mount, findmnt, stat, file, readlink, "

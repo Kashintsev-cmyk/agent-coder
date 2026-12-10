@@ -129,20 +129,6 @@ class ModelInfo:
 # тянет model_catalog при старте.
 _FALLBACK_CATALOG: dict[str, ModelInfo] = {
     # --- Модели с явно заданными capability-флагами ---
-    "deepseek/deepseek-v4-flash": ModelInfo(
-        id="deepseek/deepseek-v4-flash",
-        name="DeepSeek V4 Flash",
-        context=1_048_576,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        reasoning_effort=True,
-        web_search_builtin=False,
-        # 2026-11-03: не в MODEL_IDS — ручной /model. Цены сверены с API.
-        input_price=10.00,
-        output_price=20.00,
-        tag="ручной /model (не в MODEL_IDS)",
-    ),
     "deepseek/deepseek-v4.1-flash": ModelInfo(
         id="deepseek/deepseek-v4.1-flash",
         name="DeepSeek V4.1 Flash",
@@ -155,7 +141,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         # 2026-11-03: DEFAULT + PATCH + audit fallback. Цены сверены с API.
         input_price=3.82,
         output_price=15.28,
-        tag="default, patch, audit fallback",
+        tag="default, plan fallback",
     ),
     "z-ai/glm-5.3-flash": ModelInfo(
         id="z-ai/glm-5.3-flash",
@@ -270,7 +256,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         vision=True,
         tools=True,
         # 2026-11-21: /endpoints — reasoning_effort 0/5. Агрегат /models врёт.
-        reasoning_effort=False,
+        reasoning_effort=True,
         web_search_builtin=True,
         verbosity=False,
         input_price=10.684843,
@@ -281,26 +267,6 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         tier_input_factor=5.0,
         tier_output_factor=5.0,
         tag="chat_bot fast-tier; summary",
-    ),
-    "openai/gpt-6-luna-pro": ModelInfo(
-        id="openai/gpt-6-luna-pro",
-        name="GPT-6 Luna Pro",
-        context=1_050_000,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        # 2026-11-21: /endpoints — reasoning_effort 0/4. Агрегат /models врёт.
-        reasoning_effort=False,
-        web_search_builtin=True,
-        verbosity=True,
-        input_price=10.684843,
-        output_price=53.424215,
-        cache_read_price=1.068484,
-        # prompt-threshold >272K: вход ×2, выход ×1.5.
-        tier_threshold=272_000,
-        tier_input_factor=2.0,
-        tier_output_factor=1.5,
-        tag="chat_bot fast-tier",
     ),
     "deepseek/deepseek-v4-pro-0813": ModelInfo(
         id="deepseek/deepseek-v4-pro-0813",
@@ -320,26 +286,6 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         tier_threshold=0,
         tag="chat_bot balanced-tier",
     ),
-    "openai/gpt-6.1-terra-pro": ModelInfo(
-        id="openai/gpt-6.1-terra-pro",
-        name="GPT-6.1 Terra Pro",
-        context=1_050_000,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        # 2026-11-21: /endpoints — reasoning_effort 0/4. Агрегат /models врёт.
-        reasoning_effort=False,
-        web_search_builtin=True,
-        verbosity=True,
-        input_price=106.84843,
-        output_price=534.24215,
-        cache_read_price=5.342422,
-        # prompt-threshold >272K: вход ×2, выход ×1.5.
-        tier_threshold=272_000,
-        tier_input_factor=2.0,
-        tier_output_factor=1.5,
-        tag="chat_bot balanced-tier",
-    ),
     "anthropic/claude-sonnet-5.5": ModelInfo(
         id="anthropic/claude-sonnet-5.5",
         name="Claude Sonnet 5.5",
@@ -348,7 +294,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         vision=True,
         tools=True,
         # 2026-11-21: /endpoints — reasoning_effort 0/5. Агрегат /models врёт.
-        reasoning_effort=False,
+        reasoning_effort=True,
         web_search_builtin=True,
         verbosity=True,
         input_price=213.69686,
@@ -356,26 +302,6 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         cache_read_price=10.684843,
         # 0 = тиров нет (проверено по 5 endpoints).
         tier_threshold=0,
-        tag="chat_bot balanced-tier",
-    ),
-    "openai/gpt-6.1-sol-pro": ModelInfo(
-        id="openai/gpt-6.1-sol-pro",
-        name="GPT-6.1 Sol Pro",
-        context=1_050_000,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        # 2026-11-21: /endpoints — reasoning_effort 0/4. Агрегат /models врёт.
-        reasoning_effort=False,
-        web_search_builtin=True,
-        verbosity=True,
-        input_price=213.69686,
-        output_price=1068.4843,
-        cache_read_price=10.684843,
-        # prompt-threshold >272K: вход ×2, выход ×1.5.
-        tier_threshold=272_000,
-        tier_input_factor=2.0,
-        tier_output_factor=1.5,
         tag="chat_bot balanced-tier",
     ),
     "anthropic/claude-opus-5.5": ModelInfo(
@@ -386,7 +312,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         vision=True,
         tools=True,
         # 2026-11-21: /endpoints — reasoning_effort 0/6. Агрегат /models врёт.
-        reasoning_effort=False,
+        reasoning_effort=True,
         web_search_builtin=True,
         verbosity=True,
         input_price=427.39372,
@@ -395,20 +321,6 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         # 0 = тиров нет (проверено по 6 endpoints).
         tier_threshold=0,
         tag="chat_bot premium-tier",
-    ),
-    "google/gemini-4-argon": ModelInfo(
-        id="google/gemini-4-argon",
-        name="Google: Gemini 4 Argon",
-        context=1_048_576,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        reasoning_effort=True,
-        web_search_builtin=False,
-        verbosity=False,
-        input_price=210.93,
-        output_price=1054.63,
-        tag="аудит (second-pass security)",
     ),
     # 2026-11-03: дешёвые fallback'и из каталога RouterAI (probe OK).
     "qwen/qwen3.7-flash": ModelInfo(
@@ -423,7 +335,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         verbosity=False,
         input_price=3.16,
         output_price=13.68,
-        tag="plan/act fallback (1M ctx)",
+        tag="plan fallback (1M ctx)",
     ),
     "mistralai/mistral-nemo": ModelInfo(
         id="mistralai/mistral-nemo",
@@ -452,7 +364,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         input_price=10.684843,
         output_price=53.424215,
         cache_read_price=1.068484,
-        tag="plan/act fallback (drop-in Haiku)",
+        tag="plan fallback (drop-in Haiku)",
     ),
     "x-ai/grok-4.20": ModelInfo(
         id="x-ai/grok-4.20",
@@ -470,58 +382,6 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         input_price=135.8787625,
         output_price=271.757525,
         tag="grok",
-    ),
-    "deepseek/deepseek-v4-pro": ModelInfo(
-        id="deepseek/deepseek-v4-pro",
-        name="DeepSeek V4 Pro",
-        context=1_048_576,
-        reasoning=True,
-        vision=False,
-        tools=False,
-        reasoning_effort=False,
-        web_search_builtin=False,
-        input_price=35.0,
-        output_price=70.0,
-        tag="умнее flash",
-    ),
-    "anthropic/claude-sonnet-4.6": ModelInfo(
-        id="anthropic/claude-sonnet-4.6",
-        name="Claude Sonnet 4.6",
-        context=1_000_000,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        reasoning_effort=True,
-        web_search_builtin=True,
-        input_price=320.39,
-        output_price=1601.96,
-        tag="топ для кода",
-    ),
-    "anthropic/claude-haiku-4.5": ModelInfo(
-        id="anthropic/claude-haiku-4.5",
-        name="Claude Haiku 4.5",
-        context=200_000,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        reasoning_effort=False,
-        web_search_builtin=True,
-        input_price=106.8,
-        output_price=533.99,
-        tag="быстрая Anthropic",
-    ),
-    "google/gemini-2.5-flash": ModelInfo(
-        id="google/gemini-2.5-flash",
-        name="Gemini 2.5 Flash",
-        context=1_048_576,
-        reasoning=True,
-        vision=False,
-        tools=False,
-        reasoning_effort=False,
-        web_search_builtin=False,
-        input_price=8.0,
-        output_price=67.0,
-        tag="дешёвый Gemini",
     ),
 }
 

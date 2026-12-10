@@ -169,7 +169,7 @@ def system_prompt(
 ) -> str:
     """Собрать СТАБИЛЬНЫЙ system prompt для главного агента.
 
-    PLAN и ACT используют общее правило structured memory.
+    PLAN использует правило structured memory.
 
     Каждый режим получает проектный контекст и общий workflow.
 

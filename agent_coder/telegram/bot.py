@@ -37,7 +37,7 @@ BOT_COMMANDS = [
     BotCommand(command="delete", description="🗑 Удалить сессию"),
     BotCommand(command="model", description="🧠 Выбрать модель"),
     BotCommand(command="reasoning", description="💭 Уровень reasoning"),
-    BotCommand(command="mode", description="🔄 Plan / Act"),
+    BotCommand(command="mode", description="🔄 Plan"),
     BotCommand(command="yolo", description="⚡ Без подтверждений (вкл/выкл)"),
     BotCommand(command="cost", description="💰 Стоимость сессии"),
     BotCommand(command="stats", description="📊 Инструменты и токены"),
