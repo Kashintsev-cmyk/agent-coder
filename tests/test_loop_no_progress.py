@@ -27,13 +27,13 @@ class _ReadFileRegistry:
         async def executor(self, args, ctx):
             return "file content (same every time)"
 
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):
         return self._Tool() if name == "read_file" else None
 
-    def is_call_allowed(self, mode, tool, args):
+    def is_call_allowed(self, tool, args):
         return True
 
 
@@ -113,13 +113,13 @@ async def test_work_state_distinct_facts_not_a_loop(monkeypatch) -> None:
             return "ok"
 
     class _Registry:
-        def openai_schemas(self, mode):
+        def openai_schemas(self):
             return []
 
         def get(self, name):
             return _Tool() if name == "update_work_state" else None
 
-        def is_call_allowed(self, mode, tool, args):
+        def is_call_allowed(self, tool, args):
             return True
 
     class _Client:
@@ -180,13 +180,13 @@ async def test_unique_paths_are_progress_in_plan(monkeypatch) -> None:
             return f"content of {args.get('path')}"
 
     class _Registry:
-        def openai_schemas(self, mode):
+        def openai_schemas(self):
             return []
 
         def get(self, name):
             return _Tool() if name == "read_file" else None
 
-        def is_call_allowed(self, mode, tool, args):
+        def is_call_allowed(self, tool, args):
             return True
 
     class _Client:
@@ -250,13 +250,13 @@ async def test_list_files_path_is_progress(monkeypatch) -> None:
             return f"files in {args.get('path')}"
 
     class _Registry:
-        def openai_schemas(self, mode):
+        def openai_schemas(self):
             return []
 
         def get(self, name):
             return _Tool() if name == "list_files" else None
 
-        def is_call_allowed(self, mode, tool, args):
+        def is_call_allowed(self, tool, args):
             return True
 
     class _Client:
@@ -315,13 +315,13 @@ class _WriteRegistry:
         async def executor(self, args, ctx):
             return "ok"  # недостижимо при reject
 
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):
         return self._Tool() if name == "write_file" else None
 
-    def is_call_allowed(self, mode, tool, args):
+    def is_call_allowed(self, tool, args):
         return True
 
 
@@ -401,13 +401,13 @@ async def test_run_command_read_only_is_not_progress(monkeypatch, tmp_path) -> N
             return "file listing"
 
     class _Registry:
-        def openai_schemas(self, mode):
+        def openai_schemas(self):
             return []
 
         def get(self, name):
             return _Tool() if name == "run_command" else None
 
-        def is_call_allowed(self, mode, tool, args):
+        def is_call_allowed(self, tool, args):
             return True
 
     class _Client:
@@ -466,13 +466,13 @@ async def test_identical_calls_with_different_results_not_stopped(monkeypatch) -
         def __init__(self):
             self.tool = _Tool()
 
-        def openai_schemas(self, mode):
+        def openai_schemas(self):
             return []
 
         def get(self, name):
             return self.tool if name == "git_status" else None
 
-        def is_call_allowed(self, mode, tool, args):
+        def is_call_allowed(self, tool, args):
             return True
 
     class _Client:
@@ -523,13 +523,13 @@ async def test_act_reads_of_distinct_files_hit_read_only_limit(monkeypatch) -> N
             return f"contents of {args['path']}"
 
     class _Registry:
-        def openai_schemas(self, mode):
+        def openai_schemas(self):
             return []
 
         def get(self, name):
             return _Tool() if name == "read_file" else None
 
-        def is_call_allowed(self, mode, tool, args):
+        def is_call_allowed(self, tool, args):
             return True
 
     class _Client:
@@ -583,13 +583,13 @@ async def test_identical_calls_stopped_by_detector() -> None:
             return "ok"
 
     class _Registry:
-        def openai_schemas(self, mode):
+        def openai_schemas(self):
             return []
 
         def get(self, name):
             return _Tool() if name == "update_work_state" else None
 
-        def is_call_allowed(self, mode, tool, args):
+        def is_call_allowed(self, tool, args):
             return True
 
     class _Client:
@@ -650,13 +650,13 @@ async def test_different_failed_shell_commands_trigger_watchdog(monkeypatch) -> 
             )
 
     class _Registry:
-        def openai_schemas(self, mode):
+        def openai_schemas(self):
             return []
 
         def get(self, name):
             return _Tool() if name == "run_command" else None
 
-        def is_call_allowed(self, mode, tool, args):
+        def is_call_allowed(self, tool, args):
             return True
 
     class _Client:

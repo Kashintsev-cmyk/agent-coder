@@ -121,6 +121,4 @@ def test_registered_and_read_only():
     tool = reg.get("search_history")
     assert tool is not None
     assert tool.read_only
-    # Доступен в PLAN (read_only) и ACT
-    assert tool in reg.for_mode(Mode.ACT)
-    assert tool in reg.for_mode(Mode.PLAN)
+    assert tool in reg.all()

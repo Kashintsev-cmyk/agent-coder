@@ -63,7 +63,7 @@ async def test_loop_provider_error_preserves_task_and_gates_tier_hint(
                 raise LLMError("недостаточно средств", retryable=False, code=402)
             raise APITimeoutError(request=httpx.Request("POST", "https://example.com"))
 
-    registry = SimpleNamespace(openai_schemas=lambda _mode: [])
+    registry = SimpleNamespace(openai_schemas=lambda: [])
     loop = AgentLoop(
         client=Client(), registry=registry, session=session, events=_events(errors)
     )

@@ -436,21 +436,7 @@ async def _start_task(
             parse_mode="HTML",
         )
 
-    # Per-message reasoning: для сложных задач предложить уровень.
-    from agent_coder.model_catalog import catalog
-    from agent_coder.telegram.handlers.pre_run import maybe_offer_reasoning
-
-    m = catalog.get(session.model)
-    supports_effort = bool(m and m.reasoning_effort)
-    if await maybe_offer_reasoning(
-        message,
-        session=session,
-        text=task_text,
-        images=images,
-        supports_effort=supports_effort,
-    ):
-        return  # запуск произойдёт после выбора уровня в callback
-
+    # Запускаем задачу сразу; уровень reasoning настраивается через меню или /reasoning.
     task = asyncio.create_task(
         _run_task(bot, chat_id, session, task_text, images=images)
     )
@@ -540,7 +526,12 @@ async def _run_task(
                 except Exception as e:
                     logger.warning("provider-error continue message failed: %s", e)
                 return
-            if result.cost_limit_reached or result.no_progress:
+            if (
+                result.cost_limit_reached
+                or result.no_progress
+                or getattr(result, "token_limit_reached", False)
+                or getattr(result, "time_limit_reached", False)
+            ):
                 return
 
             # Задача завершена в этой волне — показываем итог явно.

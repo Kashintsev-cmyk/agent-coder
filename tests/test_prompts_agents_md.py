@@ -194,9 +194,24 @@ def test_plan_work_state_rule_is_for_substantial_unfinished_plans() -> None:
         "Короткие исследовательские запросы не требуют записи `todo`"
         in _WORK_STATE_RULE
     )
-    assert "существенный план" in SYSTEM_PLAN
+    assert "существенного плана" in SYSTEM_PLAN
     assert "незавершённой многошаговой задачи" in _WORK_STATE_RULE
     assert "Не записывай каждый промежуточный вывод" in _WORK_STATE_RULE
+
+
+def test_prompt_uses_adaptive_workflow_and_preserves_dialogue(tmp_path: Path) -> None:
+    out = " ".join(system_prompt(Mode.PLAN, str(tmp_path)).split())
+    assert "если файл и фрагмент известны, читай их напрямую" in out
+    assert "его расположение неизвестно" in out
+    assert "Не останавливайся между шагами согласованной задачи" in out
+    assert "предложи варианты с последствиями и дождись решения" in out
+    assert "При смежной проблеме зафиксируй её и обсуди" in out
+    assert "не завершая ход только ради промежуточного отчёта" in out
+    assert "независимые чтения выполняй одним пакетом" in out.lower()
+    assert "Зависимые действия выполняй последовательно" in out
+    assert "Для короткой задачи, завершающейся в текущем ходе" in out
+    assert "важные результаты по мере готовности" in out
+    assert "не пытаясь сделать всё за один прогон" not in out
 
 
 def test_plan_response_format_matches_user_request() -> None:

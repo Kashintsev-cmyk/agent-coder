@@ -123,7 +123,7 @@ async def test_user_text_stored_in_session_verbatim(_stub_session):
 
 
 class _EmptyRegistry:
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):

@@ -81,7 +81,7 @@ def test_streak_must_be_positive() -> None:
 
 
 class _EmptyRegistry:
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):

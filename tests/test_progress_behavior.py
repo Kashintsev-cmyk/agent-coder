@@ -38,7 +38,7 @@ class _Registry:
     def __init__(self, *tools: _Tool) -> None:
         self.tools = {tool.name: tool for tool in tools}
 
-    def openai_schemas(self, mode: Mode) -> list[dict[str, Any]]:
+    def openai_schemas(self) -> list[dict[str, Any]]:
         return []
 
     def get(self, name: str) -> _Tool | None:

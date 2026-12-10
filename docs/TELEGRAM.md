@@ -48,6 +48,7 @@ systemd: `agent-coder-bot.service` (пользователь `botuser`).
 | `/reasoning` | Уровень reasoning (модели с support) |
 | `/mode plan\|act` | Выбрать единый режим; `act` — совместимый alias |
 | `/cost` | Стоимость и число запросов сессии |
+| `/stats` | Агрегаты сессии: токены, стоимость, вызовы и ошибки инструментов |
 | `/balance` | Баланс RouterAI |
 
 ### Диагностика сервера

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from agent_coder.agent.prompts import Mode
 from agent_coder.config import config
-from agent_coder.llm.types import Usage
+from agent_coder.llm.types import Usage, format_cost
 
 if TYPE_CHECKING:
     from agent_coder.agent.session_index import SessionMeta
@@ -122,6 +122,10 @@ class Session:
     messages: list[dict[str, Any]] = field(default_factory=list)
     total_usage: Usage = field(default_factory=Usage)
     request_count: int = 0
+    # F9: агрегаты по инструментам за сессию:
+    # {name: {"calls": int, "errors": int, "duration_ms_sum": float}}.
+    # Источник для /stats и итоговой строки task_metrics в логе.
+    tool_stats: dict[str, dict[str, float]] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     # A12: объект собран из sidecar-индекса (from_meta) и НЕ содержит
@@ -205,6 +209,18 @@ class Session:
         self.total_usage = self.total_usage + usage
         self.request_count += 1
         self.updated_at = time.time()
+
+    def record_tool_call(
+        self, name: str, *, duration_ms: float, error: bool = False
+    ) -> None:
+        """Учесть вызов инструмента в session-агрегатах (для /stats)."""
+        stat = self.tool_stats.setdefault(
+            name, {"calls": 0, "errors": 0, "duration_ms_sum": 0.0}
+        )
+        stat["calls"] = int(stat.get("calls", 0)) + 1
+        if error:
+            stat["errors"] = int(stat.get("errors", 0)) + 1
+        stat["duration_ms_sum"] = float(stat.get("duration_ms_sum", 0.0)) + duration_ms
 
     def begin_task(self) -> str:
         """Start a new logical task and reset its budget/watchdog state."""
@@ -365,6 +381,8 @@ class Session:
             data["work_state"] = {}
         if "read_paths" not in data:
             data["read_paths"] = {}
+        if "tool_stats" not in data:
+            data["tool_stats"] = {}
         if "verify_results" not in data:
             data["verify_results"] = []
         if "patch_results" not in data:
@@ -629,3 +647,35 @@ class Session:
     def rename(self, new_title: str) -> None:
         self.title = new_title.strip() or self.title
         self.updated_at = time.time()
+
+
+def format_stats(session: Session) -> str:
+    """Компактная сводка сессии для /stats (общая для CLI и Telegram).
+
+    Собирается из session-агрегатов: usage + tool_stats (заполняются
+    AgentLoop._handle_tool_call). Формат — plain text, адаптеры только
+    экранируют/оборачивают.
+    """
+    usage = session.total_usage
+    lines = [
+        f"Сессия {session.id}",
+        (
+            f"Запросов: {session.request_count} · токены in {usage.input_tokens} / "
+            f"out {usage.output_tokens} (cache {usage.cache_read_tokens}) · "
+            f"{format_cost(usage.cost)}"
+        ),
+    ]
+    if not session.tool_stats:
+        lines.append("Инструменты: вызовов не было")
+        return "\n".join(lines)
+    calls = sum(int(stat.get("calls", 0)) for stat in session.tool_stats.values())
+    errors = sum(int(stat.get("errors", 0)) for stat in session.tool_stats.values())
+    lines.append(f"Инструменты: {calls} вызовов, ошибок {errors}")
+    for name, stat in sorted(
+        session.tool_stats.items(), key=lambda item: -int(item[1].get("calls", 0))
+    ):
+        count = int(stat.get("calls", 0))
+        errs = int(stat.get("errors", 0))
+        avg_ms = round(float(stat.get("duration_ms_sum", 0.0)) / count) if count else 0
+        lines.append(f"· {name}: {count} (ошибок {errs}, ~{avg_ms} мс)")
+    return "\n".join(lines)

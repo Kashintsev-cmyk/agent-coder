@@ -11,7 +11,7 @@ from pathlib import Path
 from agent_coder import __version__
 from agent_coder.agent.loop import AgentLoop, LoopEvents, summarize_result
 from agent_coder.agent.prompts import Mode
-from agent_coder.agent.session import Session
+from agent_coder.agent.session import Session, format_stats
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
 from agent_coder.tools import build_registry
@@ -161,6 +161,8 @@ async def _handle_slash(line: str, session: Session) -> bool:
         ui.print_info("PLAN — единственный режим; работа с кодом доступна.")
     elif cmd == "cost":
         ui.print_total_usage(session.total_usage, session.request_count)
+    elif cmd == "stats":
+        ui.print_info(format_stats(session))
     elif cmd == "session":
         ui.print_current_session(session)
     elif cmd == "sessions":
@@ -226,6 +228,7 @@ CLI_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/switch <id>", "переключиться на сессию"),
     ("/clear", "очистить историю"),
     ("/cost", "стоимость сессии"),
+    ("/stats", "инструменты и токены сессии"),
     ("/model", "выбрать модель"),
     ("/tier [default|flex|priority]", "тариф сессии"),
     ("/continue", "продолжить незавершённую задачу"),

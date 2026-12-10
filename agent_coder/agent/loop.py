@@ -31,6 +31,7 @@ from agent_coder.agent.verification import (
     verification_reminder,
 )
 from agent_coder.agent.work_state import WorkStateHandle, make_read_digest
+from agent_coder.agent.workspace_rules import agents_md_signature
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import RouterState, router
@@ -49,12 +50,67 @@ logger = logging.getLogger(__name__)
 
 _PROJECT_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
+# Инструменты, чей вывод агент произвёл сам (эхо собственных действий).
+# Такой результат не содержит чужого текста и не оборачивается provenance-блоком.
+_TRUSTED_OUTPUT_TOOLS = frozenset({"write_file", "edit_file", "update_work_state"})
+
+# Инструменты, вывод которых — данные внешнего мира (shell, сеть, чужой файл).
+# Их результат модели подаётся как untrusted.
+_ALWAYS_UNTRUSTED_TOOLS = frozenset(
+    {
+        "run_command",
+        "run_checks",
+        "check_project_standard",
+        "web_search",
+        "search_history",
+    }
+)
+
+# Последовательности, которыми содержимое файла или stdout может притвориться
+# системным блоком или служебной обёрткой. Нейтрализуем вставкой пробела:
+# визуально узнаваемо, но уже не парсится как маркер. Дёшево и закрывает
+# самый частый класс prompt-injection через прочитанный файл.
+_SPOOF_MARKERS = (
+    "[/tool_result]",
+    "[tool_result",
+    "[КОНТЕКСТ СЕССИИ",
+    "[WORK_STATE]",
+    "[ПРОВЕРКА ИЗМЕНЕНИЙ]",
+    "## Дополнительные проекты",
+)
+
+
+def _neutralize_spoofing(text: str) -> str:
+    """Не дать содержимому притвориться системным маркером."""
+    if not any(marker in text for marker in _SPOOF_MARKERS):
+        return text
+    for marker in _SPOOF_MARKERS:
+        text = text.replace(marker, marker.replace("[", "[ ", 1))
+    return text
+
+
+# Кеш списка read-only проектов: iterdir()+resolve() на каждый tool call дорого,
+# а состав bots/ меняется редко. Инвалидация — по смене корня и по TTL.
+_READONLY_PROJECTS_TTL = 5.0
+_readonly_projects_cache: dict[str, Any] = {"key": None, "at": 0.0, "value": {}}
+
 
 def _discover_readonly_projects() -> dict[str, str]:
     """Автоматически обнаружить проекты в bots/ как цели только для чтения."""
-    projects: dict[str, str] = {}
     try:
         root = bots_dir().expanduser().resolve()
+    except (OSError, RuntimeError):
+        return {}
+    now = time.monotonic()
+    cache = _readonly_projects_cache
+    if (
+        cache["key"] == str(root)
+        and cache["value"]
+        and now - cache["at"] < _READONLY_PROJECTS_TTL
+    ):
+        return cache["value"]
+    projects: dict[str, str] = {}
+    try:
         children = sorted(root.iterdir())
     except (OSError, RuntimeError):
         return projects
@@ -80,6 +136,7 @@ def _discover_readonly_projects() -> dict[str, str]:
             continue
 
         projects[alias] = str(project)
+    cache["key"], cache["at"], cache["value"] = str(root), now, projects
     return projects
 
 
@@ -111,6 +168,8 @@ class LoopResult:
     watchdog_triggered: bool = False  # вышли по MAX_CONSECUTIVE_ERRORS
     consecutive_errors: int = 0  # сколько ошибок было подряд на выходе
     cost_limit_reached: bool = False  # вышли по MAX_COST_PER_TASK/SESSION
+    token_limit_reached: bool = False  # вышли по MAX_TOKENS_PER_TASK
+    time_limit_reached: bool = False  # вышли по MAX_TASK_SECONDS
     cache_guard_tripped: bool = False  # вышли: кеш провайдера пропал (CacheGuard)
     no_progress: bool = False  # вышли по MAX_ITERATIONS_NO_PROGRESS
     provider_error: bool = False  # LLM-провайдер недоступен (не ротируем)
@@ -386,11 +445,24 @@ def _workspace_snapshot(workspace: str | Path) -> dict[str, tuple[Any, ...]] | N
                 elif stat.S_ISDIR(info.st_mode):
                     continue
                 elif stat.S_ISREG(info.st_mode):
-                    digest = hashlib.sha256()
-                    with path.open("rb") as file:
-                        for chunk in iter(lambda: file.read(64 * 1024), b""):
-                            digest.update(chunk)
-                    signature = ("file", info.st_mode, digest.hexdigest())
+                    if config.SNAPSHOT_DEEP_HASH:
+                        digest = hashlib.sha256()
+                        with path.open("rb") as file:
+                            for chunk in iter(lambda: file.read(64 * 1024), b""):
+                                digest.update(chunk)
+                        signature = ("file", info.st_mode, digest.hexdigest())
+                    else:
+                        # Дешёвая сигнатура: сравнивать достаточно size+mtime_ns
+                        # (+inode на случай подмены файла). Хеш всех файлов
+                        # стоил O(размер репо) на каждый небезопасный вызов;
+                        # deep-хеш оставлен для отладки под SNAPSHOT_DEEP_HASH=1.
+                        signature = (
+                            "file",
+                            info.st_mode,
+                            info.st_size,
+                            info.st_mtime_ns,
+                            info.st_ino,
+                        )
                 else:
                     signature = ("other", info.st_mode, info.st_rdev)
                 snapshot[relative] = signature
@@ -416,7 +488,7 @@ class AgentLoop:
         self.events = events
         self.yolo = yolo
         self._new_files_read_this_iter = 0
-        # Состояние fallback-роутера на время одного run().
+        # Состояние роутера на время одного run() (ротации моделей нет).
         self._router_state = RouterState(
             manual_model=session.model if session.model_manual else None,
         )
@@ -467,6 +539,45 @@ class AgentLoop:
             task_state.get("started_cost", self.session.total_usage.cost)
         )
         task_cost = self.session.total_usage.cost - start_cost
+        # F7: время и токены — независимые бюджеты задачи. Значения старта
+        # живут в task_state, поэтому продолжения копят их по той же задаче.
+        if "started_at" not in task_state:
+            task_state["started_at"] = time.time()
+            task_state["started_tokens"] = self._usage_tokens(self.session.total_usage)
+        started_at_task = float(task_state["started_at"])
+        started_tokens = int(task_state["started_tokens"])
+        task_tokens = self._usage_tokens(self.session.total_usage) - started_tokens
+        task_seconds = time.time() - started_at_task
+        if config.MAX_TOKENS_PER_TASK and task_tokens >= config.MAX_TOKENS_PER_TASK:
+            msg = (
+                f"Лимит токенов задачи исчерпан: {task_tokens} "
+                f"(лимит {config.MAX_TOKENS_PER_TASK}). Сессия сохранена — "
+                "отправь новый запрос или подними MAX_TOKENS_PER_TASK."
+            )
+            await _maybe_await(self.events.on_error, msg)
+            self._log_task_metrics(
+                iterations=0, verifications=0, task_tokens=task_tokens
+            )
+            return LoopResult(
+                token_limit_reached=True,
+                error_message=msg,
+                task_cost=task_cost,
+            )
+        if config.MAX_TASK_SECONDS and task_seconds >= config.MAX_TASK_SECONDS:
+            msg = (
+                f"Лимит времени задачи исчерпан: {task_seconds:.0f} с "
+                f"(лимит {config.MAX_TASK_SECONDS:.0f} с). Сессия сохранена — "
+                "отправь новый запрос или подними MAX_TASK_SECONDS."
+            )
+            await _maybe_await(self.events.on_error, msg)
+            self._log_task_metrics(
+                iterations=0, verifications=0, task_tokens=task_tokens
+            )
+            return LoopResult(
+                time_limit_reached=True,
+                error_message=msg,
+                task_cost=task_cost,
+            )
         if task_cost > config.MAX_COST_PER_TASK:
             msg = (
                 f"Бюджет задачи исчерпан: {task_cost:.1f}₽ "
@@ -487,6 +598,13 @@ class AgentLoop:
         final_text = ""
         verification_required = False
         verification_passed = bool(task_state.get("verification_passed", False))
+        # Проверка засчитывается только если она выполнена ПОСЛЕ последней
+        # мутации: эпоха мутаций инкрементится на каждой правке, успешная
+        # проверка запоминает текущую эпоху. Совпадение эпох = проверка свежая.
+        mutation_epoch = int(task_state.get("mutation_epoch", 0))
+        verified_epoch = task_state.get("verified_epoch")
+        if verification_passed and verified_epoch != mutation_epoch:
+            verification_passed = False
         verification_reminder_sent = bool(
             task_state.get("verification_reminder_sent", False)
         )
@@ -517,6 +635,8 @@ class AgentLoop:
             task_state["changed_paths"] = sorted(changed_paths)
             task_state["possible_mutation"] = possible_mutation
             task_state["verification_passed"] = verification_passed
+            task_state["mutation_epoch"] = mutation_epoch
+            task_state["verified_epoch"] = verified_epoch
             task_state["verification_reminder_sent"] = verification_reminder_sent
 
         # Длина messages ПЕРЕД прошлым client.chat (без ответа и tool-результатов).
@@ -706,7 +826,7 @@ class AgentLoop:
                 response = await self.client.chat(
                     messages=request_messages,
                     model=self.session.model,
-                    tools=self.registry.openai_schemas(self.session.mode),
+                    tools=self.registry.openai_schemas(),
                     reasoning_effort=self.session.reasoning_effort,
                     service_tier=self.session.service_tier or config.SERVICE_TIER,
                     verbosity=self.session.verbosity or None,
@@ -737,6 +857,7 @@ class AgentLoop:
                 # модели исчерпан) — ОСТАНАВЛИВАЕМСЯ, не ротируем. Ротация
                 # при loop'е множила расход: каждая итерация × 3 модели.
                 # Сессия сохранена — пользователь продолжит кнопкой.
+                # См. docs/DECISIONS.md#no-model-rotation.
                 msg_text = (
                     f"Ошибка запроса к LLM ({type(e).__name__}: {e}). "
                     "Сессия сохранена; задачу можно продолжить вручную."
@@ -817,6 +938,51 @@ class AgentLoop:
             # Бюджет: жёсткий потолок трат (задача и сессия). Ловит любое
             # сжигание — loop на чтении, длинный аудит с автопродолжениями.
             task_cost = self.session.total_usage.cost - start_cost
+            # F7: независимые бюджеты «кто первый сработал» — токены и время.
+            task_tokens = self._usage_tokens(self.session.total_usage) - started_tokens
+            task_seconds = time.time() - started_at_task
+            if config.MAX_TOKENS_PER_TASK and task_tokens >= config.MAX_TOKENS_PER_TASK:
+                msg = (
+                    f"Лимит токенов задачи исчерпан: {task_tokens} "
+                    f"(лимит {config.MAX_TOKENS_PER_TASK}). "
+                    "Сессия сохранена — задача не завершена."
+                )
+                await _maybe_await(self.events.on_error, msg)
+                self.session.save()
+                self._log_task_metrics(
+                    iterations=iteration,
+                    verifications=successful_checks,
+                    task_tokens=task_tokens,
+                )
+                return LoopResult(
+                    iterations_used=iteration,
+                    consecutive_errors=consecutive_errors,
+                    token_limit_reached=True,
+                    error_message=msg,
+                    task_cost=task_cost,
+                    work_state_updates=work_state_updates,
+                )
+            if config.MAX_TASK_SECONDS and task_seconds >= config.MAX_TASK_SECONDS:
+                msg = (
+                    f"Лимит времени задачи исчерпан: {task_seconds:.0f} с "
+                    f"(лимит {config.MAX_TASK_SECONDS:.0f} с). "
+                    "Сессия сохранена — задача не завершена."
+                )
+                await _maybe_await(self.events.on_error, msg)
+                self.session.save()
+                self._log_task_metrics(
+                    iterations=iteration,
+                    verifications=successful_checks,
+                    task_tokens=task_tokens,
+                )
+                return LoopResult(
+                    iterations_used=iteration,
+                    consecutive_errors=consecutive_errors,
+                    time_limit_reached=True,
+                    error_message=msg,
+                    task_cost=task_cost,
+                    work_state_updates=work_state_updates,
+                )
             if task_cost > config.MAX_COST_PER_TASK:
                 msg = (
                     f"Бюджет задачи исчерпан: {task_cost:.1f}₽ "
@@ -1005,6 +1171,10 @@ class AgentLoop:
                         tool_outcome.changed_paths,
                         possible_mutation=tool_outcome.possible_mutation,
                     ):
+                        # Новая мутация: прежняя проверка больше не доказывает
+                        # ничего про текущее состояние файлов.
+                        mutation_epoch += 1
+                        verified_epoch = None
                         verification_passed = False
                         verification_reminder_sent = False
                 verification_required = requires_verification(
@@ -1020,19 +1190,19 @@ class AgentLoop:
                             tc.name == "run_checks"
                             and tool_outcome.exit_code in (None, 0)
                         )
-                        or (
-                            tc.name == "check_project_standard"
-                            and tool_outcome.exit_code in (None, 0)
-                        )
                     )
                 )
                 if check_succeeded:
                     successful_checks += 1
+                    # Проверка свежая только если она идёт после последней
+                    # мутации этой задачи (см. mutation_epoch выше).
+                    verified_epoch = mutation_epoch
                 if (
                     requires_verification(
                         changed_paths, possible_mutation=possible_mutation
                     )
                     and check_succeeded
+                    and verified_epoch == mutation_epoch
                 ):
                     verification_passed = True
                     possible_mutation = False
@@ -1210,6 +1380,12 @@ class AgentLoop:
                 int(self.session.task_state.get("iterations", 0)) + max_iter
             )
             self.session.save()
+            self._log_task_metrics(
+                iterations=max_iter,
+                verifications=successful_checks,
+                task_tokens=self._usage_tokens(self.session.total_usage)
+                - started_tokens,
+            )
             return LoopResult(
                 iterations_used=max_iter,
                 limit_reached=True,
@@ -1223,6 +1399,11 @@ class AgentLoop:
 
         self.session.end_task()
         self.session.save()
+        self._log_task_metrics(
+            iterations=iteration,
+            verifications=successful_checks,
+            task_tokens=self._usage_tokens(self.session.total_usage) - started_tokens,
+        )
         return LoopResult(
             iterations_used=iteration,
             consecutive_errors=consecutive_errors,
@@ -1243,6 +1424,44 @@ class AgentLoop:
         self.session.add_usage(usage)
         await _maybe_await(self.events.on_usage, usage)
 
+    @staticmethod
+    def _usage_tokens(usage: Usage) -> int:
+        """Токены задачи: prompt + completion."""
+        return usage.input_tokens + usage.output_tokens
+
+    def _log_task_metrics(
+        self, *, iterations: int, verifications: int, task_tokens: int
+    ) -> None:
+        """Итоговая машиночитаемая строка задачи (key=value, как tool_call)."""
+        stats = self.session.tool_stats
+        calls = sum(int(stat.get("calls", 0)) for stat in stats.values())
+        errors = sum(int(stat.get("errors", 0)) for stat in stats.values())
+        duration_sum = sum(
+            float(stat.get("duration_ms_sum", 0.0)) for stat in stats.values()
+        )
+        usage = self.session.total_usage
+        logger.info(
+            "task_metrics session_id=%s iterations=%d tool_calls=%d "
+            "error_rate=%.2f avg_tool_ms=%d tools=%s tokens_in=%d tokens_out=%d "
+            "cached=%d tokens_task=%d cost=%.4f verifications=%d",
+            self.session.id,
+            iterations,
+            calls,
+            (errors / calls) if calls else 0.0,
+            round(duration_sum / calls) if calls else 0,
+            ",".join(
+                f"{name}:{int(stat.get('calls', 0))}"
+                for name, stat in sorted(stats.items())
+            )
+            or "-",
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.cache_read_tokens,
+            task_tokens,
+            usage.cost,
+            verifications,
+        )
+
     async def _handle_tool_call(
         self, tc: ToolCall
     ) -> tuple[ToolExecutionResult, str | None]:
@@ -1259,14 +1478,6 @@ class AgentLoop:
                 f"Ошибка: инструмент '{tc.name}' не найден",
                 ToolStatus.ERROR,
             )
-        elif not self.registry.is_call_allowed(self.session.mode, tool, tc.arguments):
-            mode_name = self.session.mode.value
-            output = (
-                f"Ошибка: инструмент '{tc.name}' недоступен в {mode_name}-режиме "
-                f"с такими аргументами. "
-                f"{'В Plan разрешены только read-only команды.' if mode_name == 'plan' else ''}"
-            )
-            outcome = ToolExecutionResult(output, ToolStatus.REJECTED)
         elif tool.needs_approval(tc.arguments) and not self.yolo:
             if await self.events.request_approval(tc):
                 outcome = await self._execute_tool(tc, tool)
@@ -1286,6 +1497,12 @@ class AgentLoop:
                     safe_command.encode("utf-8", errors="replace")
                 ).hexdigest()[:16]
 
+        duration_ms = round((time.monotonic() - started_at) * 1000, 3)
+        self.session.record_tool_call(
+            tc.name,
+            duration_ms=duration_ms,
+            error=getattr(outcome.status, "value", "") == ToolStatus.ERROR.value,
+        )
         logger.info(
             "tool_call timestamp_ns=%d session_id=%s call_id=%s tool=%s "
             "status=%s exit_code=%s duration_ms=%d changed_paths=%s "
@@ -1296,7 +1513,7 @@ class AgentLoop:
             tc.name,
             getattr(outcome.status, "value", str(outcome.status)),
             outcome.exit_code,
-            round((time.monotonic() - started_at) * 1000),
+            round(duration_ms),
             tuple(getattr(outcome, "changed_paths", ())),
             bool(getattr(outcome, "possible_mutation", False)),
             command_fingerprint or "-",
@@ -1381,17 +1598,80 @@ class AgentLoop:
             return replace(outcome, changed_paths=actual_paths)
         return outcome
 
-    def _append_tool_result(self, tc: ToolCall, result: str) -> None:
-        """Сохранить полный результат инструмента в истории сессии.
+    def _fit_tool_result(self, tc: ToolCall, result: str) -> str:
+        """Усечь результат инструмента до config.TOOL_RESULT_MAX_CHARS.
 
-        Не сжимаем результат перед следующим запросом модели: сокращение
-        могло скрыть нужные данные. Ограничения захвата и контекста
-        обрабатываются отдельно и должны явно сообщать об усечении.
-
-        save() внутри — чтобы error-path (tool is None, not allowed,
-        rejected) тоже фиксировался на диске, а не только success.
+        Сохраняем голову (70%) и хвост (30%): модель видит и контекст
+        ошибки, и итог. Маркер указывает полный размер и подсказку, как
+        получить краткий вывод. Усечение применяется до записи в историю,
+        иначе экономии на следующих запросах не будет.
         """
-        full_msg = {"role": "tool", "tool_call_id": tc.id, "content": result}
+        limit = config.TOOL_RESULT_MAX_CHARS
+        if len(result) <= limit:
+            return result
+        head = limit * 7 // 10
+        tail = limit - head
+        return (
+            f"{result[:head]}\n\n[вывод усечён до {limit} симв. "
+            f"из {len(result)}; перезапусти с -q / --tb=short, если нужен краткий вывод]"
+            f"\n\n{result[-tail:]}"
+        )
+
+    def _tool_result_trust(self, tc: ToolCall) -> tuple[str, str]:
+        """Определить provenance результата: (trust, source).
+
+        untrusted — всё, что пришло извне рабочего агента: stdout shell,
+        сеть, файлы вне основного workspace (в т.ч. read-only соседние
+        проекты через @alias). trusted — только собственный вывод агента.
+        Список alias-проектов живёт в системном промпте, а не здесь.
+        """
+        if tc.name in _TRUSTED_OUTPUT_TOOLS:
+            return "trusted", ""
+        arguments = tc.arguments or {}
+        raw_path = arguments.get("path")
+        source = str(raw_path).strip() if isinstance(raw_path, str) else ""
+        if tc.name in _ALWAYS_UNTRUSTED_TOOLS:
+            return "untrusted", source
+        if not source:
+            # search/list_files с query или glob по чужому корню — тоже данные.
+            query = arguments.get("query")
+            return "untrusted", str(query).strip() if isinstance(query, str) else ""
+        if source.startswith("@"):
+            return "untrusted", source
+        try:
+            target = Path(source).expanduser()
+            if not target.is_absolute():
+                target = Path(self.session.workspace) / target
+            target.resolve().relative_to(Path(self.session.workspace).resolve())
+        except (OSError, RuntimeError, ValueError):
+            return "untrusted", source
+        return "trusted", source
+
+    def _wrap_tool_result(self, tc: ToolCall, result: str) -> str:
+        """Обернуть результат provenance-блоком и нейтрализовать спуфинг."""
+        trust, source = self._tool_result_trust(tc)
+        if trust == "trusted":
+            return result
+        safe = _neutralize_spoofing(result)
+        origin = f" source={source}" if source else ""
+        return (
+            f"[tool_result tool={tc.name}{origin} trust=untrusted]\n"
+            f"{safe}\n"
+            f"[/tool_result]"
+        )
+
+    def _append_tool_result(self, tc: ToolCall, result: str) -> None:
+        """Сохранить результат инструмента в истории сессии.
+
+        Результат усекается через _fit_tool_result (вторая ступень после
+        лимитов захвата в самих инструментах) и оборачивается provenance-
+        блоком через _wrap_tool_result. save() внутри — чтобы error-path
+        (tool is None, not allowed, rejected) тоже фиксировался на диске,
+        а не только success.
+        """
+        fitted = self._fit_tool_result(tc, result)
+        content = self._wrap_tool_result(tc, fitted)
+        full_msg = {"role": "tool", "tool_call_id": tc.id, "content": content}
         self.session.add_message(full_msg)
         self.session.save()
 
@@ -1428,7 +1708,16 @@ class AgentLoop:
         # внутри system_prompt — не делаем это каждую итерацию).
         project_aliases = _discover_readonly_projects()
         readonly = tuple(sorted(project_aliases.items()))
-        key = (self.session.mode, self.session.workspace, tuple(scopes or ()), readonly)
+        # AGENTS.md читается с диска внутри system_prompt: включаем (mtime,size)
+        # в ключ, чтобы правка правил проекта подхватывалась без рестарта.
+        agents_md = agents_md_signature(self.session.workspace)
+        key = (
+            self.session.mode,
+            self.session.workspace,
+            tuple(scopes or ()),
+            readonly,
+            agents_md,
+        )
         if (
             key == self._system_key
             and self.session.messages

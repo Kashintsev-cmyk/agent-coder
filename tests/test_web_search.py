@@ -318,10 +318,8 @@ def test_tool_is_registered_and_read_only():
 
 def test_web_search_available_in_plan_and_act():
     """read_only=True → доступен в PLAN и ACT."""
-    from agent_coder.agent.prompts import Mode
     from agent_coder.tools import build_registry
 
     registry = build_registry()
-    for mode in (Mode.PLAN, Mode.ACT):
-        names = {t.name for t in registry.for_mode(mode)}
-        assert "web_search" in names, f"web_search недоступен в {mode}"
+    names = {t.name for t in registry.all()}
+    assert "web_search" in names

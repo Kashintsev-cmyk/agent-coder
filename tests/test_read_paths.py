@@ -143,13 +143,13 @@ class _Tool:
 
 
 class _Registry:
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):
         return _Tool() if name == "read_file" else None
 
-    def is_call_allowed(self, mode, tool, args):
+    def is_call_allowed(self, tool, args):
         return True
 
 

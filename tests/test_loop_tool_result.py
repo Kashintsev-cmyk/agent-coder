@@ -25,14 +25,14 @@ def _events() -> LoopEvents:
 
 
 class _EmptyRegistry:
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):
         return None
 
 
-def test_append_tool_result_preserves_full_result(monkeypatch) -> None:
+def test_append_tool_result_keeps_short_result_unchanged(monkeypatch) -> None:
     session = Session(id="test-tool-result", workspace="/tmp", model="m", mode=Mode.ACT)
 
     async def request_approval(tc):
@@ -55,8 +55,11 @@ def test_append_tool_result_preserves_full_result(monkeypatch) -> None:
 
     monkeypatch.setattr(session, "save", lambda: None)
 
-    result = "header\\n" + "important output line\\n" * 20_000 + "TAIL_MARKER"
-    call = ToolCall(id="call-1", name="run_command", arguments={})
+    result = "header\\n" + "important output line\\n" * 20
+    # write_file — доверенный вывод агента: provenance-обёртка не ставится.
+    call = ToolCall(
+        id="call-1", name="write_file", arguments={"path": "a.py", "content": ""}
+    )
 
     loop._append_tool_result(call, result)
 

@@ -17,7 +17,7 @@ from agent_coder.llm.types import (
 
 
 class _EmptyRegistry:
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):

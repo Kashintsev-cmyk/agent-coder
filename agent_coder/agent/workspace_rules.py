@@ -78,6 +78,19 @@ def load_agents_md(workspace: str | Path) -> str | None:
     return text
 
 
+def agents_md_signature(workspace: str | Path) -> tuple[int, int] | None:
+    """``(mtime_ns, size)`` файла AGENTS.md — ключ пересборки system prompt.
+
+    ``None`` — файла нет. Только ``stat``, без чтения содержимого: вызов
+    дешёвый и годится для проверки на каждой итерации.
+    """
+    try:
+        st = (Path(workspace) / AGENTS_MD_NAME).stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
 def append_agents_md(prompt: str, workspace: str | Path) -> str:
     """Дополнить prompt секцией AGENTS.md, если файл есть."""
     text = load_agents_md(workspace)

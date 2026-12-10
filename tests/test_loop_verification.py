@@ -55,7 +55,7 @@ class _Registry:
         self.commit_mutates = commit_mutates
         self.edit_path = edit_path
 
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):
@@ -110,7 +110,7 @@ class _Registry:
 
         return _Tool()
 
-    def is_call_allowed(self, mode, tool, args):
+    def is_call_allowed(self, tool, args):
         return True
 
 

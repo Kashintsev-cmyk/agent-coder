@@ -3,12 +3,10 @@
 
 from __future__ import annotations
 
-import httpx
 import pytest
-from openai import APIConnectionError, APITimeoutError, RateLimitError
 
 from agent_coder.config import config
-from agent_coder.llm.router import FALLBACK_ERRORS, RouterState, router
+from agent_coder.llm.router import router
 from agent_coder.models import find_model
 
 
@@ -189,67 +187,3 @@ def test_chain_unknown_model_single_element(fresh_router):
     assert fresh_router.chain_for("vendor/unknown", "act", 10_000_000) == [
         "vendor/unknown"
     ]
-
-
-# --- next_on_error ---
-
-
-def _rate_limit_error() -> RateLimitError:
-    request = httpx.Request("POST", "https://routerai.ru/api/v1/chat/completions")
-    response = httpx.Response(429, request=request)
-    return RateLimitError("429 rate limited", response=response, body=None)
-
-
-def _timeout_error() -> APITimeoutError:
-    request = httpx.Request("POST", "https://routerai.ru/api/v1/chat/completions")
-    return APITimeoutError(request=request)
-
-
-def test_next_on_error_manual_moves_down_chain(fresh_router):
-    m0 = config.MODEL_IDS[0]
-    state = RouterState(manual_model=m0)
-    nxt = fresh_router.next_on_error(state, "act", _rate_limit_error())
-    assert nxt == config.MODEL_IDS[1]
-    assert state.current == m0  # manual не мутирует
-    assert state.switches == [f"{m0} → {config.MODEL_IDS[1]}"]
-
-    nxt2 = fresh_router.next_on_error(state, "act", _timeout_error())
-    assert nxt2 == config.MODEL_IDS[2]
-
-
-def test_next_on_error_chain_exhausted_returns_none(fresh_router):
-    state = RouterState(manual_model=config.MODEL_IDS[0])
-    for _ in range(len(config.MODEL_IDS) - 1):
-        assert fresh_router.next_on_error(state, "act", _rate_limit_error()) is not None
-    assert fresh_router.next_on_error(state, "act", _rate_limit_error()) is None
-
-
-def test_next_on_error_non_fallback_error_returns_none(fresh_router):
-    state = RouterState(manual_model=config.MODEL_IDS[0])
-    assert fresh_router.next_on_error(state, "act", ValueError("boom")) is None
-    assert state.chain_index == 0
-    assert state.switches == []
-
-
-def test_next_on_error_auto_uses_resolve(fresh_router):
-    """manual=None → base = resolve(mode) = recommended → next = chain[1]."""
-    mode = "act"
-    rec = config.RECOMMENDED_MODEL_BY_MODE[mode]
-    state = RouterState(manual_model=None)
-    assert fresh_router.resolve(mode) == rec  # база для fallback
-    nxt = fresh_router.next_on_error(state, mode, _rate_limit_error())
-    assert nxt is not None
-    chain = fresh_router.chain_for(rec, mode, state.input_tokens)
-    assert nxt == chain[1]
-
-
-def test_next_on_error_no_base_model_returns_none(monkeypatch, fresh_router):
-    monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", False)
-    state = RouterState(manual_model=None)
-    assert fresh_router.next_on_error(state, "act", _rate_limit_error()) is None
-
-
-def test_fallback_errors_tuple_covers_429_and_timeout():
-    assert RateLimitError in FALLBACK_ERRORS
-    assert APITimeoutError in FALLBACK_ERRORS
-    assert APIConnectionError in FALLBACK_ERRORS

@@ -384,10 +384,7 @@ def test_tool_registered_and_read_only() -> None:
     assert check_project_standard_tool.requires_approval is False
     reg = build_registry()
     assert reg.get("check_project_standard") is check_project_standard_tool
-    names_plan = {t.name for t in reg.for_mode(Mode.PLAN)}
-    assert "check_project_standard" in names_plan
-    names_audit = {t.name for t in reg.for_mode(Mode.PLAN)}
-    assert "check_project_standard" in names_audit
+    assert "check_project_standard" in {t.name for t in reg.all()}
 
 
 # --- расширение: новые проверки (3.12 / license / target-version / packages / CI) ---

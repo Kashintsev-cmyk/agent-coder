@@ -335,6 +335,20 @@ class Config:
     # (loop на read_file, длинный аудит с автопродолжениями) — не только 429.
     MAX_COST_PER_TASK: float = _env_float("MAX_COST_PER_TASK", "200.0")
     MAX_COST_PER_SESSION: float = _env_float("MAX_COST_PER_SESSION", "300.0")
+    # Независимые от прайсинга бюджеты задачи («кто первый сработал»).
+    # Токены — сумма prompt+completion за задачу (ловит раздувание контекста);
+    # время — wall-clock задачи с учётом продолжений (ловит зависшие циклы).
+    # 0 — лимит выключен.
+    MAX_TOKENS_PER_TASK: int = _env_int("MAX_TOKENS_PER_TASK", "2000000")
+    MAX_TASK_SECONDS: float = _env_float("MAX_TASK_SECONDS", "3600")
+
+    # Потолок символов одного tool-результата в истории (голова 70% + хвост
+    # 30% с маркером). Вторая ступень после лимитов захвата инструментов.
+    TOOL_RESULT_MAX_CHARS: int = _env_int("TOOL_RESULT_MAX_CHARS", "12000")
+    # Снимок workspace для обнаружения мутаций run_command: по умолчанию
+    # сигнатура stat + хеш только файлов с изменившимся size/mtime.
+    # 1 — полный sha256 всех файлов (отладка).
+    SNAPSHOT_DEEP_HASH: bool = os.getenv("SNAPSHOT_DEEP_HASH", "0") == "1"
 
     # Watchdog прогресса: сколько итераций подряд без изменения work_state
     # и без успешной мутации (write_file/edit_file/git_commit) считать «залип».

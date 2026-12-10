@@ -12,7 +12,7 @@ from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usag
 
 
 class _EmptyRegistry:
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):
@@ -121,7 +121,7 @@ class _WsRegistry:
         async def executor(self, args, ctx):
             return str(ctx.work_state.update(args.get("patch") or {}))
 
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):
@@ -131,7 +131,7 @@ class _WsRegistry:
             return self._WsTool()
         return None
 
-    def is_call_allowed(self, mode, tool, args):
+    def is_call_allowed(self, tool, args):
         return True
 
 

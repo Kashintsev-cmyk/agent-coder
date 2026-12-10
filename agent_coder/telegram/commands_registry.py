@@ -82,6 +82,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
     ),
     # info
     CommandSpec("cost", "info", "стоимость сессии", "/cost", module="commands.py"),
+    CommandSpec(
+        "stats",
+        "info",
+        "статистика инструментов и токенов",
+        "/stats",
+        module="commands.py",
+    ),
     CommandSpec("balance", "info", "баланс RouterAI", "/balance", module="commands.py"),
     CommandSpec("server", "info", "диагностика сервера", "/server", module="ops.py"),
     # github

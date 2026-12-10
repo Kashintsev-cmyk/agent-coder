@@ -143,21 +143,10 @@ class ToolRegistry:
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
 
-    def for_mode(self, mode: Mode) -> list[Tool]:
-        """Инструменты единого рабочего режима.
+    def openai_schemas(self) -> list[dict[str, Any]]:
+        """Схемы всех инструментов для LLM.
 
-        Политика подтверждения по-прежнему задаётся каждым Tool отдельно:
-        например, небезопасные run_command и git_commit требуют approval.
+        Политика подтверждения задаётся каждым Tool отдельно
+        (needs_approval), режимов доступа нет.
         """
-        return list(self._tools.values())
-
-    def is_call_allowed(self, mode: Mode, tool: Tool, args: dict[str, Any]) -> bool:
-        """Разрешён ли зарегистрированный инструмент в рабочем режиме.
-
-        Опасные вызовы не блокируются по режиму, а проходят через
-        Tool.needs_approval() и общий обработчик подтверждений.
-        """
-        return tool.name in self._tools and self._tools[tool.name] is tool
-
-    def openai_schemas(self, mode: Mode) -> list[dict[str, Any]]:
-        return [t.to_openai_schema() for t in self.for_mode(mode)]
+        return [t.to_openai_schema() for t in self.all()]

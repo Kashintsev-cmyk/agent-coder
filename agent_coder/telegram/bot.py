@@ -40,6 +40,7 @@ BOT_COMMANDS = [
     BotCommand(command="mode", description="🔄 Plan / Act"),
     BotCommand(command="yolo", description="⚡ Без подтверждений (вкл/выкл)"),
     BotCommand(command="cost", description="💰 Стоимость сессии"),
+    BotCommand(command="stats", description="📊 Инструменты и токены"),
     BotCommand(command="projects", description="📂 Проекты"),
     BotCommand(command="migrate", description="🔧 Миграция проекта"),
     BotCommand(command="cancel", description="⏹ Отменить задачу"),

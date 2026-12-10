@@ -23,15 +23,12 @@ def test_tool_description_matches_scope_and_ci_contract() -> None:
 
 
 def test_registered_and_allowed_in_plan_audit() -> None:
-    from agent_coder.agent.prompts import Mode
     from agent_coder.tools import build_registry
 
     reg = build_registry()
     tool = reg.get("run_checks")
     assert tool is not None
-    assert reg.is_call_allowed(Mode.PLAN, tool, {})
-    assert reg.is_call_allowed(Mode.PLAN, tool, {})
-    assert tool in reg.for_mode(Mode.PLAN)
+    assert tool in reg.all()
 
 
 def test_checks_cover_mypy_and_bandit() -> None:

@@ -31,13 +31,13 @@ class _ReadRegistry:
             path = args.get("path", "x.py")
             return f"{path} (10 строк):\n    1│ import os\n    2│ def foo():"
 
-    def openai_schemas(self, mode):
+    def openai_schemas(self):
         return []
 
     def get(self, name):
         return self._Tool() if name == "read_file" else None
 
-    def is_call_allowed(self, mode, tool, args):
+    def is_call_allowed(self, tool, args):
         return True
 
 

@@ -1,17 +1,13 @@
-"""Роутер моделей: дефолт по режиму сессии + fallback-цепочки при 429/timeout.
+"""Роутер моделей: дефолт по режиму сессии и проверка размера контекста.
 
 Логика (вариант «б» — ручной выбор приоритетен):
 
 - Если пользователь выбрал модель вручную (``/model`` или меню сессии) —
-  роутер её НЕ трогает. Работает только fallback-цепочка внутри
-  ``MODEL_IDS`` (при 429/timeout).
+  роутер её НЕ трогает.
 - Если модель не выбрана вручную (``model_manual=False``) и включён
   ``MODEL_ROUTER_ENABLED`` — при старте задачи подставляется
   ``RECOMMENDED_MODEL_BY_MODE[mode]``, если она влезает по контексту;
   иначе — первая ВЛЕЗАЮЩАЯ из единого ``MODEL_IDS`` (порядок = приоритет).
-
-Fallback-цепочка: ``MODEL_IDS`` (порядок = приоритет), выбранная модель
-всегда первая, остальные — в порядке ``MODEL_IDS`` с фильтром по контексту.
 
 Проверка размера контекста: перед выбором/переключением модели роутер
 сверяет оценку входных токенов с ``context_limit * CONTEXT_FILL_RATIO``.
@@ -19,29 +15,20 @@ Fallback-цепочка: ``MODEL_IDS`` (порядок = приоритет), в
 или провайдер вернёт ошибку). Поэтому DeepSeek R1 (64k) стоит последним
 в audit-цепочке и получает только небольшие задачи.
 
-Fallback срабатывает на 429 (RateLimitError) и timeout (APITimeoutError);
-клиент (`llm.client`) уже делает retry с backoff — роутер подключается,
-когда retry исчерпан или ошибка не ретраибельна.
+Ротации моделей нет: при исчерпании ретраев задача останавливается, сессия
+сохраняется. Причина — умножение расхода (каждая итерация × N моделей).
+См. docs/DECISIONS.md.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
-
-from openai import APIConnectionError, APITimeoutError, RateLimitError
+from dataclasses import dataclass
 
 from agent_coder.config import config
 from agent_coder.models import ModelInfo
 
 logger = logging.getLogger(__name__)
-
-# Ошибки, по которым имеет смысл пробовать следующую модель цепочки.
-FALLBACK_ERRORS: tuple[type[Exception], ...] = (
-    RateLimitError,  # 429
-    APITimeoutError,  # таймаут запроса
-    APIConnectionError,  # сеть недоступна (включает APITimeoutError)
-)
 
 
 @dataclass
@@ -52,10 +39,6 @@ class RouterState:
     manual_model: str | None = None
     # Оценка входных токенов задачи (для проверки влезания в context_limit).
     input_tokens: int = 0
-    # Индекс текущей модели в fallback-цепочке.
-    chain_index: int = 0
-    # История переключений для отчёта пользователю.
-    switches: list[str] = field(default_factory=list)
 
     @property
     def current(self) -> str | None:
@@ -63,7 +46,7 @@ class RouterState:
 
 
 class ModelRouter:
-    """Выбор модели по режиму + fallback-цепочка при 429/timeout."""
+    """Выбор модели по режиму и проверка контекста. Ротации нет (см. DECISIONS)."""
 
     def __init__(self) -> None:
         self._models: list[str] = list(config.MODEL_IDS)
@@ -181,43 +164,6 @@ class ModelRouter:
             [m for m in self._models if m != model_id], input_tokens
         )
         return [model_id, *rest]
-
-    # --- fallback при ошибке ---
-
-    def next_on_error(
-        self,
-        state: RouterState,
-        mode: str,
-        error: Exception,
-    ) -> str | None:
-        """Следующая модель цепочки, если ошибка фолбэчная, иначе None.
-
-        Модели, в которые задача не влезает, из цепочки исключены
-        (см. ``chain_for``). Мутирует state: двигает chain_index, пишет
-        в switches.
-        """
-        if not isinstance(error, FALLBACK_ERRORS):
-            return None
-        base = state.manual_model
-        if base is None:
-            base = self.resolve(mode, input_tokens=state.input_tokens)
-        if base is None:
-            return None
-        chain = self.chain_for(base, mode, state.input_tokens)
-        state.chain_index += 1
-        if state.chain_index >= len(chain):
-            logger.warning(
-                "Fallback-цепочка исчерпана (%s), ошибка: %s",
-                " → ".join(chain),
-                error,
-            )
-            return None
-        nxt = chain[state.chain_index]
-        state.switches.append(f"{chain[state.chain_index - 1]} → {nxt}")
-        logger.warning(
-            "Fallback модели (%s): %s", type(error).__name__, state.switches[-1]
-        )
-        return nxt
 
     # --- метаданные ---
 

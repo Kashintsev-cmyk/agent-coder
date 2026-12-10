@@ -21,7 +21,7 @@ from aiogram.types import (
 )
 
 from agent_coder.agent.prompts import Mode
-from agent_coder.agent.session import Session, content_to_text
+from agent_coder.agent.session import Session, content_to_text, format_stats
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.types import format_cost
@@ -218,6 +218,19 @@ async def cmd_cost(message: Message) -> None:
         f"Tokens in: {u.input_tokens} (cache {u.cache_read_tokens})\n"
         f"Tokens out: {u.output_tokens}\n"
         f"Стоимость: <b>{_fmt_cost(u.cost)}</b>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("stats"))
+async def cmd_stats(message: Message) -> None:
+    """Агрегаты сессии: токены, стоимость и статистика по инструментам."""
+    session = _get_active_session(message.chat.id)
+    if session is None:
+        await message.answer("Нет активной сессии.")
+        return
+    await message.answer(
+        f"📊 <b>Статистика</b>\n<pre>{html_escape(format_stats(session))}</pre>",
         parse_mode="HTML",
     )
 

@@ -139,15 +139,19 @@ def needs_verification(path: str) -> bool:
     return suffix in _CODE_SUFFIXES or suffix in _CONFIG_SUFFIXES
 
 
-VERIFICATION_POLICY_PROMPT = """## Проверка изменений
+_VERIFICATION_INSTRUCTION = (
+    "Для узкой правки запускай одну целевую проверку по затронутому поведению; "
+    "широкий `run_checks` и `check_project_standard` используй только если "
+    "этого требует scope или пользователь."
+)
+
+VERIFICATION_POLICY_PROMPT = f"""## Проверка изменений
 
 Проверка требуется при изменении кода или конфигурации сборки и когда мутация
 workspace неясна. Если изменены только документация, данные, БД, логи или другие
 артефакты выполнения (data/, db/, logs/, *.json-выгрузки), не запускай тесты и
-линтер автоматически. Для кода выбери одну целевую проверку по затронутому
-поведению; широкий `run_checks` и `check_project_standard` используй только если
-этого требует scope или пользователь. Не заявляй, что изменения проверены, если
-подходящая проверка не прошла или не запускалась."""
+линтер автоматически. {_VERIFICATION_INSTRUCTION} Не заявляй, что изменения
+проверены, если подходящая проверка не прошла или не запускалась."""
 
 
 def requires_verification(
@@ -159,6 +163,21 @@ def requires_verification(
     return any(needs_verification(path) for path in changed_paths)
 
 
+_NON_VERIFICATION_FLAGS = frozenset(
+    {
+        "--collect-only",
+        "--co",
+        "--setup-plan",
+        "--fixtures",
+        "--markers",
+        "--help",
+        "-h",
+        "--version",
+        "-V",
+    }
+)
+
+
 def is_verification_command(command: str) -> bool:
     """Recognize a direct test/lint command, not a command containing one."""
     if re.search(r"[;&|`$<>(){}\n]", command):
@@ -168,6 +187,13 @@ def is_verification_command(command: str) -> bool:
     except ValueError:
         return False
     if not tokens:
+        return False
+    # Флаги-«пустышки»: команда не исполняет тесты, а печатает справку или
+    # список. Такая проверка ничего не доказывает о изменённом коде.
+    if any(
+        token in _NON_VERIFICATION_FLAGS or token.startswith(("--help=", "--version="))
+        for token in tokens
+    ):
         return False
 
     executable = Path(tokens[0]).name.lower()
@@ -198,8 +224,12 @@ def is_verification_command(command: str) -> bool:
 
 
 def is_verification_call(call: ToolCall, request: str) -> bool:
-    """Recognize supported verification tools or the exact user criterion."""
-    if call.name in {"run_checks", "check_project_standard"}:
+    """Recognize supported verification tools or the exact user criterion.
+
+    check_project_standard намеренно не засчитывается: это структурный чекер
+    pyproject/CI, он не проверяет поведение изменённого кода (см. F3 в FINDINGS).
+    """
+    if call.name == "run_checks":
         return True
     if call.name != "run_command":
         return False
@@ -228,8 +258,6 @@ def verification_reminder(paths: Iterable[str]) -> str:
     changed = ", ".join(sorted(paths)) or "изменённые файлы"
     return (
         f"[ПРОВЕРКА ИЗМЕНЕНИЙ] Ты изменил файлы: {changed}. "
-        "Перед завершением выбери одну целевую проверку, подходящую изменённому "
-        "коду и задаче. Не запускай широкий run_checks или аудит проекта, если "
-        "этого не требует scope или запрос пользователя. Если проверка не проходит — "
-        "исправь проблему и проверь повторно."
+        f"{_VERIFICATION_INSTRUCTION} "
+        "Если проверка не проходит — исправь проблему и проверь повторно."
     )
