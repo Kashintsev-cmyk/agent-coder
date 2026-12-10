@@ -19,11 +19,9 @@ class TestRegistry:
     def test_all_profile_keys_in_model_ids_or_legacy(self) -> None:
         """Profiles belong to a current curated model or a retained legacy ID."""
         legacy_ids = {
-            "deepseek/deepseek-v4.1-flash",
-            "qwen/qwen3.7-flash",
-            "z-ai/glm-5.3-flash",
+            "deepseek/deepseek-v4.1-flash-1017",
+            "anthropic/claude-haiku-5.5",
             "openai/gpt-6-luna",
-            "mistralai/mistral-nemo",
         }
         unknown = set(MODEL_PROFILES) - set(config.MODEL_IDS) - legacy_ids
         assert not unknown, f"Профили без curated/legacy модели: {sorted(unknown)}"
@@ -38,10 +36,10 @@ class TestRegistry:
 
     def test_get_profile_returns_copy(self) -> None:
         """get_profile возвращает копию — мутация не задевает MODEL_PROFILES."""
-        p1 = get_profile("deepseek/deepseek-v4.1-flash")
+        p1 = get_profile("deepseek/deepseek-v4.1-flash-1017")
         assert p1 is not None
         p1["_mutated"] = True
-        p2 = get_profile("deepseek/deepseek-v4.1-flash")
+        p2 = get_profile("deepseek/deepseek-v4.1-flash-1017")
         assert p2 is not None
         assert "_mutated" not in p2
 
@@ -84,112 +82,6 @@ class TestHaiku5_5:
         # Пустой профиль: незаданный effort оставляем дефолту провайдера.
         kwargs = _build_request_kwargs("anthropic/claude-haiku-5.5", MSG)
         assert "reasoning" not in kwargs.get("extra_body", {})
-
-
-class TestDeepSeekV4_1Flash:
-    """Thinking mode: temperature/penalties игнорируются, только reasoning_effort."""
-
-    def test_profile_has_no_sampling(self) -> None:
-        profile = MODEL_PROFILES["deepseek/deepseek-v4.1-flash"]
-        assert "temperature" not in profile
-        assert "top_p" not in profile
-        assert "top_k" not in profile
-
-    def test_no_baseline_reasoning_effort(self) -> None:
-        # Незаданный effort оставляем дефолту провайдера: свой "high" не навязываем.
-        for model_id in (
-            "deepseek/deepseek-v4.1-flash",
-            "deepseek/deepseek-v4.1-flash-1017",
-        ):
-            assert "reasoning_effort" not in MODEL_PROFILES[model_id]
-            kwargs = _build_request_kwargs(model_id, MSG)
-            assert "reasoning" not in kwargs.get("extra_body", {})
-
-    def test_explicit_reasoning_sent(self) -> None:
-        kwargs = _build_request_kwargs(
-            "deepseek/deepseek-v4.1-flash", MSG, reasoning_effort="low"
-        )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "low"}
-
-    def test_explicit_none_sent(self) -> None:
-        kwargs = _build_request_kwargs(
-            "deepseek/deepseek-v4.1-flash-1017", MSG, reasoning_effort="none"
-        )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
-        assert "thinking" not in kwargs["extra_body"]
-
-    def test_explicit_effort_sent_when_capability_false(self, monkeypatch) -> None:
-        # Неполные supported_parameters не повод отбрасывать явный выбор.
-        from agent_coder.llm import client as llm_client
-
-        monkeypatch.setattr(llm_client, "_supports", lambda model, cap: False)
-        kwargs = _build_request_kwargs(
-            "deepseek/deepseek-v4.1-flash-1017", MSG, reasoning_effort="medium"
-        )
-        assert "thinking" not in kwargs.get("extra_body", {})
-        assert "reasoning" not in kwargs.get("extra_body", {})
-
-    def test_effort_not_sent_for_unknown_model(self, monkeypatch) -> None:
-        from agent_coder.llm import client as llm_client
-
-        monkeypatch.setattr(llm_client, "_supports", lambda model, cap: None)
-        kwargs = _build_request_kwargs(
-            "zz-ai/unlisted-model", MSG, reasoning_effort="none"
-        )
-        assert "reasoning" not in kwargs.get("extra_body", {})
-
-    def test_effort_sent_for_gpt_luna_when_catalog_disables_it(self) -> None:
-        # gpt-6-luna в GPT6_REASONING_MODELS — effort шлётся, none принимается.
-        kwargs = _build_request_kwargs(
-            "openai/gpt-6-luna", MSG, reasoning_effort="none"
-        )
-        assert kwargs["extra_body"]["reasoning"]["effort"] == "none"
-
-    def test_explicit_none_sent_to_other_effort_model(self) -> None:
-        kwargs = _build_request_kwargs(
-            "z-ai/glm-5.3-flash", MSG, reasoning_effort="none"
-        )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "none"}
-
-    def test_explicit_temperature_ignored(self) -> None:
-        # loop.py передаёт 0.2 — для thinking mode это игнор, профиль важнее.
-        kwargs = _build_request_kwargs(
-            "deepseek/deepseek-v4.1-flash", MSG, temperature=0.2
-        )
-        assert "temperature" not in kwargs
-
-
-class TestQwen3_7Flash:
-    def test_profile_sampling_applied_even_with_explicit(self) -> None:
-        # loop.py передаёт temperature=0.2 — профиль важнее (0.6).
-        kwargs = _build_request_kwargs("qwen/qwen3.7-flash", MSG, temperature=0.2)
-        assert kwargs["temperature"] == 0.6
-        assert kwargs["top_p"] == 0.95
-        # top_k — в extra_body, не в top-level (SDK отвергает, RouterAI — нет).
-        assert "top_k" not in kwargs
-        assert kwargs["extra_body"]["top_k"] == 20
-
-
-class TestGlm5_3Flash:
-    def test_profile_applied(self) -> None:
-        kwargs = _build_request_kwargs("z-ai/glm-5.3-flash", MSG)
-        assert kwargs["temperature"] == 1.0
-        assert kwargs["top_p"] == 0.95
-        # Baseline reasoning убран: выключено по умолчанию, выбор — за пользователем.
-        assert "reasoning" not in kwargs.get("extra_body", {})
-
-    def test_explicit_reasoning_sent(self) -> None:
-        # Пользователь выбрал "medium" — уходит как есть.
-        kwargs = _build_request_kwargs(
-            "z-ai/glm-5.3-flash", MSG, reasoning_effort="medium"
-        )
-        assert kwargs["extra_body"]["reasoning"] == {"effort": "medium"}
-
-
-class TestMistralNemo:
-    def test_profile_temperature(self) -> None:
-        kwargs = _build_request_kwargs("mistralai/mistral-nemo", MSG)
-        assert kwargs["temperature"] == 0.35
 
 
 class TestUnknownModel:

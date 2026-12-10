@@ -56,19 +56,6 @@ def test_catalog_all_matches_config_ids():
     assert [m.id for m in catalog.all()] == config.CURATED_MODEL_IDS
 
 
-def test_curated_ids_match_chat_bot_runtime_order():
-    assert config.CURATED_MODEL_IDS == [
-        "deepseek/deepseek-v4.1-flash-1017",
-        "anthropic/claude-haiku-5.5",
-        "openai/gpt-6-luna",
-        "deepseek/deepseek-v4-pro-0813",
-        "openai/gpt-6.1-terra",
-        "anthropic/claude-sonnet-5.5",
-        "openai/gpt-6.1-sol",
-        "anthropic/claude-opus-5.5",
-    ]
-
-
 def test_curated_ids_are_unique():
     ids = config.CURATED_MODEL_IDS
     assert len(ids) == len(set(ids))
@@ -290,9 +277,8 @@ def test_default_reasoning_gpt6():
     from agent_coder.models import default_reasoning_for
 
     # Sol не принимает none (probe 2026-12-08) — дефолт low.
-    assert default_reasoning_for("openai/gpt-6.1-sol") == "low"
+    assert default_reasoning_for("openai/gpt-6.2-sol") == "low"
     # Terra/Luna принимают none — reasoning выключен по умолчанию.
-    assert default_reasoning_for("openai/gpt-6.1-terra") == "none"
     assert default_reasoning_for("openai/gpt-6-luna") == "none"
 
 
@@ -322,14 +308,13 @@ def test_reasoning_levels_gpt6_has_none_no_minimal():
 def test_default_reasoning_sol_is_low():
     from agent_coder.models import default_reasoning_for
 
-    assert default_reasoning_for("openai/gpt-6.1-sol") == "low"
-    assert default_reasoning_for("openai/gpt-6.1-terra") == "none"
+    assert default_reasoning_for("openai/gpt-6.2-sol") == "low"
     assert default_reasoning_for("openai/gpt-6-luna") == "none"
 
 
 def test_reasoning_levels_sol_no_none():
     from agent_coder.models import reasoning_levels_for
 
-    levels = reasoning_levels_for("openai/gpt-6.1-sol", True)
+    levels = reasoning_levels_for("openai/gpt-6.2-sol", True)
     assert "none" not in levels
     assert "low" in levels

@@ -129,105 +129,6 @@ class ModelInfo:
 # тянет model_catalog при старте.
 _FALLBACK_CATALOG: dict[str, ModelInfo] = {
     # --- Модели с явно заданными capability-флагами ---
-    "deepseek/deepseek-v4.1-flash": ModelInfo(
-        id="deepseek/deepseek-v4.1-flash",
-        name="DeepSeek V4.1 Flash",
-        context=1_048_576,
-        reasoning=True,
-        vision=True,  # input_modalities: text+image
-        tools=True,
-        reasoning_effort=True,
-        web_search_builtin=False,
-        # 2026-11-03: DEFAULT + PATCH + audit fallback. Цены сверены с API.
-        input_price=3.82,
-        output_price=15.28,
-        tag="default, plan fallback",
-    ),
-    "z-ai/glm-5.3-flash": ModelInfo(
-        id="z-ai/glm-5.3-flash",
-        name="GLM 5.3 Flash",
-        context=1_048_576,
-        reasoning=True,
-        vision=True,  # input_modalities: text+image+video
-        tools=True,
-        reasoning_effort=True,
-        web_search_builtin=False,
-        input_price=5.21,
-        output_price=17.37,
-        tag="дешёвая",
-    ),
-    "qwen/qwen3-coder-next": ModelInfo(
-        id="qwen/qwen3-coder-next",
-        name="Qwen3 Coder Next",
-        context=262_144,
-        reasoning=False,
-        vision=False,  # input_modalities: text
-        tools=True,  # supported_parameters: tools
-        reasoning_effort=False,
-        web_search_builtin=False,
-        input_price=13.07,
-        output_price=87.11,
-        tag="для кода",
-    ),
-    "z-ai/glm-5.3": ModelInfo(
-        id="z-ai/glm-5.3",
-        name="GLM 5.3",
-        context=1_048_576,
-        reasoning=True,
-        vision=False,
-        tools=True,
-        reasoning_effort=True,
-        web_search_builtin=False,
-        input_price=54.44,
-        output_price=163.88,
-        tag="рассуждения, код",
-    ),
-    "moonshotai/kimi-k2.7-code": ModelInfo(
-        id="moonshotai/kimi-k2.7-code",
-        name="Kimi K2.7 Code",
-        context=262_144,
-        reasoning=True,
-        vision=True,  # input_modalities: text+image
-        tools=True,
-        reasoning_effort=False,
-        web_search_builtin=False,
-        input_price=77.58,
-        output_price=326.66,
-        tag="для кода",
-    ),
-    "openai/gpt-6.1-sol": ModelInfo(
-        id="openai/gpt-6.1-sol",
-        name="GPT-6.1 Sol",
-        context=1_050_000,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        reasoning_effort=True,
-        web_search_builtin=True,
-        verbosity=True,
-        input_price=213.59,
-        output_price=1067.97,
-        tag="агентный кодинг",
-    ),
-    "openai/gpt-6.1-terra": ModelInfo(
-        id="openai/gpt-6.1-terra",
-        name="GPT-6.1 Terra",
-        context=1_050_000,
-        reasoning=True,
-        vision=True,
-        tools=True,
-        reasoning_effort=False,
-        web_search_builtin=True,
-        verbosity=True,
-        input_price=106.84843,
-        output_price=534.24215,
-        cache_read_price=5.342422,
-        # prompt-threshold >272K: вход ×2, выход ×1.5 (как у terra-pro).
-        tier_threshold=272_000,
-        tier_input_factor=2.0,
-        tier_output_factor=1.5,
-        tag="chat_bot balanced-tier",
-    ),
     # --- Прочие ранее известные модели (сохранены, чтобы старые id остались
     # валидными, если пользователь вернёт их в CURATED_MODEL_IDS). ---
     "deepseek/deepseek-v4.1-flash-1017": ModelInfo(
@@ -241,8 +142,8 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         # по endpoint'ам ограничена, см. /endpoints.
         reasoning_effort=True,
         web_search_builtin=False,
-        input_price=5.288997,
-        output_price=29.383318,
+        input_price=3.01,
+        output_price=30.13,
         cache_read_price=0.293833,
         # 0 = тиров нет (проверено по 49 endpoints). Legacy ×5 неприменим.
         tier_threshold=0,
@@ -259,32 +160,14 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         reasoning_effort=True,
         web_search_builtin=True,
         verbosity=False,
-        input_price=10.684843,
-        output_price=53.424215,
+        input_price=10.76,
+        output_price=53.8,
         cache_read_price=1.068484,
         # prompt-threshold >100K: вход и выход ×5.
         tier_threshold=100_000,
         tier_input_factor=5.0,
         tier_output_factor=5.0,
         tag="chat_bot fast-tier; summary",
-    ),
-    "deepseek/deepseek-v4-pro-0813": ModelInfo(
-        id="deepseek/deepseek-v4-pro-0813",
-        name="DeepSeek V4 Pro",
-        context=1_048_576,
-        reasoning=True,
-        vision=False,
-        tools=True,
-        # effort передаётся при reasoning_effort=True; фактическая поддержка
-        # по endpoint'ам ограничена, см. /endpoints.
-        reasoning_effort=True,
-        web_search_builtin=False,
-        input_price=19.74559,
-        output_price=59.23677,
-        cache_read_price=0.628269,
-        # 0 = тиров нет (проверено по 20 endpoints).
-        tier_threshold=0,
-        tag="chat_bot balanced-tier",
     ),
     "anthropic/claude-sonnet-5.5": ModelInfo(
         id="anthropic/claude-sonnet-5.5",
@@ -297,8 +180,8 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         reasoning_effort=True,
         web_search_builtin=True,
         verbosity=True,
-        input_price=213.69686,
-        output_price=1068.4843,
+        input_price=215.21,
+        output_price=1076.03,
         cache_read_price=10.684843,
         # 0 = тиров нет (проверено по 5 endpoints).
         tier_threshold=0,
@@ -315,42 +198,14 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         reasoning_effort=True,
         web_search_builtin=True,
         verbosity=True,
-        input_price=427.39372,
-        output_price=2136.9686,
+        input_price=430.41,
+        output_price=2152.06,
         cache_read_price=21.369686,
         # 0 = тиров нет (проверено по 6 endpoints).
         tier_threshold=0,
         tag="chat_bot premium-tier",
     ),
     # 2026-11-03: дешёвые fallback'и из каталога RouterAI (probe OK).
-    "qwen/qwen3.7-flash": ModelInfo(
-        id="qwen/qwen3.7-flash",
-        name="Qwen 3.7 Flash",
-        context=1_000_000,
-        reasoning=True,
-        vision=False,
-        tools=True,
-        reasoning_effort=True,
-        web_search_builtin=False,
-        verbosity=False,
-        input_price=3.16,
-        output_price=13.68,
-        tag="plan fallback (1M ctx)",
-    ),
-    "mistralai/mistral-nemo": ModelInfo(
-        id="mistralai/mistral-nemo",
-        name="Mistral Nemo",
-        context=131_072,
-        reasoning=False,
-        vision=False,
-        tools=False,
-        reasoning_effort=False,
-        web_search_builtin=False,
-        verbosity=False,
-        input_price=1.74,
-        output_price=2.27,
-        tag="ручной /model (дешёвый выход)",
-    ),
     "openai/gpt-6-luna": ModelInfo(
         id="openai/gpt-6-luna",
         name="OpenAI GPT-6 Luna",
@@ -361,27 +216,36 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         reasoning_effort=False,
         web_search_builtin=False,
         verbosity=False,
-        input_price=10.684843,
-        output_price=53.424215,
+        input_price=10.76,
+        output_price=53.8,
         cache_read_price=1.068484,
         tag="plan fallback (drop-in Haiku)",
     ),
-    "x-ai/grok-4.20": ModelInfo(
-        id="x-ai/grok-4.20",
-        name="SpaceXAI: Grok 4.20",
-        context=2_000_000,
+    "anthropic/claude-fable-5.2": ModelInfo(
+        id="anthropic/claude-fable-5.2",
+        name="Claude Fable 5.2",
+        context=1_000_000,
         reasoning=True,
         vision=True,
         tools=True,
-        reasoning_effort=False,
-        web_search_builtin=True,
-        description=(
-            "Grok 4.20 — новая флагманская модель xAI: высокая скорость, "
-            "агентский вызов инструментов, низкий уровень галлюцинаций."
-        ),
-        input_price=135.8787625,
-        output_price=271.757525,
-        tag="grok",
+        reasoning_effort=True,
+        web_search_builtin=False,
+        input_price=860.83,
+        output_price=4304.13,
+        tag="флагман",
+    ),
+    "openai/gpt-6.2-sol": ModelInfo(
+        id="openai/gpt-6.2-sol",
+        name="GPT-6.2 Sol",
+        context=1_050_000,
+        reasoning=True,
+        vision=True,
+        tools=True,
+        reasoning_effort=True,
+        web_search_builtin=False,
+        input_price=215.21,
+        output_price=1076.03,
+        tag="дефолт",
     ),
 }
 
@@ -521,21 +385,21 @@ ANTHROPIC_ADAPTIVE_REASONING_MODELS = frozenset(
         "anthropic/claude-haiku-5.5",
         "anthropic/claude-sonnet-5.5",
         "anthropic/claude-opus-5.5",
+        "anthropic/claude-fable-5.2",
     }
 )
 
 GPT6_REASONING_MODELS = frozenset(
     {
         "openai/gpt-6-luna",
-        "openai/gpt-6.1-terra",
-        "openai/gpt-6.1-sol",
+        "openai/gpt-6.2-sol",
     }
 )
 
 # GPT-6 модели, которые НЕ принимают reasoning_effort="none" (400).
 # Probe 2026-12-08: openai/gpt-6.1-sol + none → RouterAI вернул {"error": ...}.
 # Для них «выключено» = минимальный уровень low.
-GPT6_NO_NONE_MODELS = frozenset({"openai/gpt-6.1-sol"})
+GPT6_NO_NONE_MODELS = frozenset({"openai/gpt-6.2-sol"})
 
 
 def default_reasoning_for(model_id: str) -> str:
@@ -595,11 +459,15 @@ REASONING_NONE_MODELS = frozenset(
 #   "none". Supported values are: low, medium, high, xhigh, max.
 REASONING_NO_NONE_MODELS = frozenset(
     {
+        "anthropic/claude-fable-5.2",
         "anthropic/claude-haiku-5.5",
         "anthropic/claude-sonnet-5.5",
         "anthropic/claude-opus-5.5",
     }
 )
+
+
+DEEPSEEK_REASONING_LEVELS = ["none", "low", "high", "max"]
 
 
 def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
@@ -609,6 +477,8 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     Модели из REASONING_NO_NONE_MODELS получают список без "none":
     отправить им "none" нельзя (400), «выключено» = не отправлять параметр.
     """
+    if model_id.startswith("deepseek/"):
+        return list(DEEPSEEK_REASONING_LEVELS)
     levels = list(REASONING_LEVELS)
     if model_id in REASONING_NO_NONE_MODELS:
         levels = [level for level in levels if level != "none"]

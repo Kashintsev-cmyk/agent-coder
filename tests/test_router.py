@@ -59,12 +59,12 @@ def test_resolve_router_disabled_returns_none(monkeypatch, fresh_router):
 
 def test_max_input_tokens_respects_fill_ratio(fresh_router):
     # GLM 5.3: 1 048 576 * 0.8
-    assert fresh_router.max_input_tokens("z-ai/glm-5.3") == int(
+    assert fresh_router.max_input_tokens("deepseek/deepseek-v4.1-flash-1017") == int(
         1_048_576 * config.CONTEXT_FILL_RATIO
     )
     # mistral-nemo: 131 072 * 0.8
-    assert fresh_router.max_input_tokens("mistralai/mistral-nemo") == int(
-        131_072 * config.CONTEXT_FILL_RATIO
+    assert fresh_router.max_input_tokens("anthropic/claude-haiku-5.5") == int(
+        1_000_000 * config.CONTEXT_FILL_RATIO
     )
 
 
@@ -143,7 +143,7 @@ def test_max_input_tokens_ignores_unknown_prompt_limit(monkeypatch, fresh_router
 
 
 def test_fits_context_small_task_fits_r1(fresh_router):
-    assert fresh_router.fits_context("mistralai/mistral-nemo", 10_000) is True
+    assert fresh_router.fits_context("anthropic/claude-haiku-5.5", 10_000) is True
 
 
 def test_fits_context_large_task_does_not_fit_small_ctx(fresh_router):
@@ -154,7 +154,9 @@ def test_fits_context_large_task_does_not_fit_small_ctx(fresh_router):
     over = int(model.context * config.CONTEXT_FILL_RATIO) + 1
     assert fresh_router.fits_context(model_id, over) is False
     assert fresh_router.fits_context("moonshotai/kimi-k2.7-code", 100_000) is True
-    assert fresh_router.fits_context("z-ai/glm-5.3", 100_000) is True
+    assert (
+        fresh_router.fits_context("deepseek/deepseek-v4.1-flash-1017", 100_000) is True
+    )
 
 
 # --- chain_for: MODEL_IDS order ---

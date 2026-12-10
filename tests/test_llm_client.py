@@ -450,20 +450,6 @@ def test_session_id_empty_skips_headers():
     assert "extra_headers" not in kw2
 
 
-def test_session_id_keeps_extra_body():
-    """extra_headers и extra_body (top_k у qwen) не перетирают друг друга."""
-    kw = _build_request_kwargs("qwen/qwen3.7-flash", [], session_id="s1")
-    assert kw["extra_body"]["top_k"] == 20
-    assert kw["extra_headers"] == {"x-session-id": "s1"}
-
-
-# --- cache_anchor: точка кэша на последнем СТАБИЛЬНОМ сообщении --------
-#
-# Регрессия 2026-11-20: top-level cache_control ставит точку в КОНЕЦ запроса.
-# Волатильный хвост [WORK_STATE] стал последним сообщением → каждый turn
-# уникален → 27/27 запросов cache=0. Якорь должен стоять ДО хвоста.
-
-
 def _msgs():
     return [
         {"role": "system", "content": "S stable"},
@@ -566,13 +552,8 @@ def test_reasoning_xhigh_claude_passes_through():
 def test_reasoning_none_sol_maps_to_low():
     # Probe 2026-12-08: Sol + none → RouterAI возвращает {"error": ...}.
     # Клиент страхует: none → low (по аналогии с Claude 5.5).
-    kw = _build_request_kwargs("openai/gpt-6.1-sol", [], reasoning_effort="none")
+    kw = _build_request_kwargs("openai/gpt-6.2-sol", [], reasoning_effort="none")
     assert kw["extra_body"]["reasoning"]["effort"] == "low"
-
-
-def test_reasoning_none_terra_passes_through():
-    kw = _build_request_kwargs("openai/gpt-6.1-terra", [], reasoning_effort="none")
-    assert kw["extra_body"]["reasoning"]["effort"] == "none"
 
 
 def test_reasoning_none_luna_passes_through():
@@ -581,7 +562,7 @@ def test_reasoning_none_luna_passes_through():
 
 
 def test_reasoning_xhigh_gpt6_passes_through():
-    kw = _build_request_kwargs("openai/gpt-6.1-sol", [], reasoning_effort="xhigh")
+    kw = _build_request_kwargs("openai/gpt-6.2-sol", [], reasoning_effort="xhigh")
     assert kw["extra_body"]["reasoning"]["effort"] == "xhigh"
 
 

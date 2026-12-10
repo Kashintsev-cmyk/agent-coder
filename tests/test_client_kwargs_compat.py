@@ -57,10 +57,3 @@ def test_all_top_level_kwargs_in_sdk_signature() -> None:
         f"kwargs вне сигнатуры AsyncCompletions.create: {bad}. "
         f"SDK упадёт с TypeError. Провайдерские параметры — через extra_body."
     )
-
-
-def test_top_k_in_extra_body_for_qwen() -> None:
-    """qwen: top_k не в top-level (SDK отвергнет), а в extra_body."""
-    kwargs = _build_request_kwargs("qwen/qwen3.7-flash", MSG)
-    assert "top_k" not in kwargs
-    assert kwargs["extra_body"]["top_k"] == 20

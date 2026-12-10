@@ -51,7 +51,6 @@ _CACHE_FILENAME = "models.json"
 _REASONING_EFFORT_OVERRIDES = frozenset(
     {
         "deepseek/deepseek-v4.1-flash-1017",
-        "deepseek/deepseek-v4-pro-0813",
     }
 )
 

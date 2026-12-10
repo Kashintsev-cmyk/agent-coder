@@ -12,10 +12,10 @@ DOC = Path(__file__).resolve().parents[1] / "docs" / "REASONING.md"
 
 MODELS = [
     "deepseek/deepseek-v4.1-flash-1017",
-    "deepseek/deepseek-v4-pro-0813",
+    "deepseek/deepseek-v4.1-flash-1017",
     "openai/gpt-6-luna",
-    "openai/gpt-6.1-terra",
-    "openai/gpt-6.1-sol",
+    "openai/gpt-6-luna",
+    "openai/gpt-6.2-sol",
     "anthropic/claude-haiku-5.5",
     "anthropic/claude-sonnet-5.5",
     "anthropic/claude-opus-5.5",

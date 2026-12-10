@@ -142,7 +142,7 @@ class Config:
     ROUTERAI_TIMEOUT: float = float(os.getenv("ROUTERAI_TIMEOUT", "300.0"))
 
     # Модели
-    MODEL_MAIN: str = os.getenv("MODEL_MAIN", "openai/gpt-6.1-sol")
+    MODEL_MAIN: str = os.getenv("MODEL_MAIN", "openai/gpt-6.2-sol")
     # Fallback для RECOMMENDED_MODEL_BY_MODE (см. telegram/handlers/project_utils.py).
 
     # Единый список моделей (B1): UI, роутер, дефолты.
@@ -153,12 +153,11 @@ class Config:
         mid.strip() for mid in _curated_raw.split(",") if mid.strip()
     ] or [
         "deepseek/deepseek-v4.1-flash-1017",
+        "openai/gpt-6.2-sol",
+        "anthropic/claude-fable-5.2",
         "anthropic/claude-haiku-5.5",
         "openai/gpt-6-luna",
-        "deepseek/deepseek-v4-pro-0813",
-        "openai/gpt-6.1-terra",
         "anthropic/claude-sonnet-5.5",
-        "openai/gpt-6.1-sol",
         "anthropic/claude-opus-5.5",
     ]
 
@@ -180,7 +179,7 @@ class Config:
     ).strip().lower() in ("1", "true", "yes", "on")
 
     # Модель по умолчанию (должна входить в MODEL_IDS)
-    DEFAULT_MODEL_ID: str = os.getenv("DEFAULT_MODEL_ID", "openai/gpt-6.1-sol")
+    DEFAULT_MODEL_ID: str = os.getenv("DEFAULT_MODEL_ID", "openai/gpt-6.2-sol")
 
     # B1: соответствие «модель → режимы, для которых подходит».
     # Один источник истины для UI-пометок 🎯 и для
@@ -192,12 +191,11 @@ class Config:
         # chat_bot fast-tier models. Keep the established mode winners while
         # exposing the same exact IDs as its runtime selector.
         "deepseek/deepseek-v4.1-flash-1017": ["plan"],
+        "openai/gpt-6.2-sol": ["plan"],
+        "anthropic/claude-fable-5.2": ["plan"],
         "anthropic/claude-haiku-5.5": ["plan"],
         "openai/gpt-6-luna": ["plan"],
-        "deepseek/deepseek-v4-pro-0813": ["plan"],
-        "openai/gpt-6.1-terra": ["plan"],
         "anthropic/claude-sonnet-5.5": ["plan"],
-        "openai/gpt-6.1-sol": ["plan"],
         "anthropic/claude-opus-5.5": ["plan"],
     }
 
@@ -215,7 +213,7 @@ class Config:
     # NOTE: fixture has testpaths bug (benchmark_target.py root
     # tests not collected) — 4/6 tasks soft-pass unverified.
     # Re-run after fixture fix; revision possible.
-    RECOMMENDED_MODEL_BY_MODE["plan"] = "openai/gpt-6.1-sol"
+    RECOMMENDED_MODEL_BY_MODE["plan"] = "openai/gpt-6.2-sol"
 
     # Model catalog (кэш метаданных моделей из RouterAI)
     # TTL дискового кэша каталога моделей, часы (минимум 1)
@@ -249,13 +247,12 @@ class Config:
             os.getenv(
                 "MODEL_HISTORY_TOKEN_LIMITS",
                 "deepseek/deepseek-v4.1-flash-1017=400000,"
-                "deepseek/deepseek-v4-pro-0813=400000,"
                 "anthropic/claude-haiku-5.5=90000,"
                 "openai/gpt-6-luna=250000,"
-                "openai/gpt-6.1-terra=250000,"
-                "openai/gpt-6.1-sol=250000,"
+                "openai/gpt-6.2-sol=250000,"
                 "anthropic/claude-sonnet-5.5=250000,"
-                "anthropic/claude-opus-5.5=250000",
+                "anthropic/claude-opus-5.5=250000,"
+                "anthropic/claude-fable-5.2=250000",
             )
         )
     )

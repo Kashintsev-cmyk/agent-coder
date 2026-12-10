@@ -3,10 +3,7 @@ import pytest
 from agent_coder.llm.client import _build_request_kwargs
 
 MESSAGES = [{"role": "user", "content": "test"}]
-DEEPSEEK_MODELS = (
-    "deepseek/deepseek-v4.1-flash-1017",
-    "deepseek/deepseek-v4-pro-0813",
-)
+DEEPSEEK_MODELS = ("deepseek/deepseek-v4.1-flash-1017",)
 
 
 @pytest.mark.parametrize("model", DEEPSEEK_MODELS)

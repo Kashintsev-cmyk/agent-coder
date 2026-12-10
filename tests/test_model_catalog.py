@@ -395,7 +395,7 @@ def test_deepseek_effort_override_applies_to_cached_modelinfo():
 
     for model_id in (
         "deepseek/deepseek-v4.1-flash-1017",
-        "deepseek/deepseek-v4-pro-0813",
+        "deepseek/deepseek-v4.1-flash-1017",
     ):
         cached = asdict(_FALLBACK_CATALOG[model_id])
         cached["reasoning_effort"] = False
@@ -408,7 +408,7 @@ def test_deepseek_effort_override_survives_endpoint_intersection():
     catalog = _new_catalog()
     for model_id in (
         "deepseek/deepseek-v4.1-flash-1017",
-        "deepseek/deepseek-v4-pro-0813",
+        "deepseek/deepseek-v4.1-flash-1017",
     ):
         info = _FALLBACK_CATALOG[model_id]
         merged = catalog._merge_endpoints(

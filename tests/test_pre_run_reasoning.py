@@ -13,7 +13,7 @@ def test_deepseek_has_none():
 
 
 def test_gpt6_sol_no_none():
-    assert "none" not in reasoning_levels_for("openai/gpt-6.1-sol", True)
+    assert "none" not in reasoning_levels_for("openai/gpt-6.2-sol", True)
 
 
 def test_short_simple_task_no_choice():
