@@ -162,8 +162,10 @@ function addEvent(type, text) {
 
 function updateStats(usage) {
   const inp = Number(usage.input_tokens) || 0;
+  const cache = Number(usage.cache_read_tokens) || 0;
   const out = Number(usage.output_tokens) || 0;
   const cost = Number(usage.cost) || 0;
+  const context = Number(usage.context_tokens) || inp;
   totalTokens += inp + out;
   totalCost += cost;
   taskInput += inp;
@@ -176,11 +178,17 @@ function updateStats(usage) {
     el.textContent = (cur + val).toLocaleString();
   };
   incStat("stat-in", inp);
+  incStat("stat-cache", cache);
   incStat("stat-out", out);
   const costEl = $("stat-cost");
   if (costEl) {
     const cur = Number(costEl.textContent.replace(/[^0-9.]/g, "")) || 0;
     costEl.textContent = `${(cur + cost).toFixed(2)} ₽`;
+  }
+  const ctxEl = $("stat-ctx");
+  if (ctxEl) {
+    const limit = Number(usage.context_limit) || 0;
+    ctxEl.textContent = `${context.toLocaleString()} / ${limit.toLocaleString()}`;
   }
 }
 
@@ -557,8 +565,14 @@ async function loadSession(id) {
   const statCost = $("stat-cost"); if (statCost) statCost.textContent = "0.00 ₽";
   const statCtx = $("stat-ctx"); if (statCtx) statCtx.textContent = "0 / 0";
   for (const message of data.messages || []) addMessage(message.role, message.content);
-  if (data.diff) addEvent("Текущий diff", data.diff);
   const session = data.session || {};
+  const usage = session.total_usage || {};
+  $("stat-in").textContent = Number(usage.input_tokens || 0).toLocaleString();
+  $("stat-cache").textContent = Number(usage.cache_read_tokens || 0).toLocaleString();
+  $("stat-out").textContent = Number(usage.output_tokens || 0).toLocaleString();
+  $("stat-cost").textContent = `${Number(usage.cost || 0).toFixed(2)} ₽`;
+  $("stat-ctx").textContent = `${Number(session.context_tokens || 0).toLocaleString()} / ${Number(session.context_limit || 0).toLocaleString()}`;
+  if (data.diff) addEvent("Текущий diff", data.diff);
   $("current-session-title").textContent =
     session.title || session.project || "Рабочая сессия";
   const modelSelect = $("model-select");

@@ -78,6 +78,8 @@ async def _execute_result(
     for skip in sorted(SKIP_DIRS):
         cmd.extend(["--glob", f"!{skip}/**"])
     cmd.extend(["--glob", "!*.egg-info/**"])
+    if args.get("files_only", False):
+        cmd.append("--files-with-matches")
     if args.get("fixed_strings", True):
         cmd.append("--fixed-strings")
     glob = args.get("glob")
@@ -137,6 +139,10 @@ search_tool = Tool(
             "glob": {
                 "type": "string",
                 "description": "Glob-фильтр файлов, напр. '*.py'",
+            },
+            "files_only": {
+                "type": "boolean",
+                "description": "Вернуть только пути файлов с совпадениями",
             },
             "fixed_strings": {
                 "type": "boolean",

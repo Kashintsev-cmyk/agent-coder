@@ -117,13 +117,16 @@
                 aria-label="Отправить">↑</button>
             </div>
           </form>
-          <div id="session-stats-bar" class="session-stats-bar"
+          <div id="session-stats-bar" class="composer-note session-stats"
             aria-label="Статистика сессии">
-            Вход <span id="stat-in">0</span>
-            · Кэш <span id="stat-cache">0</span>
-            · Выход <span id="stat-out">0</span>
-            · Стоимость <span id="stat-cost">0.00 ₽</span>
-            · Контекст <span id="stat-ctx">0 / 0</span>
+            <span class="stats-caption">За сессию</span>
+            <span>Вход <b id="stat-in">0</b></span>
+            <span>Кэш <b id="stat-cache">0</b></span>
+            <span>Выход <b id="stat-out">0</b></span>
+            <span>Стоимость <b id="stat-cost">0.00 ₽</b></span>
+            <span class="context-usage">Контекст последнего запроса
+              <b id="stat-ctx">0 / 0</b>
+            </span>
           </div>
         </div>
       </section>

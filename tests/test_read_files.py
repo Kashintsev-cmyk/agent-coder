@@ -78,3 +78,58 @@ async def test_already_read_full_read_returns_current_content(tmp_path) -> None:
     out = await rf._execute({"paths": ["a.py"]}, _ctx(tmp_path, rp))
     assert "x = 1" in out
     assert "уже прочитан" not in out
+
+
+@pytest.mark.asyncio
+async def test_batch_ranges_and_scope(tmp_path) -> None:
+    (tmp_path / "a.py").write_text("first\nsecond\nthird\n", encoding="utf-8")
+    out = await rf._execute(
+        {"paths": [{"path": "a.py", "offset": 1, "limit": 1}]}, _ctx(tmp_path)
+    )
+    assert "second" in out
+    assert "first" not in out and "third" not in out
+    out = await rf._execute(
+        {"paths": [{"path": "../secret", "offset": 0, "limit": 1}]}, _ctx(tmp_path)
+    )
+    assert "Ошибка" in out
+
+
+@pytest.mark.asyncio
+async def test_mixed_ranges_errors_and_digests(tmp_path) -> None:
+    (tmp_path / "a.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("other\n", encoding="utf-8")
+    paths: dict[str, str] = {}
+    result = await rf._execute_result(
+        {
+            "paths": [
+                "b.py",
+                {"path": "a.py", "offset": 1, "limit": 1},
+                {"path": "a.py", "offset": 2, "limit": 1},
+                "missing.py",
+            ]
+        },
+        _ctx(tmp_path, paths),
+    )
+    assert result.status.name == "ERROR"
+    assert all(s in result.output for s in ("other", "two", "three", "Файл не найден"))
+    assert set(paths) == {"a.py", "b.py"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "item", [42, {}, {"path": "a", "offset": -1}, {"path": "a", "limit": "invalid"}]
+)
+async def test_invalid_batch_items(tmp_path, item) -> None:
+    (tmp_path / "a").write_text("content", encoding="utf-8")
+    result = await rf._execute_result({"paths": [item]}, _ctx(tmp_path))
+    assert result.status.name == "ERROR"
+
+
+@pytest.mark.asyncio
+async def test_cap_excludes_digest_for_unreturned_file(tmp_path, monkeypatch) -> None:
+    (tmp_path / "a").write_text("content\n", encoding="utf-8")
+    monkeypatch.setattr(rf, "MAX_TOTAL_BYTES", 1)
+    paths: dict[str, str] = {}
+    result = await rf._execute_result({"paths": ["a"]}, _ctx(tmp_path, paths))
+    assert "не включены в ответ" in result.output
+    assert not paths

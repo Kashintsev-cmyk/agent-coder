@@ -70,21 +70,24 @@ select { font: inherit; color: inherit; background: #111c30; border: 1px solid #
 .composer-toolbar { display: flex; align-items: center; gap: 6px; width: 100%; }
 .composer-toolbar select { width: auto; max-width: 200px; padding: 6px 8px; font-size: 0.8rem; background: #2a2a2a; border-color: #444; color: #ccc; }
 .composer-toolbar .tool-btn { padding: 6px 10px; font-size: 0.8rem; white-space: nowrap; background: transparent; border: 1px solid #444; color: #ccc; border-radius: 8px; cursor: pointer; }
-.composer-toolbar .tool-btn.active {
-  background: #3b82f6;
-  border-color: #3b82f6;
-  color: white;
-  font-weight: 600;
-  box-shadow: 0 0 0 2px rgba(59,130,246,0.35);
-}
-.composer-toolbar .tool-btn:not(.active) {
-  opacity: 0.75;
-}
+.composer-toolbar .tool-btn.active { background: #454052; border-color: #71668e; color: #fff; box-shadow: none; }
+.composer-toolbar .tool-btn:not(.active) { opacity: 0.75; }
 .composer-spacer { flex: 1; }
-.send-btn { background: #3b82f6; color: white; border: none; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; cursor: pointer; padding: 0; }
+.send-btn { background: #e5e5e5; color: #171717; border: none; width: 36px; height: 36px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; cursor: pointer; padding: 0; }
 .send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.session-stats-bar { font-size: 0.75rem; color: #888; text-align: center; margin-top: 8px; display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
-.session-stats-bar span { color: #ccc; font-weight: 600; }
+.session-stats-bar { width: min(100%, 900px); margin: 8px auto 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 16px; padding: 9px 4px max(8px, env(safe-area-inset-bottom)); color: #858585; font-size: 11px; line-height: 1.5; text-align: center; }
+.session-stats-bar b { margin-left: 3px; color: #c6c6c6; font-weight: 500; }
+.session-stats-bar .stats-caption { color: #a5a5a5; }
+.session-stats-bar .context-usage { color: #b9b1df; }
+.session-stats-bar .context-usage b { color: #e3dcff; font-weight: 600; }
+
+@media (max-width: 760px) {
+  .composer-wrapper { padding: 9px 12px max(10px, env(safe-area-inset-bottom)); }
+  .composer-toolbar { flex-wrap: wrap; }
+  .composer-toolbar select { max-width: 38vw; }
+  .session-stats-bar { justify-content: flex-start; gap: 4px 7px; font-size: 0.68rem; }
+  .session-stats-bar .context-usage { flex-basis: 100%; margin-left: 0; }
+}
 
 /* Mobile */
 @media (max-width: 760px) {

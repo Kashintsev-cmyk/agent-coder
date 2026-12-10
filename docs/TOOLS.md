@@ -8,7 +8,7 @@
 | Инструмент | Что делает | Лимиты | Approval |
 |---|---|---|---|
 | `read_file` | Читает один файл, с номерами строк | `READ_MAX_BYTES=80_000`, `READ_MAX_LINES=2_000`, `READ_MAX_LINE_CHARS=2_000` (env-overridable) | — |
-| `read_files` | Батч до 10 файлов за вызов | `MAX_BATCH_FILES=10`, `MAX_TOTAL_BYTES=120_000`, `MAX_BATCH_LINE_CHARS=2_000` (defense-in-depth) | — |
+| `read_files` | Батч до 10 файлов или диапазонов `{path, offset, limit}` за вызов | `MAX_BATCH_FILES=10`, `MAX_TOTAL_BYTES=120_000`, `MAX_BATCH_LINE_CHARS=2_000` (defense-in-depth) | — |
 | `list_files` | Листинг каталога | `MAX_ENTRIES` (см. модуль), skip `.venv*`/`*.egg-info` | — |
 | `write_file` | Записать файл | путь внутри workspace | да (или YOLO) |
 | `edit_file` | Точечная замена old→new | путь внутри workspace, `old_string` непустой | да (или YOLO) |
@@ -17,7 +17,7 @@
 
 | Инструмент | Что делает | Лимиты | Approval |
 |---|---|---|---|
-| `search` | ripgrep по workspace | `MAX_MATCHES=200`, `MAX_MATCH_LINE_CHARS=300`, timeout 15с, skip кешей | — |
+| `search` | ripgrep по workspace; `files_only` возвращает пути | `MAX_MATCHES=200`, `MAX_MATCH_LINE_CHARS=300`, timeout 60с, skip кешей | — |
 | `search_history` | Поиск по архиву сжатой истории | `MAX_MATCHES=30`, snippet 540 симв. | — |
 
 ## search: fixed_strings

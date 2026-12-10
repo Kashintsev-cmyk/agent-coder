@@ -41,7 +41,17 @@ async def _execute_result(
         return ToolExecutionResult(
             "Ошибка: paths должен быть списком путей", ToolStatus.ERROR
         )
-    paths = [str(p).strip() for p in raw if str(p).strip()]
+    items = [{"path": p.strip()} if isinstance(p, str) else p for p in raw]
+    if any(
+        not isinstance(p, dict)
+        or not isinstance(p.get("path"), str)
+        or not p["path"].strip()
+        for p in items
+    ):
+        return ToolExecutionResult(
+            "Ошибка: каждый элемент должен содержать путь", ToolStatus.ERROR
+        )
+    paths = [p["path"].strip() for p in items]
     if not paths:
         return ToolExecutionResult(
             "Ошибка: не указан ни один путь в paths", ToolStatus.ERROR
@@ -57,14 +67,15 @@ async def _execute_result(
     used = 0
     status = ToolStatus.SUCCESS_NO_CHANGE
     for i, rel in enumerate(paths):
-        result = await _read_one({"path": rel}, ctx)
+        request = dict(items[i], path=rel)
+        result = await _read_one(request, ctx)
         # Пере-обрезаем каждую строку на уровне батча (см. MAX_BATCH_LINE_CHARS).
         output = "\n".join(_clip_batch_line(ln) for ln in result.output.splitlines())
         size = len(output.encode("utf-8", errors="replace"))
         if used + size > MAX_TOTAL_BYTES:
             skipped = ", ".join(paths[i:])
             parts.append(
-                f"… лимит {MAX_TOTAL_BYTES} байт на вызов: не прочитаны {skipped}. "
+                f"… лимит {MAX_TOTAL_BYTES} байт на вызов: не включены в ответ {skipped}. "
                 f"Запроси их отдельным вызовом."
             )
             break
@@ -92,15 +103,28 @@ read_files_tool = Tool(
     description=(
         "Прочитать несколько файлов из рабочей директории за один вызов. "
         "Каждый путь — как у read_file (с нумерацией строк). "
-        f"Не более {MAX_BATCH_FILES} путей за вызов. Для больших файлов "
-        "используй read_file с offset/limit."
+        f"Не более {MAX_BATCH_FILES} путей за вызов. Элемент — путь или объект "
+        "с path и необязательными offset/limit для фрагмента."
     ),
     parameters={
         "type": "object",
         "properties": {
             "paths": {
                 "type": "array",
-                "items": {"type": "string"},
+                "items": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "path": {"type": "string"},
+                                "offset": {"type": "integer", "minimum": 0},
+                                "limit": {"type": "integer", "minimum": 0},
+                            },
+                            "required": ["path"],
+                        },
+                    ]
+                },
                 "description": "Пути относительно workspace",
             },
         },

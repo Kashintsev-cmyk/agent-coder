@@ -65,3 +65,12 @@ def test_list_files_keeps_normal_dirs(tmp_path: Path) -> None:
     out = _run(tmp_path)
     assert "app" in out
     assert "tests" in out
+
+
+def test_list_files_nonrecursive(tmp_path: Path) -> None:
+    _mk_tree(tmp_path)
+    ctx = ToolContext(workspace=str(tmp_path), mode=Mode.PLAN)
+    out = asyncio.run(_execute({"recursive": False}, ctx))
+    assert "app/" in out
+    assert "app/main.py" not in out
+    assert ".mypy_cache" not in out

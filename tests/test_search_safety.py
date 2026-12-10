@@ -31,3 +31,22 @@ async def test_path_inside_workspace_ok(ctx, tmp_path):
     (tmp_path / "a.txt").write_text("hello")
     result = await _execute({"query": "hello", "path": "."}, ctx)
     assert "вне workspace" not in result
+
+
+@pytest.mark.asyncio
+async def test_files_only_rejects_symlink_outside_workspace(ctx, tmp_path):
+    outside = tmp_path.parent / (tmp_path.name + "-outside.txt")
+    outside.write_text("unique secret", encoding="utf-8")
+    (tmp_path / "link.txt").symlink_to(outside)
+    result = await _execute(
+        {"query": "unique", "path": "link.txt", "files_only": True}, ctx
+    )
+    assert "вне" in result
+
+
+@pytest.mark.asyncio
+async def test_files_only_returns_paths(ctx, tmp_path):
+    (tmp_path / "a.txt").write_text("hello secret content\n")
+    result = await _execute({"query": "hello", "files_only": True}, ctx)
+    assert "a.txt" in result
+    assert "secret content" not in result

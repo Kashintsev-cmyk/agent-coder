@@ -116,6 +116,7 @@ def _project_for_path(path_value: str) -> dict[str, str] | None:
 
 
 def _session_json(session: Session) -> dict[str, Any]:
+    model_info = catalog.get(session.model)
     return {
         "id": session.id,
         "project": session.project,
@@ -127,6 +128,15 @@ def _session_json(session: Session) -> dict[str, Any]:
         "mode": session.mode.value,
         "title": session.title or session.preview(),
         "preview": session.preview(),
+        "total_usage": {
+            "input_tokens": session.total_usage.input_tokens,
+            "cache_read_tokens": session.total_usage.cache_read_tokens,
+            "cache_write_tokens": session.total_usage.cache_write_tokens,
+            "output_tokens": session.total_usage.output_tokens,
+            "cost": session.total_usage.cost,
+        },
+        "context_tokens": session.last_input_tokens or 0,
+        "context_limit": model_info.context if model_info else 0,
         "updated_at": session.updated_at,
     }
 
@@ -547,6 +557,7 @@ async def _run_task(
             if web_task.status == "waiting_approval":
                 web_task.status = "running"
 
+    usage_model_info = catalog.get(session.model)
     events = LoopEvents(
         on_assistant_text=lambda text: emit("assistant", text=text),
         on_tool_call=lambda tc: emit("tool_call", tool=tc.name, arguments=tc.arguments),
@@ -556,8 +567,12 @@ async def _run_task(
         on_usage=lambda usage: emit(
             "usage",
             input_tokens=usage.input_tokens,
+            cache_read_tokens=usage.cache_read_tokens,
+            cache_write_tokens=usage.cache_write_tokens,
             output_tokens=usage.output_tokens,
             cost=usage.cost,
+            context_tokens=session.last_input_tokens or usage.input_tokens,
+            context_limit=usage_model_info.context if usage_model_info else 0,
         ),
         on_error=lambda text: emit("error", text=text),
         request_approval=approval,

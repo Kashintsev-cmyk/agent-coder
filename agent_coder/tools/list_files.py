@@ -74,11 +74,13 @@ async def _execute_result(
         return _error(f"Не директория: {sub}")
 
     pattern = args.get("pattern") or "*"
+    recursive = args.get("recursive", True)
     entries = await asyncio.to_thread(
         _collect_entries,
         target,
         base,
         pattern,
+        recursive,
     )
 
     if not entries:
@@ -104,10 +106,12 @@ async def _execute(args: dict[str, Any], ctx: ToolContext) -> str:
     return (await _execute_result(args, ctx)).output
 
 
-def _collect_entries(target: Path, base: Path, pattern: str) -> list[str]:
+def _collect_entries(
+    target: Path, base: Path, pattern: str, recursive: bool = True
+) -> list[str]:
     """Синхронный сбор (в отдельном потоке, чтобы не блокировать loop)."""
     entries: list[str] = []
-    for p in sorted(target.rglob(pattern)):
+    for p in sorted(target.rglob(pattern) if recursive else target.glob(pattern)):
         if any(_is_skipped_dir(part) for part in p.relative_to(target).parts):
             continue
         rel = p.relative_to(base)
@@ -130,6 +134,10 @@ list_files_tool = Tool(
         "type": "object",
         "properties": {
             "path": {"type": "string", "description": "Подпапка (по умолчанию '.')"},
+            "recursive": {
+                "type": "boolean",
+                "description": "Искать во вложенных каталогах (по умолчанию true)",
+            },
             "pattern": {
                 "type": "string",
                 "description": "Glob-шаблон (например '*.py')",
