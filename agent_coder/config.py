@@ -180,9 +180,7 @@ class Config:
     ).strip().lower() in ("1", "true", "yes", "on")
 
     # Модель по умолчанию (должна входить в MODEL_IDS)
-    DEFAULT_MODEL_ID: str = os.getenv(
-        "DEFAULT_MODEL_ID", "openai/gpt-6.1-sol"
-    )
+    DEFAULT_MODEL_ID: str = os.getenv("DEFAULT_MODEL_ID", "openai/gpt-6.1-sol")
 
     # B1: соответствие «модель → режимы, для которых подходит».
     # Один источник истины для UI-пометок 🎯 и для
