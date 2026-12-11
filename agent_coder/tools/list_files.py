@@ -41,6 +41,7 @@ SKIP_DIRS = {
 SKIP_PREFIXES: tuple[str, ...] = (".venv",)
 SKIP_SUFFIXES: tuple[str, ...] = (".egg-info",)
 MAX_ENTRIES = 500
+TIMEOUT_SEC = 60
 
 
 def _is_skipped_dir(part: str) -> bool:
@@ -75,13 +76,19 @@ async def _execute_result(
 
     pattern = args.get("pattern") or "*"
     recursive = args.get("recursive", True)
-    entries = await asyncio.to_thread(
-        _collect_entries,
-        target,
-        base,
-        pattern,
-        recursive,
-    )
+    try:
+        entries = await asyncio.wait_for(
+            asyncio.to_thread(
+                _collect_entries,
+                target,
+                base,
+                pattern,
+                recursive,
+            ),
+            timeout=TIMEOUT_SEC,
+        )
+    except TimeoutError:
+        return _error(f"list_files: таймаут {TIMEOUT_SEC}с (обход не завершился)")
 
     if not entries:
         return _ok(f"Пусто: {sub}")

@@ -277,7 +277,13 @@ def _read_path_keys(tc: ToolCall) -> list[str]:
         raw = tc.arguments.get("paths")
         if not isinstance(raw, list):
             return []
-        return [f"read_file:{str(p).strip()}" for p in raw if str(p).strip()]
+        keys: list[str] = []
+        for item in raw:
+            path = item.get("path", "") if isinstance(item, dict) else item
+            path = str(path).strip()
+            if path:
+                keys.append(f"read_file:{path}")
+        return keys
     key = _read_path_key(tc)
     return [key] if key is not None else []
 

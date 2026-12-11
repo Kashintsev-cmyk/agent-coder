@@ -15,6 +15,35 @@ def ctx(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_search_timeout_is_reported(ctx, monkeypatch) -> None:
+    import asyncio
+
+    import agent_coder.tools.search as module
+
+    class Process:
+        returncode = None
+
+        async def communicate(self):
+            await asyncio.sleep(1)
+
+        def kill(self):
+            pass
+
+        async def wait(self):
+            return None
+
+    async def create_process(*args, **kwargs):
+        return Process()
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "/usr/bin/rg")
+    monkeypatch.setattr(module.asyncio, "create_subprocess_exec", create_process)
+    monkeypatch.setattr(module, "TIMEOUT_SEC", 0.001)
+    result = await module._execute_result({"query": "x"}, ctx)
+    assert result.status.name == "ERROR"
+    assert "таймаут" in result.output
+
+
+@pytest.mark.asyncio
 async def test_path_outside_workspace_rejected(ctx):
     result = await _execute({"query": "x", "path": "/etc"}, ctx)
     assert "вне workspace" in result
@@ -42,6 +71,22 @@ async def test_files_only_rejects_symlink_outside_workspace(ctx, tmp_path):
         {"query": "unique", "path": "link.txt", "files_only": True}, ctx
     )
     assert "вне" in result
+
+
+@pytest.mark.asyncio
+async def test_search_skips_versioned_venv_and_egg_info_caches(ctx, tmp_path):
+    skipped = [".venv312/lib.py", "build.egg-info/PKG-INFO"]
+    for rel in skipped:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("UNIQUE_MARKER", encoding="utf-8")
+    (tmp_path / "src.py").write_text("UNIQUE_MARKER", encoding="utf-8")
+
+    result = await _execute({"query": "UNIQUE_MARKER"}, ctx)
+
+    assert "src.py" in result
+    assert ".venv312" not in result
+    assert "egg-info" not in result
 
 
 @pytest.mark.asyncio

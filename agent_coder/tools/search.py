@@ -8,7 +8,7 @@ from typing import Any
 
 from agent_coder.tools._read_target import resolve_read_target
 from agent_coder.tools._scope import in_scope
-from agent_coder.tools.list_files import SKIP_DIRS
+from agent_coder.tools.list_files import SKIP_DIRS, SKIP_PREFIXES, SKIP_SUFFIXES
 from agent_coder.tools.registry import (
     Tool,
     ToolContext,
@@ -75,9 +75,10 @@ async def _execute_result(
     ]
     # B9.5: не искать в кешах/venv — 3e2513be: rg отдавал .mypy_cache/
     # .venv310/ (модель жгла токены на мусор).
-    for skip in sorted(SKIP_DIRS):
+    for skip in sorted(SKIP_DIRS | set(SKIP_PREFIXES)):
         cmd.extend(["--glob", f"!{skip}/**"])
-    cmd.extend(["--glob", "!*.egg-info/**"])
+    for skip in sorted(SKIP_SUFFIXES):
+        cmd.extend(["--glob", f"!*{skip}/**"])
     if args.get("files_only", False):
         cmd.append("--files-with-matches")
     if args.get("fixed_strings", True):

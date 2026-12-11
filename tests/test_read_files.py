@@ -18,6 +18,64 @@ def _ctx(tmp_path, read_paths=None, scopes=None) -> ToolContext:
     )
 
 
+def test_read_files_schema_serializes_for_openai_function_call() -> None:
+    import json
+
+    from agent_coder.tools.read_files import read_files_tool
+
+    schema = read_files_tool.to_openai_schema()
+    assert json.loads(json.dumps(schema)) == schema
+    assert schema["type"] == "function"
+    assert schema["function"]["parameters"]["properties"]["paths"]["items"][
+        "anyOf"
+    ] == [
+        {"type": "string"},
+        {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "offset": {"type": "integer", "minimum": 0},
+                "limit": {"type": "integer", "minimum": 0},
+            },
+            "required": ["path"],
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_list_files_timeout_is_reported(tmp_path, monkeypatch) -> None:
+    import asyncio
+
+    import agent_coder.tools.list_files as module
+
+    async def slow_to_thread(*args, **kwargs):
+        await asyncio.sleep(1)
+
+    async def wait_for(awaitable, timeout):
+        awaitable.close()
+        raise TimeoutError
+
+    monkeypatch.setattr(module.asyncio, "to_thread", slow_to_thread)
+    monkeypatch.setattr(module.asyncio, "wait_for", wait_for)
+    result = await module._execute_result({}, _ctx(tmp_path))
+    assert result.status.name == "ERROR"
+    assert "таймаут" in result.output
+
+
+@pytest.mark.asyncio
+async def test_list_files_excludes_versioned_venv_and_egg_info(tmp_path) -> None:
+    from agent_coder.tools.list_files import _execute
+
+    for rel in (".venv312/secret.py", "build.egg-info/PKG-INFO", "src.py"):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+    output = await _execute({}, _ctx(tmp_path))
+    assert "src.py" in output
+    assert ".venv312" not in output
+    assert "egg-info" not in output
+
+
 @pytest.mark.asyncio
 async def test_batch_reads_all_and_writes_digests(tmp_path) -> None:
     (tmp_path / "a.py").write_text("def f():\n    pass\n", encoding="utf-8")

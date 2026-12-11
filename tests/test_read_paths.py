@@ -189,6 +189,19 @@ class _ReadOnceClient:
         )
 
 
+def test_read_paths_keys_for_read_files() -> None:
+    calls = [
+        ToolCall(
+            id="c1",
+            name="read_files",
+            arguments={"paths": ["a.py", {"path": "b.py", "offset": 3}]},
+        ),
+        ToolCall(id="c2", name="read_files", arguments={"paths": "a.py"}),
+    ]
+    assert loop_mod._read_path_keys(calls[0]) == ["read_file:a.py", "read_file:b.py"]
+    assert loop_mod._read_path_keys(calls[1]) == []
+
+
 @pytest.mark.asyncio
 async def test_loop_records_read_paths() -> None:
     """После read_file в session.read_paths появляется digest."""
