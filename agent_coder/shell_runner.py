@@ -81,6 +81,7 @@ async def run_shell(
     mask: bool = True,
     start_new_session: bool = True,
     env: dict[str, str] | None = None,
+    pipefail: bool = False,
 ) -> ShellResult:
     """Запустить shell-команду. Никогда не бросает наружу.
 
@@ -91,10 +92,14 @@ async def run_shell(
       и его потомков (важно для shell-пайпов).
     - env — окружение subprocess; None = наследовать os.environ (по умолчанию,
       backward-compat). Для untrusted-кода передавать clean_env() (M3).
+    - pipefail — запуск через Bash с проверкой статуса всех этапов конвейера.
     """
+    if pipefail:
+        cmd = "set -o pipefail\n" + cmd
     try:
         proc = await asyncio.create_subprocess_shell(
             cmd,
+            executable="/bin/bash" if pipefail else None,
             cwd=str(cwd) if cwd else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -109,18 +114,23 @@ async def run_shell(
     stderr_task = asyncio.create_task(_capture_stream(proc.stderr, max_bytes))
     wait_task = asyncio.create_task(proc.wait())
     tasks = (stdout_task, stderr_task, wait_task)
-    timed_out = False
-    _, pending = await asyncio.wait(tasks, timeout=timeout)
-    if pending:
-        timed_out = True
+    try:
+        _, pending = await asyncio.wait(tasks, timeout=timeout)
+        timed_out = bool(pending)
+        if pending:
+            _kill_proc_tree(proc, use_group=start_new_session)
+            # Потомок может удерживать pipe даже после завершения shell.
+            _, pending = await asyncio.wait(tasks, timeout=1.0)
+            for task in pending:
+                task.cancel()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+    except asyncio.CancelledError:
         _kill_proc_tree(proc, use_group=start_new_session)
-        # После убийства группы даём pipe короткое время закрыться. Потом
-        # отменяем зависшие читатели: потомок мог унаследовать pipe отдельно.
         _, pending = await asyncio.wait(tasks, timeout=1.0)
         for task in pending:
             task.cancel()
-
-    results = await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
     stdout_result, stderr_result, _ = results
     if isinstance(stdout_result, BaseException):
         logger.warning("run_shell: ошибка чтения stdout: %s", stdout_result)

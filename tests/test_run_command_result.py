@@ -33,6 +33,20 @@ async def test_run_command_passes_clean_env(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "expected"), [("false | true", 1), ("true | true", 0)]
+)
+async def test_run_command_pipeline_status(tmp_path, command, expected):
+    result = await run_command._execute(
+        {"command": command}, ToolContext(workspace=str(tmp_path), mode=Mode.PLAN)
+    )
+    assert result.exit_code == expected
+    assert result.status == (
+        ToolStatus.ERROR if expected else ToolStatus.SUCCESS_EFFECT_UNKNOWN
+    )
+
+
+@pytest.mark.asyncio
 async def test_run_command_keeps_sibling_project_readable(monkeypatch, tmp_path):
     workspace = tmp_path / "project"
     neighbor = tmp_path / "neighbor"

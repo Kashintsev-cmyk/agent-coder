@@ -105,9 +105,10 @@ def test_truncated_through_prompt(tmp_path: Path) -> None:
 
     upper = (
         len(base.encode("utf-8"))
-        + len(SECTION_HEADER)
+        + len(SECTION_HEADER.encode("utf-8"))
         + MAX_AGENTS_MD_BYTES
         + len(TRUNCATION_MARKER)
+        + 6  # префиксы цитаты: строка данных, пустая строка, маркер
         + len(SECTION_FOOTER)
         + len(("\n\n" + _WORK_STATE_RULE).encode("utf-8"))
         + len("\n\n--- COMMAND STYLE (builtin) ---\n\n")

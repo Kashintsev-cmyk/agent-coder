@@ -82,7 +82,8 @@ def test_read_result_is_kept_in_session_for_compression(monkeypatch) -> None:
         "current file contents",
     )
 
-    assert session.messages[-1]["content"] == "current file contents"
+    assert "current file contents" in session.messages[-1]["content"]
+    assert "trust=untrusted" in session.messages[-1]["content"]
 
 
 def test_consumed_read_result_is_compacted_but_unconsumed_is_kept() -> None:

@@ -789,6 +789,7 @@ async def _execute(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResul
         max_bytes=MAX_OUTPUT,
         mask=True,
         env=clean_env(),
+        pipefail=True,
     )
     if result.error and not result.timed_out:
         return ToolExecutionResult(

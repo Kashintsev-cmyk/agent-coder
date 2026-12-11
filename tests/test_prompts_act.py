@@ -29,7 +29,11 @@ def test_work_state_policy_is_separate_from_common_workflow():
     assert "Просьбу пользователя и рутинные шаги не записывай" in _WORK_STATE_RULE
 
 
-def test_mode_output_contracts_coexist_with_common_workflow():
-    text = load_command_style_standard()
-    assert "Специальный стандарт режима задаёт его роль" in text
-    assert "не ослабляй общие требования безопасности" in text
+def test_active_prompt_describes_workflow_without_removed_modes():
+    from agent_coder.agent.prompts import Mode, system_prompt
+
+    text = system_prompt(Mode.PLAN, "/tmp")
+    assert "В единственном режиме PLAN" in text
+    assert "не ослабляя требования безопасности и подтверждения" in text
+    assert "в AUDIT —" not in text
+    assert "вердиктов в VERIFY" not in text

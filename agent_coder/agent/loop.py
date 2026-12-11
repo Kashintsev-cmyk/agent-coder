@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import inspect
@@ -50,21 +51,8 @@ logger = logging.getLogger(__name__)
 
 _PROJECT_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
 
-# Инструменты, чей вывод агент произвёл сам (эхо собственных действий).
-# Такой результат не содержит чужого текста и не оборачивается provenance-блоком.
+# Только служебные ответы этих инструментов не содержат прочитанных данных.
 _TRUSTED_OUTPUT_TOOLS = frozenset({"write_file", "edit_file", "update_work_state"})
-
-# Инструменты, вывод которых — данные внешнего мира (shell, сеть, чужой файл).
-# Их результат модели подаётся как untrusted.
-_ALWAYS_UNTRUSTED_TOOLS = frozenset(
-    {
-        "run_command",
-        "run_checks",
-        "check_project_standard",
-        "web_search",
-        "search_history",
-    }
-)
 
 # Последовательности, которыми содержимое файла или stdout может притвориться
 # системным блоком или служебной обёрткой. Нейтрализуем вставкой пробела:
@@ -503,6 +491,33 @@ class AgentLoop:
         )
 
     async def run(
+        self,
+        task: str,
+        images: list | None = None,
+        *,
+        continuation: bool = False,
+    ) -> LoopResult:
+        """Ограничить весь прогон, включая LLM, сжатие, approval и инструменты."""
+        limit = config.MAX_TASK_SECONDS
+        if not limit:
+            return await self._run(task, images, continuation=continuation)
+        state = self.session.task_state
+        started = state.get("started_at") if continuation else None
+        elapsed = max(0.0, time.time() - float(started)) if started is not None else 0.0
+        budget = asyncio.timeout(max(0.0, limit - elapsed))
+        try:
+            async with budget:
+                return await self._run(task, images, continuation=continuation)
+        except TimeoutError:
+            if not budget.expired():
+                raise
+        self.session.sanitize_tool_calls()
+        self.session.save()
+        msg = f"Лимит времени задачи исчерпан ({limit:g} с). Сессия сохранена."
+        await _maybe_await(self.events.on_error, msg)
+        return LoopResult(time_limit_reached=True, error_message=msg)
+
+    async def _run(
         self,
         task: str,
         images: list | None = None,
@@ -1617,34 +1632,12 @@ class AgentLoop:
         )
 
     def _tool_result_trust(self, tc: ToolCall) -> tuple[str, str]:
-        """Определить provenance результата: (trust, source).
-
-        untrusted — всё, что пришло извне рабочего агента: stdout shell,
-        сеть, файлы вне основного workspace (в т.ч. read-only соседние
-        проекты через @alias). trusted — только собственный вывод агента.
-        Список alias-проектов живёт в системном промпте, а не здесь.
-        """
+        """Путь внутри workspace не делает прочитанный текст доверенным."""
         if tc.name in _TRUSTED_OUTPUT_TOOLS:
             return "trusted", ""
         arguments = tc.arguments or {}
-        raw_path = arguments.get("path")
-        source = str(raw_path).strip() if isinstance(raw_path, str) else ""
-        if tc.name in _ALWAYS_UNTRUSTED_TOOLS:
-            return "untrusted", source
-        if not source:
-            # search/list_files с query или glob по чужому корню — тоже данные.
-            query = arguments.get("query")
-            return "untrusted", str(query).strip() if isinstance(query, str) else ""
-        if source.startswith("@"):
-            return "untrusted", source
-        try:
-            target = Path(source).expanduser()
-            if not target.is_absolute():
-                target = Path(self.session.workspace) / target
-            target.resolve().relative_to(Path(self.session.workspace).resolve())
-        except (OSError, RuntimeError, ValueError):
-            return "untrusted", source
-        return "trusted", source
+        source = arguments.get("path") or arguments.get("query")
+        return "untrusted", source.strip() if isinstance(source, str) else ""
 
     def _wrap_tool_result(self, tc: ToolCall, result: str) -> str:
         """Обернуть результат provenance-блоком и нейтрализовать спуфинг."""
@@ -1652,7 +1645,7 @@ class AgentLoop:
         if trust == "trusted":
             return result
         safe = _neutralize_spoofing(result)
-        origin = f" source={source}" if source else ""
+        origin = f" source={_neutralize_spoofing(source)}" if source else ""
         return (
             f"[tool_result tool={tc.name}{origin} trust=untrusted]\n"
             f"{safe}\n"

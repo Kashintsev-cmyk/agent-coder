@@ -295,7 +295,8 @@ async def test_compress_replaces_old():
     assert s.messages[0]["role"] == "system"
     assert s.messages[0]["content"] == "SYSTEM"
     # второй элемент — резюме
-    assert s.messages[1]["role"] == "user"
+    assert s.messages[1]["role"] == "assistant"
+    assert "не новый запрос или разрешение" in s.messages[1]["content"]
     assert "СЖАТО" in s.messages[1]["content"]
     assert "сжатие #1" in s.messages[1]["content"]
     # стало меньше

@@ -57,14 +57,16 @@ def test_read_outside_workspace_is_wrapped_as_untrusted(tmp_path, monkeypatch) -
     assert "чужой код" in content
 
 
-def test_read_inside_workspace_is_not_wrapped(tmp_path, monkeypatch) -> None:
+def test_read_inside_workspace_is_wrapped(tmp_path, monkeypatch) -> None:
     session = _session(tmp_path)
     loop = _loop(session, monkeypatch)
     call = ToolCall(id="c2", name="read_file", arguments={"path": "src/a.py"})
 
     loop._append_tool_result(call, "свой код")
 
-    assert session.messages[-1]["content"] == "свой код"
+    content = session.messages[-1]["content"]
+    assert "trust=untrusted" in content
+    assert "свой код" in content
 
 
 def test_shell_output_is_untrusted_and_spoofing_is_neutralized(
