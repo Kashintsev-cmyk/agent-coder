@@ -339,16 +339,14 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     quick: list[InlineKeyboardButton] = []
     from agent_coder.models import reasoning_levels_for
 
+    reasoning, verbosity, cur_tier = session.effective_model_settings()
     if reasoning_levels_for(session.model, bool(m and m.reasoning_effort)):
         quick.append(
             InlineKeyboardButton(
-                text=f"💭 reasoning: {session.reasoning_effort or 'не задано'}",
+                text=f"💭 reasoning: {reasoning or 'не задано'}",
                 callback_data="menu_reasoning",
             )
         )
-    from agent_coder.config import config as _cfg
-
-    cur_tier = session.service_tier or _cfg.SERVICE_TIER
     quick.append(
         InlineKeyboardButton(
             text=f"⚡ {cur_tier}",
@@ -358,7 +356,7 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     from agent_coder.models import verbosity_levels_for
 
     if verbosity_levels_for(session.model, bool(m and m.verbosity)):
-        v = session.verbosity or "не задано"
+        v = verbosity or "не задано"
         quick.append(
             InlineKeyboardButton(
                 text=f"📏 {v}",

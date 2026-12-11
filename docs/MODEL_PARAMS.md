@@ -28,14 +28,9 @@
 | `REASONING_NO_NONE_MODELS` | claude-fable-5.2, claude-haiku-5.5, claude-sonnet-5.5, claude-opus-5.5 | где `none` даёт 400 (→ `low`) |
 | `GPT6_NO_NONE_MODELS` | openai/gpt-6.2-sol | где `none` даёт 400 (→ `low`) |
 
-Модельные defaults задаются функциями `default_reasoning_for()` и
-`default_verbosity_for()` в `agent_coder/models.py`. Текущие рекомендации:
-Fable 5.2 — reasoning `high`; Claude Opus/Sonnet 5.5 — `medium`; Haiku 5.5 —
-`low`; GPT-6.2 Sol — `medium`; GPT-6 Luna — `low`; DeepSeek V4.1 Flash —
-`none`. Для GPT-6.2 Sol и GPT-6 Luna verbosity — `medium`; для остальных
-моделей параметр по умолчанию не отправляется. При смене модели сессия
-обновляет автоматические defaults, но сохраняет вручную заданные значения,
-включая явный сброс параметра.
+Актуальные значения и ссылки на нативную документацию — в
+[профиле настроек сессии](SESSION_SETTINGS.md). Исторические пробы ниже
+описывают совместимость RouterAI, а не текущие дефолты приложения.
 
 ## 2. Форма запроса
 

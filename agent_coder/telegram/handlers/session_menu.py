@@ -238,12 +238,14 @@ async def cb_tier_toggle(query: CallbackQuery) -> None:
         await query.answer("Нет сессии", show_alert=True)
         return
     from agent_coder.config import config as _cfg
-    from agent_coder.telegram.keyboards import TIER_CYCLE
+    from agent_coder.models import effective_service_tier, service_tiers_for
 
-    cur = session.service_tier or _cfg.SERVICE_TIER
-    if cur not in TIER_CYCLE:
-        cur = "default"
-    nxt = TIER_CYCLE[(TIER_CYCLE.index(cur) + 1) % len(TIER_CYCLE)]
+    tiers = service_tiers_for(session.model)
+    if len(tiers) == 1:
+        await query.answer(f"Для этой модели доступен только {tiers[0]}")
+        return
+    cur = effective_service_tier(session.model, session.service_tier, _cfg.SERVICE_TIER)
+    nxt = tiers[(tiers.index(cur) + 1) % len(tiers)]
     session.set_service_tier(nxt)
     session.save()
     with suppress(Exception):

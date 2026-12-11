@@ -171,10 +171,47 @@ class Session:
         self.verbosity = level
         self.verbosity_user_set = user_selected
 
+    def effective_model_settings(self) -> tuple[str, str, str]:
+        """Reasoning, verbosity и тариф, которые применяются к запросу."""
+        from agent_coder.model_catalog import catalog
+        from agent_coder.models import (
+            default_reasoning_for,
+            default_verbosity_for,
+            effective_service_tier,
+            reasoning_levels_for,
+            verbosity_levels_for,
+        )
+
+        model = catalog.get(self.model)
+        reasoning_levels = reasoning_levels_for(
+            self.model, bool(model and model.reasoning_effort)
+        )
+        verbosity_levels = verbosity_levels_for(
+            self.model, bool(model and model.verbosity)
+        )
+        reasoning = self.reasoning_effort
+        if reasoning_levels and (
+            not self.reasoning_user_set or reasoning not in reasoning_levels
+        ):
+            reasoning = default_reasoning_for(self.model)
+        verbosity = self.verbosity
+        if not self.verbosity_user_set or (
+            verbosity and verbosity not in verbosity_levels
+        ):
+            verbosity = default_verbosity_for(self.model)
+        return (
+            reasoning,
+            verbosity,
+            effective_service_tier(self.model, self.service_tier, config.SERVICE_TIER),
+        )
+
     def set_service_tier(self, tier: str) -> None:
-        """Явный выбор тарифа сессии; пустой — конфигурация по умолчанию."""
-        if tier not in ("", "default", "flex", "priority"):
-            raise ValueError("Допустимые тарифы: default, flex, priority")
+        """Явный выбор тарифа; пустой — вернуть дефолт профиля."""
+        from agent_coder.models import service_tiers_for
+
+        allowed = service_tiers_for(self.model)
+        if tier and tier not in allowed:
+            raise ValueError(f"Допустимые тарифы: {', '.join(allowed)}")
         self.service_tier = tier
 
     @classmethod

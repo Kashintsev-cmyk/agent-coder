@@ -362,9 +362,27 @@ function updateReasoningOptions(modelId, selected = "") {
     minimal: "Минимальные",
   };
   sel.replaceChildren(
+    new Option(`Профиль: ${labels[model.reasoning_default] || model.reasoning_default}`, ""),
     ...levels.map((level) => new Option(labels[level] || level, level)),
   );
-  sel.value = levels.includes(selected) ? selected : levels[0];
+  sel.value = levels.includes(selected) ? selected : "";
+}
+
+function updateModelSettings(modelId, session = {}) {
+  updateReasoningOptions(modelId, session.reasoning_override);
+  const model = availableModels.find((item) => item.id === modelId);
+  for (const [id, levels, fallback, selected, label] of [
+    ["verbosity-select", model?.verbosity_levels, model?.verbosity_default, session.verbosity_override, "Подробность"],
+    ["tier-select", model?.service_tiers, model?.service_tier_default, session.service_tier_override, "Тариф"],
+  ]) {
+    const sel = $(id);
+    sel.replaceChildren(
+      new Option(`${label}: ${fallback || "не задано"} (профиль)`, ""),
+      ...(levels || []).map((value) => new Option(`${label}: ${value}`, value)),
+    );
+    sel.disabled = !levels?.length;
+    sel.value = levels?.includes(selected) ? selected : "";
+  }
 }
 
 function updateWebSearchButton(enabled) {
@@ -577,15 +595,13 @@ async function loadSession(id) {
     session.title || session.project || "Рабочая сессия";
   const modelSelect = $("model-select");
   if (modelSelect && session.model) {
+    modelSelect.dataset.sessionModel = session.model;
     modelSelect.value = session.model_manual &&
       availableModels.some((item) => item.id === session.model)
       ? session.model
       : "";
   }
-  updateReasoningOptions(
-    modelSelect?.value || session.model || "",
-    session.reasoning_effort || "",
-  );
+  updateModelSettings(modelSelect?.value || session.model || "", session);
   updateWebSearchButton(Boolean(session.web_search));
   stream().scrollTop = stream().scrollHeight;
 }
@@ -604,11 +620,15 @@ async function startTask(event) {
   $("status").className = "status running";
   const model = $("model-select")?.value ?? "";
   const webSearch = $("web-search-toggle")?.getAttribute("aria-pressed") === "true";
-  const reasoning = $("reasoning-select")?.value ?? "";
+  const settings = {};
+  for (const [id, key] of [["reasoning-select", "reasoning_effort"], ["verbosity-select", "verbosity"], ["tier-select", "service_tier"]]) {
+    const select = $(id);
+    if (select && !select.disabled) settings[key] = select.value;
+  }
   try {
     const result = await api(`/sessions/${encodeURIComponent(currentSessionId)}/tasks`, {
       method: "POST",
-      body: JSON.stringify({ prompt, model, web_search: webSearch, reasoning_effort: reasoning }),
+      body: JSON.stringify({ prompt, model, web_search: webSearch, ...settings }),
     });
     activeTask = { id: result.task_id, after: 0 };
     clearInterval(pollTimer);
@@ -736,7 +756,7 @@ $("new-session").addEventListener("click", async () => {
 });
 
 $("model-select").addEventListener("change", (event) => {
-  updateReasoningOptions(event.target.value);
+  updateModelSettings(event.target.value || event.target.dataset.sessionModel || "");
 });
 $("web-search-toggle").addEventListener("click", () => {
   const enabled = $("web-search-toggle").getAttribute("aria-pressed") !== "true";

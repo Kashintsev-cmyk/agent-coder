@@ -405,11 +405,11 @@ GPT6_NO_NONE_MODELS = frozenset({"openai/gpt-6.2-sol"})
 _REASONING_DEFAULTS = {
     "anthropic/claude-fable-5.2": "high",
     "anthropic/claude-opus-5.5": "medium",
-    "anthropic/claude-sonnet-5.5": "medium",
-    "anthropic/claude-haiku-5.5": "low",
+    "anthropic/claude-sonnet-5.5": "high",
+    "anthropic/claude-haiku-5.5": "medium",
     "openai/gpt-6.2-sol": "medium",
-    "openai/gpt-6-luna": "low",
-    "deepseek/deepseek-v4.1-flash-1017": "none",
+    "openai/gpt-6-luna": "medium",
+    "deepseek/deepseek-v4.1-flash-1017": "high",
 }
 
 
@@ -427,6 +427,27 @@ def default_verbosity_for(model_id: str) -> str:
     if model_id in {"openai/gpt-6.2-sol", "openai/gpt-6-luna"}:
         return "medium"
     return ""
+
+
+def service_tiers_for(model_id: str) -> tuple[str, ...]:
+    """Тарифы RouterAI; не переносим нативные названия Anthropic."""
+    if model_id == "openai/gpt-6-luna":
+        return ("default", "flex")
+    if model_id in _REASONING_DEFAULTS:
+        return ("default",)
+    return ("default", "flex", "priority")
+
+
+def effective_service_tier(
+    model_id: str, session_tier: str = "", configured_tier: str = "default"
+) -> str:
+    """Допустимый override, затем явный дефолт профиля или конфигурации."""
+    allowed = service_tiers_for(model_id)
+    if session_tier in allowed:
+        return session_tier
+    if model_id not in _REASONING_DEFAULTS and configured_tier in allowed:
+        return configured_tier
+    return "default"
 
 
 def verbosity_levels_for(model_id: str, supports_verbosity: bool) -> list[str]:

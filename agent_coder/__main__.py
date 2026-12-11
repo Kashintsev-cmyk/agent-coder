@@ -187,15 +187,34 @@ async def _handle_slash(line: str, session: Session) -> bool:
                 ui.print_current_session(session)
     elif cmd == "tier":
         if not arg:
-            ui.print_info(f"Тариф: {session.service_tier or config.SERVICE_TIER}")
+            ui.print_info(f"Тариф: {session.effective_model_settings()[2]}")
         else:
             try:
-                session.set_service_tier(arg.strip().lower())
+                value = arg.strip().lower()
+                session.set_service_tier("" if value == "auto" else value)
             except ValueError as exc:
                 ui.print_error(str(exc))
             else:
                 session.save()
-                ui.print_success(f"Тариф: {session.service_tier}")
+                ui.print_success(f"Тариф: {session.effective_model_settings()[2]}")
+    elif cmd == "verbosity":
+        from agent_coder.model_catalog import catalog
+        from agent_coder.models import default_verbosity_for, verbosity_levels_for
+
+        model = catalog.get(session.model)
+        levels = verbosity_levels_for(session.model, bool(model and model.verbosity))
+        level = arg.strip().lower()
+        if level == "auto":
+            session.set_verbosity(
+                default_verbosity_for(session.model), user_selected=False
+            )
+            session.save()
+        elif level and level in levels:
+            session.set_verbosity(level)
+            session.save()
+        elif level:
+            ui.print_error(f"Доступные значения: {', '.join(['auto', *levels])}")
+        ui.print_info(f"Verbosity: {session.verbosity or 'не отправляется'}")
     elif cmd == "model":
         _model_picker(session)
     elif cmd == "reasoning":
@@ -233,6 +252,7 @@ CLI_COMMANDS: tuple[tuple[str, str], ...] = (
     ("/tier [default|flex|priority]", "тариф сессии"),
     ("/continue", "продолжить незавершённую задачу"),
     ("/reasoning", "уровень рассуждений"),
+    ("/verbosity [auto|low|medium|high]", "подробность ответа"),
     ("/yolo [on|off]", "без подтверждений опасных операций"),
     ("/history", "последние сообщения"),
     ("/help", "справка"),

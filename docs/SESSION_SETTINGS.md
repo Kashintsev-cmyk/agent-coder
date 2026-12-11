@@ -1,21 +1,24 @@
 # Настройки LLM в сессии
 
-Параметры Reasoning и Verbosity задаются через меню сессии
-(`/reasoning`) и сохраняются вместе с сессией. Для новой сессии значения
-рекомендуются по модели через `default_reasoning_for(model)` и
-`default_verbosity_for(model)`. При смене модели автоматически обновляются
-только значения, которые пользователь не задавал вручную; явный сброс
-на «не задано» также сохраняется. Источник истины для уровней reasoning —
-[`docs/REASONING.md`](REASONING.md).
+Профиль в `agent_coder/models.py` задаёт значения явно, а сессия вычисляет
+применяемые настройки для CLI, Web, Telegram и запроса к RouterAI.
+Совместимые ручные значения имеют приоритет над профилем.
 
-Рекомендуемые defaults reasoning: Claude Fable 5.2 — `high`; Claude Opus 5.5
-и Sonnet 5.5 — `medium`; Haiku 5.5 — `low`; GPT-6.2 Sol — `medium`;
-GPT-6 Luna — `low`; DeepSeek V4.1 Flash — `none`. Для остальных моделей
-используется `DEFAULT_REASONING` (`none`), кроме моделей, не принимающих
-`none`, для которых выбирается `low`.
+| Модель | Reasoning | Service tier | Verbosity |
+|---|---|---|---|
+| Claude Fable 5.2 | `high` | `default` | не отправляется |
+| Claude Opus 5.5 | `medium` | `default` | не отправляется |
+| Claude Sonnet 5.5 | `high` | `default` | не отправляется |
+| Claude Haiku 5.5 | `medium` | `default` | не отправляется |
+| GPT-6.2 Sol | `medium` | `default` | `medium` |
+| GPT-6 Luna | `medium` | `default` (вручную: `flex`) | `medium` |
+| DeepSeek V4.1 Flash | `high` | `default` | не отправляется |
 
-Рекомендуемый verbosity — `medium` для GPT-6.2 Sol и GPT-6 Luna; для других
-моделей по умолчанию параметр не отправляется.
+Источники reasoning: нативные карточки Anthropic ([Fable](https://platform.claude.com/docs/en/models/fable-5-2/overview), [Opus](https://platform.claude.com/docs/en/models/opus-5-5/overview), [Sonnet](https://platform.claude.com/docs/en/models/sonnet-5-5/overview), [Haiku](https://platform.claude.com/docs/en/models/haiku-5-5/overview)), [карточка Luna](https://developers.openai.com/api/docs/models/gpt-6-luna.md) и [Thinking Mode DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode.md). Для Sol `medium` — стартовая рекомендация из [гайда OpenAI](https://developers.openai.com/api/docs/guides/latest-model), не подтверждённый дефолт модели.
+
+`default` — явный выбор стандартного тарифа в запросе RouterAI, а не отсутствие поля. `medium` для verbosity GPT — выбор проекта, не нативный дефолт. Возможности нативных API не гарантируют поддержку через RouterAI. В частности, ограничения tool calling нативных Sol/Luna не переносятся автоматически на прокси.
+
+CLI: `/reasoning`, `/verbosity`, `/tier`; `auto` в командах `/verbosity` и `/tier` возвращает профиль. В Web профиль и ручные параметры выбираются в форме запуска; в Telegram — в меню сессии.
 
 ## Reasoning
 

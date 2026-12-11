@@ -822,14 +822,15 @@ class AgentLoop:
                 and isinstance(message.get("content"), str)
                 and message["content"].startswith("[Результат чтения ")
             )
+            reasoning, verbosity, tier = self.session.effective_model_settings()
             try:
                 response = await self.client.chat(
                     messages=request_messages,
                     model=self.session.model,
                     tools=self.registry.openai_schemas(),
-                    reasoning_effort=self.session.reasoning_effort,
-                    service_tier=self.session.service_tier or config.SERVICE_TIER,
-                    verbosity=self.session.verbosity or None,
+                    reasoning_effort=reasoning,
+                    service_tier=tier,
+                    verbosity=verbosity or None,
                     temperature=config.TEMPERATURE,
                     session_id=self.session.id,
                     stable_count=stable_count,
@@ -862,9 +863,7 @@ class AgentLoop:
                     f"Ошибка запроса к LLM ({type(e).__name__}: {e}). "
                     "Сессия сохранена; задачу можно продолжить вручную."
                 )
-                tier_hint = (
-                    self.session.service_tier or config.SERVICE_TIER
-                ) == "flex" and (
+                tier_hint = tier == "flex" and (
                     isinstance(e, (APIConnectionError, APITimeoutError, RateLimitError))
                     or getattr(e, "status_code", 0) in (500, 502, 503, 504)
                 )

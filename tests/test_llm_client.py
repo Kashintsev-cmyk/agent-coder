@@ -366,9 +366,9 @@ def test_all_options_together(monkeypatch):
     assert kw["extra_body"]["plugins"][0]["id"] == "web"
 
 
-def test_service_tier_default_skipped():
+def test_service_tier_default_sent_explicitly():
     kw = _build_request_kwargs("m", [], service_tier="default")
-    assert "service_tier" not in kw
+    assert kw["service_tier"] == "default"
 
 
 def test_service_tier_empty_skipped():

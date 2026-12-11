@@ -279,11 +279,11 @@ def test_recommended_reasoning_defaults_for_seven_models():
     expected = {
         "anthropic/claude-fable-5.2": "high",
         "anthropic/claude-opus-5.5": "medium",
-        "anthropic/claude-sonnet-5.5": "medium",
-        "anthropic/claude-haiku-5.5": "low",
+        "anthropic/claude-sonnet-5.5": "high",
+        "anthropic/claude-haiku-5.5": "medium",
         "openai/gpt-6.2-sol": "medium",
-        "openai/gpt-6-luna": "low",
-        "deepseek/deepseek-v4.1-flash-1017": "none",
+        "openai/gpt-6-luna": "medium",
+        "deepseek/deepseek-v4.1-flash-1017": "high",
     }
     assert {model: default_reasoning_for(model) for model in expected} == expected
 
@@ -325,3 +325,22 @@ def test_reasoning_levels_sol_no_none():
     levels = reasoning_levels_for("openai/gpt-6.2-sol", True)
     assert "none" not in levels
     assert "low" in levels
+
+
+def test_effective_service_tier_uses_safe_default_for_gpt62_sol():
+    from agent_coder.models import effective_service_tier
+
+    assert (
+        effective_service_tier("openai/gpt-6.2-sol", configured_tier="flex")
+        == "default"
+    )
+    assert (
+        effective_service_tier(
+            "openai/gpt-6.2-sol", session_tier="flex", configured_tier="priority"
+        )
+        == "default"
+    )
+    assert (
+        effective_service_tier("openai/gpt-6-luna", configured_tier="flex") == "default"
+    )
+    assert effective_service_tier("openai/gpt-6-luna", session_tier="flex") == "flex"

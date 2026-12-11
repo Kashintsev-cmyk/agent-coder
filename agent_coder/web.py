@@ -21,7 +21,14 @@ from agent_coder.config import WEB_HOST, WEB_PORT, config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import router
 from agent_coder.model_catalog import catalog
-from agent_coder.models import reasoning_levels_for
+from agent_coder.models import (
+    default_reasoning_for,
+    default_verbosity_for,
+    effective_service_tier,
+    reasoning_levels_for,
+    service_tiers_for,
+    verbosity_levels_for,
+)
 from agent_coder.telegram.handlers.shared import _list_projects
 from agent_coder.tools import build_registry
 from agent_coder.web_auth import (
@@ -117,6 +124,7 @@ def _project_for_path(path_value: str) -> dict[str, str] | None:
 
 def _session_json(session: Session) -> dict[str, Any]:
     model_info = catalog.get(session.model)
+    reasoning, verbosity, tier = session.effective_model_settings()
     return {
         "id": session.id,
         "project": session.project,
@@ -124,7 +132,12 @@ def _session_json(session: Session) -> dict[str, Any]:
         "model": session.model,
         "model_manual": session.model_manual,
         "web_search": session.web_search,
-        "reasoning_effort": session.reasoning_effort,
+        "reasoning_effort": reasoning,
+        "reasoning_override": reasoning if session.reasoning_user_set else "",
+        "verbosity": verbosity,
+        "verbosity_override": verbosity if session.verbosity_user_set else "",
+        "service_tier_override": session.service_tier,
+        "service_tier": tier,
         "mode": session.mode.value,
         "title": session.title or session.preview(),
         "preview": session.preview(),
@@ -286,6 +299,13 @@ async def list_models(_: web.Request) -> web.Response:
                 "name": model.name,
                 "reasoning_levels": reasoning_levels_for(
                     model.id, model.reasoning_effort
+                ),
+                "reasoning_default": default_reasoning_for(model.id),
+                "verbosity_default": default_verbosity_for(model.id),
+                "verbosity_levels": verbosity_levels_for(model.id, model.verbosity),
+                "service_tiers": service_tiers_for(model.id),
+                "service_tier_default": effective_service_tier(
+                    model.id, configured_tier=config.SERVICE_TIER
                 ),
                 "web_search": model.web_search_builtin,
             }
@@ -483,15 +503,22 @@ async def start_task(request: web.Request) -> web.Response:
         return _json_response({"error": "web_search must be boolean"}, 400)
 
     effort = payload.get("reasoning_effort")
+    verbosity = payload.get("verbosity")
+    tier = payload.get("service_tier")
+    target_model = selected_model or session.model
     if effort is not None:
-        effort = str(effort)
-        target_model = selected_model or session.model
-        target_info = catalog.get(target_model)
         allowed_efforts = reasoning_levels_for(
-            target_model, bool(target_info and target_info.reasoning_effort)
+            target_model, bool(model_info and model_info.reasoning_effort)
         )
-        if effort and effort not in allowed_efforts:
+        if effort != "" and effort not in allowed_efforts:
             return _json_response({"error": "unsupported reasoning level"}, 400)
+    allowed_verbosity = verbosity_levels_for(
+        target_model, bool(model_info and model_info.verbosity)
+    )
+    if verbosity is not None and verbosity != "" and verbosity not in allowed_verbosity:
+        return _json_response({"error": "unsupported verbosity"}, 400)
+    if tier is not None and tier != "" and tier not in service_tiers_for(target_model):
+        return _json_response({"error": "unsupported service tier"}, 400)
 
     state: WebState = request.app[APP_STATE]
     async with state.lock:
@@ -510,7 +537,17 @@ async def start_task(request: web.Request) -> web.Response:
         if web_search is not None:
             session.web_search = web_search
         if effort is not None:
-            session.set_reasoning(effort)
+            session.set_reasoning(
+                effort or default_reasoning_for(session.model),
+                user_selected=bool(effort),
+            )
+        if verbosity is not None:
+            session.set_verbosity(
+                verbosity or default_verbosity_for(session.model),
+                user_selected=bool(verbosity),
+            )
+        if tier is not None:
+            session.set_service_tier(tier)
         session.save()
 
         task_state = WebTask(task_id=secrets.token_urlsafe(12), session_id=session_id)

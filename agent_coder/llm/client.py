@@ -230,7 +230,7 @@ def _build_request_kwargs(
                 "max_results": config.WEB_SEARCH_MAX_RESULTS,
             }
         ]
-    if service_tier and service_tier not in ("default", ""):
+    if service_tier:
         kwargs["service_tier"] = service_tier
     if verbosity:
         # Явный выбор пользователя передаём даже при неполной endpoint metadata.
