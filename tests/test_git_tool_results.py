@@ -13,6 +13,7 @@ from agent_coder.tools.git import (
     git_commit_tool,
     git_diff_tool,
     git_log_tool,
+    git_snapshot_tool,
     git_status_tool,
 )
 from agent_coder.tools.registry import ToolContext, ToolExecutionResult, ToolStatus
@@ -21,6 +22,47 @@ from agent_coder.tools.registry import ToolContext, ToolExecutionResult, ToolSta
 @pytest.fixture
 def ctx(tmp_path: Path) -> ToolContext:
     return ToolContext(workspace=str(tmp_path), mode=Mode.PLAN)
+
+
+def test_git_snapshot_combines_status_stat_and_log(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+    responses = iter(
+        [
+            (0, "## main\\n M file.txt\\n", ""),
+            (0, " file.txt | 2 + -\\n 1 file changed", ""),
+            (0, "abc123 2026-12-11 Bot: Latest commit", ""),
+        ]
+    )
+
+    async def fake_run_git(*args: Any, **kwargs: Any) -> tuple[int, str, str]:
+        calls.append(args[1:])
+        return next(responses)
+
+    monkeypatch.setattr(git, "_run_git", fake_run_git)
+    result = asyncio.run(git_snapshot_tool.executor({"log_count": 1}, ctx))
+
+    assert result.status == ToolStatus.SUCCESS_NO_CHANGE
+    assert "## status" in result.output
+    assert "## diff --stat" in result.output
+    assert "## log -1" in result.output
+    assert calls[0] == ("status", "--porcelain=v1", "--branch")
+    assert calls[1] == ("diff", "--stat")
+    assert calls[2][0:2] == ("log", "-1")
+
+
+def test_git_snapshot_requires_successful_status(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_run_git(*args: Any, **kwargs: Any) -> tuple[int, str, str]:
+        return 1, "", "fatal: not a git repository"
+
+    monkeypatch.setattr(git, "_run_git", fake_run_git)
+    result = asyncio.run(git_snapshot_tool.executor({}, ctx))
+
+    assert result.status == ToolStatus.ERROR
+    assert "Не git-репозиторий" in result.output
 
 
 def test_read_only_git_tools_report_structured_success(

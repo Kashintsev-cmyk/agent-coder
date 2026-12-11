@@ -144,6 +144,65 @@ git_diff_tool = Tool(
 )
 
 
+# ---------- git_snapshot ----------
+
+
+async def _snapshot_result(
+    args: dict[str, Any], ctx: ToolContext
+) -> ToolExecutionResult:
+    """status + diff --stat + короткий log одним вызовом.
+
+    Эти три запроса модель делает почти всегда последовательно, а каждый
+    лишний раунд — отдельный запрос к LLM. Снимок отдаёт их вместе.
+    """
+    parts: list[str] = []
+
+    code, out, err = await _run_git(ctx, "status", "--porcelain=v1", "--branch")
+    if code != 0:
+        if "not a git repository" in err.lower():
+            return _error("Не git-репозиторий")
+        return _error(f"git status упал (код {code}): {err.strip()}")
+    parts.append("## status\n" + (out.rstrip() or "Рабочее дерево чисто"))
+
+    code, out, err = await _run_git(ctx, "diff", "--stat")
+    if code == 0 and out.strip():
+        parts.append("## diff --stat\n" + _truncate(out.rstrip(), 4000))
+
+    raw_count = args.get("log_count")
+    try:
+        n = int(raw_count) if raw_count is not None else 3
+    except (TypeError, ValueError):
+        n = 3
+    n = max(1, min(n, 20))
+    code, out, err = await _run_git(
+        ctx, "log", f"-{n}", "--pretty=format:%h %ad %an: %s", "--date=short"
+    )
+    if code == 0 and out.strip():
+        parts.append(f"## log -{n}\n" + _truncate(out.rstrip(), 4000))
+
+    return _success("\n\n".join(parts))
+
+
+git_snapshot_tool = Tool(
+    name="git_snapshot",
+    description=(
+        "Снимок git-состояния одним вызовом: status --porcelain --branch, "
+        "diff --stat и несколько последних коммитов. Заменяет три отдельных вызова."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "log_count": {
+                "type": "integer",
+                "description": "Сколько последних коммитов показать (1-20, по умолчанию 3)",
+            },
+        },
+    },
+    executor=_snapshot_result,
+    read_only=True,
+)
+
+
 # ---------- git_log ----------
 
 

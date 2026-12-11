@@ -6,6 +6,7 @@ from agent_coder.tools.git import (
     git_commit_tool,
     git_diff_tool,
     git_log_tool,
+    git_snapshot_tool,
     git_status_tool,
 )
 from agent_coder.tools.list_files import list_files_tool
@@ -41,6 +42,7 @@ def build_registry(*, include_web_search: bool = True) -> ToolRegistry:
     # Терминал
     registry.register(run_command_tool)
     # Git
+    registry.register(git_snapshot_tool)
     registry.register(git_status_tool)
     registry.register(git_diff_tool)
     registry.register(git_log_tool)

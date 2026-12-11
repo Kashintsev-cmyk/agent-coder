@@ -20,6 +20,43 @@ MAX_MATCHES = 200
 # Строка совпадения в LLM: длинная строка (минифицированный JS,
 # сгенерированный код) иначе раздувает ответ в разы.
 MAX_MATCH_LINE_CHARS = 300
+# Контекст вокруг совпадения: модель иначе делает отдельный read_file,
+# чтобы увидеть окружающий код, — это лишний раунд на каждую находку.
+MAX_CONTEXT = 8
+# Границы вывода: с контекстом строк становится в (2*context+1) раз больше.
+MAX_OUTPUT_LINES = 400
+MAX_OUTPUT_CHARS = 20000
+
+
+def _int_arg(args: dict[str, Any], name: str, default: int, lo: int, hi: int) -> int:
+    """Целочисленный аргумент с зажимом в [lo, hi]; мусор → default."""
+    raw = args.get(name, default)
+    if isinstance(raw, bool) or not isinstance(raw, int | float | str):
+        return default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, value))
+
+
+def _trim_lines(
+    lines: list[str], budget: int, max_chars: int = MAX_OUTPUT_CHARS
+) -> list[str]:
+    """Обрезать вывод по строкам и символам, добавив подсказку как сузить."""
+    out: list[str] = []
+    total = 0
+    for line in lines:
+        if len(out) >= budget or total + len(line) > max_chars:
+            break
+        out.append(line)
+        total += len(line) + 1
+    if len(out) < len(lines):
+        out.append(
+            f"... (обрезано: {len(out)} из {len(lines)} строк; "
+            "сузьте query/glob/path или поднимите max_results)"
+        )
+    return out
 
 
 def _clip_match_line(line: str, limit: int = MAX_MATCH_LINE_CHARS) -> str:
@@ -65,14 +102,22 @@ async def _execute_result(
     base = route.root
     target = route.path
 
+    context = _int_arg(args, "context", 0, 0, MAX_CONTEXT)
+    limit = _int_arg(args, "max_results", MAX_MATCHES, 1, MAX_MATCHES)
+    count_only = bool(args.get("count_only", False)) and not args.get(
+        "files_only", False
+    )
+
     cmd = [
         rg,
         "--line-number",
         "--no-heading",
         "--color=never",
-        "--max-count",
-        str(MAX_MATCHES),
     ]
+    if context:
+        cmd.extend(["-C", str(context)])
+    # Ограничение rg --max-count применяется отдельно к каждому файлу; общий
+    # лимит совпадений применяем ниже после получения вывода.
     # B9.5: не искать в кешах/venv — 3e2513be: rg отдавал .mypy_cache/
     # .venv310/ (модель жгла токены на мусор).
     for skip in sorted(SKIP_DIRS | set(SKIP_PREFIXES)):
@@ -81,6 +126,12 @@ async def _execute_result(
         cmd.extend(["--glob", f"!*{skip}/**"])
     if args.get("files_only", False):
         cmd.append("--files-with-matches")
+    elif count_only:
+        cmd.append("--count-matches")
+    else:
+        # JSON позволяет отличить совпадения от контекстных строк и применить
+        # max_results глобально, а не отдельно для каждого файла.
+        cmd.append("--json")
     if args.get("fixed_strings", True):
         cmd.append("--fixed-strings")
     glob = args.get("glob")
@@ -115,10 +166,42 @@ async def _execute_result(
             f"rg завершился с кодом {proc.returncode}: {err.decode(errors='replace')}"
         )
 
-    lines = [_clip_match_line(ln) for ln in stdout.splitlines()]
-    if len(lines) > MAX_MATCHES:
-        lines = lines[:MAX_MATCHES] + [f"... (обрезано на {MAX_MATCHES})"]
-    return _ok("\n".join(lines))
+    if count_only or args.get("files_only", False):
+        lines = stdout.splitlines()
+    else:
+        import json
+
+        lines = []
+        match_count = 0
+        truncated = False
+        for raw_line in stdout.splitlines():
+            try:
+                event = json.loads(raw_line)
+            except json.JSONDecodeError:
+                continue
+            data = event.get("data", {})
+            if event.get("type") == "match":
+                if match_count >= limit:
+                    truncated = True
+                    break
+                match_count += 1
+                item = data.get("lines", {}).get("text", "").rstrip("\n")
+                path = data.get("path", {}).get("text", "")
+                line_number = data.get("line_number", 0)
+                lines.append(f"{path}:{line_number}:{_clip_match_line(item)}")
+            elif event.get("type") == "context":
+                item = data.get("lines", {}).get("text", "").rstrip("\n")
+                path = data.get("path", {}).get("text", "")
+                line_number = data.get("line_number", 0)
+                lines.append(f"{path}-{line_number}-{_clip_match_line(item)}")
+
+        lines = _trim_lines(lines, MAX_OUTPUT_LINES if context else limit)
+        if truncated:
+            lines.append("... (достигнут общий лимит max_results)")
+        return _ok("\n".join(lines))
+
+    budget = MAX_OUTPUT_LINES if context else limit
+    return _ok("\n".join(_trim_lines(lines, budget)))
 
 
 async def _execute(args: dict[str, Any], ctx: ToolContext) -> str:
@@ -130,7 +213,9 @@ search_tool = Tool(
     name="search",
     description=(
         "Поиск текста по проекту (ripgrep). Возвращает строки в формате "
-        "'файл:строка:содержимое'. По умолчанию — поиск подстроки, не regex."
+        "'файл:строка:содержимое'. По умолчанию — поиск подстроки, не regex. "
+        "context>0 отдаёт окружающие строки (строки контекста — через '-'), "
+        "поэтому отдельное чтение файла часто не нужно."
     ),
     parameters={
         "type": "object",
@@ -148,6 +233,18 @@ search_tool = Tool(
             "fixed_strings": {
                 "type": "boolean",
                 "description": "Считать query буквальной строкой (по умолчанию true)",
+            },
+            "context": {
+                "type": "integer",
+                "description": "Строк контекста вокруг совпадения, 0..8 (0 — только совпадения)",
+            },
+            "max_results": {
+                "type": "integer",
+                "description": "Общий лимит совпадений, 1..200 (по умолчанию 200)",
+            },
+            "count_only": {
+                "type": "boolean",
+                "description": "Вернуть число совпадений по файлам вместо строк",
             },
         },
         "required": ["query"],
