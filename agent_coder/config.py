@@ -334,7 +334,7 @@ class Config:
     # Токены — сумма prompt+completion за задачу (ловит раздувание контекста);
     # время — wall-clock задачи с учётом продолжений (ловит зависшие циклы).
     # 0 — лимит выключен.
-    MAX_TOKENS_PER_TASK: int = _env_int("MAX_TOKENS_PER_TASK", "2000000")
+    MAX_TOKENS_PER_TASK: int = _env_int("MAX_TOKENS_PER_TASK", "3000000")
     MAX_TASK_SECONDS: float = _env_float("MAX_TASK_SECONDS", "3600")
 
     # Потолок символов одного tool-результата в истории (голова 70% + хвост
