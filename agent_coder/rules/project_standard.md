@@ -94,16 +94,8 @@ scaffold.
 
 ## Конвенции
 
-- Python 3.12+
-- ruff line-length=88, target-version="py312",
-  select=["E","F","W","I","UP","B","C4","SIM"]
-- Пакет = snake_case от имени проекта
-- coverage source = имя пакета проекта (не "app")
-- База dev: ruff, uv, pytest, pytest-asyncio, pytest-cov, mypy; расширенный
-  набор scaffold: bandit, pip-audit, build
-- CI: ruff check . && ruff format --check . && mypy &&
-  pytest -q --cov --cov-report=term-missing, затем bandit, pip-audit, build
-  (mypy берёт `files` из pyproject.toml)
+- Пакет = snake_case от имени проекта.
+- База dev: ruff, uv, pytest, pytest-asyncio, pytest-cov, mypy.
 - Перезапуск systemd-бота: `sudo systemctl restart <проект>-bot.service`;
   на хосте с `botctl` — `sudo botctl restart <проект>-bot`
   (+ `logs`/`logs-follow`). Имя юнита — дефисы, суффикс `-bot`.

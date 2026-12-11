@@ -195,31 +195,31 @@ def test_plan_work_state_rule_is_for_substantial_unfinished_plans() -> None:
         "Короткие исследовательские запросы не требуют записи `todo`"
         in _WORK_STATE_RULE
     )
-    assert "существенного плана" in SYSTEM_PLAN
+    assert "существенного плана" not in SYSTEM_PLAN
     assert "незавершённой многошаговой задачи" in _WORK_STATE_RULE
     assert "Не записывай каждый промежуточный вывод" in _WORK_STATE_RULE
 
 
 def test_prompt_uses_adaptive_workflow_and_preserves_dialogue(tmp_path: Path) -> None:
     out = " ".join(system_prompt(Mode.PLAN, str(tmp_path)).split())
-    assert "если файл и фрагмент известны, читай их напрямую" in out
+    assert "Если файл и фрагмент известны, читай их напрямую" in out
     assert "его расположение неизвестно" in out
     assert "Не останавливайся между шагами согласованной задачи" in out
     assert "предложи варианты с последствиями и дождись решения" in out
     assert "При смежной проблеме зафиксируй её и обсуди" in out
     assert "не завершая ход только ради промежуточного отчёта" in out
-    assert "независимые чтения выполняй одним пакетом" in out.lower()
+    assert "Группируй независимые безопасные поиски и чтения" in out
     assert "Зависимые действия выполняй последовательно" in out
     assert "Для короткой задачи, завершающейся в текущем ходе" in out
     assert "важные результаты по мере готовности" in out
     assert "не пытаясь сделать всё за один прогон" not in out
 
 
-def test_plan_response_format_matches_user_request() -> None:
-    assert "для исследования — выводы" in SYSTEM_PLAN
-    assert "со ссылками на код" in SYSTEM_PLAN
-    assert "только если пользователь" in SYSTEM_PLAN
-    assert "В конце выдай пронумерованный план" not in SYSTEM_PLAN
+def test_plan_response_format_matches_user_request(tmp_path: Path) -> None:
+    text = system_prompt(Mode.PLAN, str(tmp_path))
+    assert "исследование и аудит завершаются выводами со ссылками на код" in text
+    assert "Подробный план нужен только по запросу" in text
+    assert "В конце выдай пронумерованный план" not in text
 
 
 def test_legacy_system_act_alias_matches_plan() -> None:

@@ -35,6 +35,7 @@
 | Инструмент | Что делает | Лимиты | Approval |
 |---|---|---|---|
 | `git_status` | `git status --porcelain --branch` | `MAX_OUTPUT=20_000` симв. | — |
+| `git_snapshot` | Статус, незастейдженный `diff --stat` и короткий лог | `log_count`: 1–20 (по умолчанию 3); diff stat и лог — до 4 000 симв. каждый | — |
 | `git_diff` | `git diff` (+ `--staged`, `path`) | `MAX_DIFF_LINES=200` строк, обрезка по границе `@@` | — |
 | `git_log` | `git log --oneline` | `MAX_OUTPUT=20_000` симв. | — |
 | `git_commit` | Коммит изменений | сообщение обязательно; approval | да (или YOLO) |

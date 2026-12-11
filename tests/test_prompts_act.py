@@ -33,7 +33,8 @@ def test_active_prompt_describes_workflow_without_removed_modes():
     from agent_coder.agent.prompts import Mode, system_prompt
 
     text = system_prompt(Mode.PLAN, "/tmp")
-    assert "В единственном режиме PLAN" in text
-    assert "не ослабляя требования безопасности и подтверждения" in text
+    assert "PLAN — единственный рабочий режим" in text
+    assert "push через `run_command` требует" in text
+    assert "При этом соблюдай подтверждения инструментов" in text
     assert "в AUDIT —" not in text
     assert "вердиктов в VERIFY" not in text
