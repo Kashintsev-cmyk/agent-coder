@@ -145,13 +145,23 @@ _VERIFICATION_INSTRUCTION = (
     "этого требует scope или пользователь."
 )
 
+LOCAL_REPORT_MARKER = "[LOCAL_VERIFIED_REPORT]"
+
 VERIFICATION_POLICY_PROMPT = f"""## Проверка изменений
 
 Проверка требуется при изменении кода или конфигурации сборки и когда мутация
 workspace неясна. Если изменены только документация, данные, БД, логи или другие
 артефакты выполнения (data/, db/, logs/, *.json-выгрузки), не запускай тесты и
 линтер автоматически. {_VERIFICATION_INSTRUCTION} Не заявляй, что изменения
-проверены, если подходящая проверка не прошла или не запускалась."""
+проверены, если подходящая проверка не прошла или не запускалась.
+
+Для простой правки без иных оставшихся требований можешь выдать ровно
+`{LOCAL_REPORT_MARKER}` вместо текста вместе с одним пакетом вызовов:
+один или несколько edit_file/write_file, затем одна целевая run_command.
+Команда должна проверять затронутое поведение и не менять файлы. Если указана
+конкретная команда проверки, используй её. Не используй этот маркер для задач
+с несколькими обязательными проверками, коммитом или где вывод нужно объяснить:
+ядро сформирует только фактический отчёт о файлах и успешной проверке."""
 
 
 def requires_verification(
@@ -223,25 +233,29 @@ def is_verification_command(command: str) -> bool:
     return False
 
 
+def requested_verification_command(request: str) -> str | None:
+    match = re.search(
+        r"(?:критерий(?:\s+проверки)?|verification\s+criterion)\s*[:—-]\s*([^\n]+)",
+        request,
+        re.IGNORECASE,
+    )
+    return match.group(1).strip().strip("`'\"") if match else None
+
+
 def is_verification_call(call: ToolCall, request: str) -> bool:
     """Recognize supported verification tools or the exact user criterion.
 
     check_project_standard намеренно не засчитывается: это структурный чекер
     pyproject/CI, он не проверяет поведение изменённого кода (см. F3 в FINDINGS).
     """
+    criterion = requested_verification_command(request)
     if call.name == "run_checks":
-        return True
+        return criterion is None
     if call.name != "run_command":
         return False
     command = str(call.arguments.get("command") or "").strip()
-    if is_verification_command(command):
-        return True
-    match = re.search(
-        r"(?:критерий(?:\s+проверки)?|verification\s+criterion)\s*[:—-]\s*([^\n]+)",
-        request,
-        re.IGNORECASE,
-    )
-    criterion = match.group(1).strip().strip("`'\"") if match else None
+    if criterion is None:
+        return is_verification_command(command)
     if not criterion or command != criterion:
         return False
     if re.search(r"[;&|`$<>(){}\n]", command):

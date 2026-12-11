@@ -25,11 +25,14 @@ from agent_coder.agent.cache_guard import CacheGuard
 from agent_coder.agent.prompts import system_prompt, volatile_block
 from agent_coder.agent.session import Session
 from agent_coder.agent.verification import (
-    is_verification_call as _is_verification_call,
-)
-from agent_coder.agent.verification import (
+    LOCAL_REPORT_MARKER,
+    is_verification_command,
+    requested_verification_command,
     requires_verification,
     verification_reminder,
+)
+from agent_coder.agent.verification import (
+    is_verification_call as _is_verification_call,
 )
 from agent_coder.agent.work_state import WorkStateHandle, make_read_digest
 from agent_coder.agent.workspace_rules import agents_md_signature
@@ -678,6 +681,8 @@ class AgentLoop:
                     *content,
                     {"type": "text", "text": context_text.lstrip()},
                 ]
+        if continuation:
+            self.session.sanitize_tool_calls()
         self.session.add_message({"role": "user", "content": content})
         self.session.save()
 
@@ -1042,9 +1047,28 @@ class AgentLoop:
 
             assistant_msg = response.message
             await self._emit_reasoning(assistant_msg)
-            # Ответ с tool calls — промежуточный прогресс. Ответ без них
-            # пока не показываем: ACT ещё должен пройти verification guard.
-            if assistant_msg.content and assistant_msg.tool_calls:
+            calls = assistant_msg.tool_calls
+            local_marker = (
+                bool(calls)
+                and (assistant_msg.content or "").strip() == LOCAL_REPORT_MARKER
+            )
+            local_check = ""
+            if (
+                local_marker
+                and len(calls) >= 2
+                and calls[-1].name == "run_command"
+                and all(tc.name in {"edit_file", "write_file"} for tc in calls[:-1])
+            ):
+                candidate = calls[-1].arguments.get("command")
+                criterion = requested_verification_command(str(task_state["request"]))
+                if (
+                    isinstance(candidate, str)
+                    and is_verification_command(candidate)
+                    and (criterion is None or candidate.strip() == criterion)
+                ):
+                    local_check = candidate
+            # Ответ с tool calls — промежуточный прогресс; маркер не показываем.
+            if assistant_msg.content and calls and not local_marker:
                 await _maybe_await(self.events.on_assistant_text, assistant_msg.content)
 
             assistant_history: dict[str, Any] = {
@@ -1130,11 +1154,24 @@ class AgentLoop:
             read_only_iteration = bool(assistant_msg.tool_calls)
             changed_this_iteration = False
             tool_statuses: list[ToolStatus] = []
+            local_edits_ok = True
+            local_check_passed = False
             for tc in assistant_msg.tool_calls:
+                if local_check and not local_edits_ok:
+                    self._append_tool_result(
+                        tc, "Пропущено: предыдущая правка не завершилась успешно."
+                    )
+                    continue
                 tool = self.registry.get(tc.name)
                 if tool is None or not getattr(tool, "read_only", False):
                     read_only_iteration = False
-                tool_outcome, read_file_path = await self._handle_tool_call(tc)
+                tool_outcome, _ = await self._handle_tool_call(tc, emit_result=False)
+                if local_check and tc is not calls[-1]:
+                    local_edits_ok = (
+                        tool_outcome.status == ToolStatus.SUCCESS_CHANGED
+                        and bool(tool_outcome.changed_paths)
+                        and not tool_outcome.possible_mutation
+                    )
                 tool_statuses.append(tool_outcome.status)
                 tool_results.append(str(self.session.messages[-1].get("content") or ""))
                 read_succeeded = tool_outcome.status not in (
@@ -1206,6 +1243,13 @@ class AgentLoop:
                         )
                     )
                 )
+                if local_check and tc is calls[-1]:
+                    local_check_passed = (
+                        check_succeeded
+                        and not tool_outcome.changed_paths
+                        and not tool_outcome.possible_mutation
+                    )
+                    check_succeeded = local_check_passed
                 if check_succeeded:
                     successful_checks += 1
                     # Проверка свежая только если она идёт после последней
@@ -1228,6 +1272,20 @@ class AgentLoop:
                     last_error_content = tool_outcome.output
                 else:
                     consecutive_errors = 0
+                # Фиксируем эпоху до следующего approval и до асинхронного UI.
+                persist_watchdog()
+                self.session.save()
+                await _maybe_await(self.events.on_tool_result, tc, tool_outcome.output)
+
+            if local_check_passed and local_edits_ok and verification_passed:
+                paths = ", ".join(mask_secrets(path) for path in sorted(changed_paths))
+                final_text = (
+                    f"Изменённые файлы: {paths}.\n"
+                    f"Проверка прошла: {mask_secrets(local_check)} (код 0)."
+                )
+                self.session.add_message({"role": "assistant", "content": final_text})
+                await _maybe_await(self.events.on_assistant_text, final_text)
+                break
 
             ws_changed = (
                 json.dumps(self.session.work_state, sort_keys=True, ensure_ascii=False)
@@ -1477,7 +1535,7 @@ class AgentLoop:
         )
 
     async def _handle_tool_call(
-        self, tc: ToolCall
+        self, tc: ToolCall, *, emit_result: bool = True
     ) -> tuple[ToolExecutionResult, str | None]:
         started_at = time.monotonic()
         await _maybe_await(self.events.on_tool_call, tc)
@@ -1548,8 +1606,9 @@ class AgentLoop:
                     if is_new:
                         self._new_files_read_this_iter += 1  # <--- ИНКРЕМЕНТ
 
-        self._append_tool_result(tc, outcome.output)
-        await _maybe_await(self.events.on_tool_result, tc, outcome.output)
+        self._append_tool_result(tc, outcome.output, save=emit_result)
+        if emit_result:
+            await _maybe_await(self.events.on_tool_result, tc, outcome.output)
         return outcome, read_file_path
 
     async def _execute_tool(self, tc: ToolCall, tool: Any) -> ToolExecutionResult:
@@ -1652,20 +1711,16 @@ class AgentLoop:
             f"[/tool_result]"
         )
 
-    def _append_tool_result(self, tc: ToolCall, result: str) -> None:
-        """Сохранить результат инструмента в истории сессии.
-
-        Результат усекается через _fit_tool_result (вторая ступень после
-        лимитов захвата в самих инструментах) и оборачивается provenance-
-        блоком через _wrap_tool_result. save() внутри — чтобы error-path
-        (tool is None, not allowed, rejected) тоже фиксировался на диске,
-        а не только success.
-        """
+    def _append_tool_result(
+        self, tc: ToolCall, result: str, *, save: bool = True
+    ) -> None:
+        """Append a fitted result; the loop can save it with the mutation state."""
         fitted = self._fit_tool_result(tc, result)
         content = self._wrap_tool_result(tc, fitted)
         full_msg = {"role": "tool", "tool_call_id": tc.id, "content": content}
         self.session.add_message(full_msg)
-        self.session.save()
+        if save:
+            self.session.save()
 
     async def _emit_reasoning(self, msg: Any) -> None:
         """Показать рассуждения модели, если провайдер их отдал.

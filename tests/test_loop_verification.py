@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
 
+import httpx
 import pytest
+from openai import AsyncOpenAI
 
+from agent_coder.agent import compression
 from agent_coder.agent.loop import (
     AgentLoop,
     LoopEvents,
@@ -15,6 +20,8 @@ from agent_coder.agent.loop import (
 from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.verification import needs_verification
+from agent_coder.config import config
+from agent_coder.llm.client import LLMClient
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
 from agent_coder.tools.registry import ToolExecutionResult, ToolStatus
 
@@ -132,6 +139,236 @@ def _session(workspace: str = "/tmp") -> Session:
     session = Session.new(workspace=workspace, model="test", mode=Mode.ACT)
     session.messages = [{"role": "system", "content": "system"}]
     return session
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal_error", [False, True])
+async def test_offline_llm_accounting(tmp_path, monkeypatch, terminal_error):
+    session = _session(str(tmp_path))
+    for i in range(14):
+        session.add_message({"role": "user", "content": f"Question {i}"})
+        session.add_message({"role": "assistant", "content": f"Answer {i}"})
+
+    monkeypatch.setattr(config, "MAX_RETRIES", 2)
+
+    async def no_sleep(_delay):
+        pass
+
+    monkeypatch.setattr("asyncio.sleep", no_sleep)
+    requests = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if len(requests) == 2 or (terminal_error and len(requests) == 3):
+            return httpx.Response(429, json={"error": {"message": "rate limited"}})
+        assert len(requests) in (1, 3)
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "Ответ"}}]}
+        )
+
+    client = LLMClient()
+    async with AsyncOpenAI(
+        api_key="test",
+        base_url="https://test.invalid/v1",
+        max_retries=0,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    ) as sdk:
+        client._client = sdk
+        assert await compression.compress(session, client) is not None
+        result = await AgentLoop(
+            client=client, registry=_Registry(), session=session, events=_events()
+        ).run("ответь без инструментов")
+
+    assert result.completed is not terminal_error
+    if terminal_error:
+        assert result.error_message
+    assert client.calls == {"loop": 1, "compress": 1}
+    assert client.attempts == {"loop": 2, "compress": 1}
+    assert len(requests) == sum(client.attempts.values())
+    # Ретрай повторяет запрос: нет переключения модели или тарифа.
+    assert requests[1] == requests[2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario, expected_tools, expected_calls",
+    [
+        ("baseline", ["edit_file", "run_command"], 2),
+        ("success", ["edit_file", "run_command"], 1),
+        ("failed_check", ["edit_file", "run_command", "run_command"], 3),
+        ("wrong_criterion", ["edit_file", "run_command"], 3),
+        ("denied_edit", [], 2),
+        ("denied_check", ["edit_file"], 3),
+    ],
+)
+async def test_local_verified_report(
+    tmp_path, scenario, expected_tools, expected_calls
+):
+    session = _session(str(tmp_path))
+    batch = [
+        ToolCall(id="edit", name="edit_file", arguments={"path": "src/example.py"}),
+        ToolCall(
+            id="check", name="run_command", arguments={"command": "pytest tests/t.py"}
+        ),
+    ]
+    received = []
+    approved = []
+    executed = []
+    texts = []
+
+    class Registry(_Registry):
+        def get(self, name):
+            tool = super().get(name)
+            if tool is None:
+                return None
+            execute = tool.executor
+
+            async def tracked(args, ctx):
+                executed.append(name)
+                if scenario == "failed_check" and executed == [
+                    "edit_file",
+                    "run_command",
+                ]:
+                    return ToolExecutionResult(
+                        "assertion failed", ToolStatus.ERROR, exit_code=1
+                    )
+                return await execute(args, ctx)
+
+            tool.executor = tracked
+            tool.needs_approval = lambda args: True
+            return tool
+
+    class Client:
+        async def chat(self, messages, **kwargs):
+            received.append(list(messages))
+            index = len(received)
+            if index == 1:
+                content = (
+                    "Промежуточный текст"
+                    if scenario == "baseline"
+                    else "[LOCAL_VERIFIED_REPORT]"
+                )
+                calls = batch
+            elif index == 2 and scenario == "failed_check":
+                content = ""
+                calls = [
+                    ToolCall(
+                        id="retry", name="run_command", arguments=batch[-1].arguments
+                    )
+                ]
+            else:
+                content, calls = "Ответ модели", []
+            return ChatResponse(
+                message=AssistantMessage(content=content, tool_calls=calls),
+                usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
+            )
+
+    async def approve(call):
+        approved.append(call.name)
+        return not (
+            (scenario == "denied_edit" and call.name == "edit_file")
+            or (scenario == "denied_check" and call.name == "run_command")
+        )
+
+    events = _events()
+    events.request_approval = approve
+    events.on_assistant_text = texts.append
+    task = "исправь код"
+    if scenario == "wrong_criterion":
+        task += "\nКритерий проверки: `pytest tests/other.py`"
+    result = await AgentLoop(
+        client=Client(), registry=Registry(), session=session, events=events
+    ).run(task)
+
+    assert len(received) == expected_calls
+    assert executed == expected_tools
+    assert approved[:1] == ["edit_file"]
+    if scenario != "denied_edit":
+        assert approved[1] == "run_command"
+    if scenario == "success":
+        assert (
+            result.completed
+            and result.verification_required
+            and result.verification_passed
+        )
+        assert result.changed_paths == ("src/example.py",)
+        assert "pytest tests/t.py (код 0)" in result.final_text
+        assert texts == [result.final_text]
+        assert session.messages[-1]["content"] == result.final_text
+    else:
+        assert not any("Проверка прошла:" in text for text in texts)
+    if scenario == "failed_check":
+        assert any(
+            msg.get("tool_call_id") == "check" and "assertion failed" in msg["content"]
+            for msg in received[1]
+        )
+    if scenario == "denied_check":
+        assert not result.completed
+    if scenario == "denied_edit":
+        assert any("Пропущено:" in msg.get("content", "") for msg in received[1])
+
+
+@pytest.mark.asyncio
+async def test_local_report_resume_after_cancelled_approval(tmp_path):
+    session = _session(str(tmp_path))
+    edits = []
+
+    class Client:
+        async def chat(self, messages, **kwargs):
+            return ChatResponse(
+                message=AssistantMessage(
+                    content="[LOCAL_VERIFIED_REPORT]",
+                    tool_calls=[
+                        ToolCall(id="edit", name="edit_file", arguments={}),
+                        ToolCall(
+                            id="check",
+                            name="run_command",
+                            arguments={"command": "pytest"},
+                        ),
+                    ],
+                ),
+                usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
+            )
+
+    class Registry(_Registry):
+        def get(self, name):
+            tool = super().get(name)
+            if name == "edit_file":
+                execute = tool.executor
+
+                async def track_edit(args, ctx):
+                    edits.append(name)
+                    return await execute(args, ctx)
+
+                tool.executor = track_edit
+            if name == "run_command":
+                tool.needs_approval = lambda args: True
+            return tool
+
+    async def interrupt(call):
+        assert call.id == "check"
+        raise asyncio.CancelledError
+
+    events = _events()
+    events.request_approval = interrupt
+    registry = Registry()
+    with pytest.raises(asyncio.CancelledError):
+        await AgentLoop(
+            client=Client(), registry=registry, session=session, events=events
+        ).run("исправь код")
+
+    saved = Session.load(session.id)
+    assert saved is not None
+    assert saved.task_state["changed_paths"] == ["src/example.py"]
+    assert not saved.task_state["verification_passed"]
+    result = await AgentLoop(
+        client=_Client([("run_command", {"command": "pytest"}), None]),
+        registry=registry,
+        session=saved,
+        events=_events(),
+    ).run("продолжай", continuation=True)
+    assert edits == ["edit_file"]
+    assert result.completed and result.verification_passed
 
 
 @pytest.mark.asyncio
