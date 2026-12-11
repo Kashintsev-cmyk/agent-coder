@@ -99,8 +99,23 @@ async def test_start_task_rejects_unknown_model_without_mutation(
         model_manual=False,
         web_search=False,
         reasoning_effort="",
+        reasoning_user_set=False,
+        verbosity="",
+        verbosity_user_set=False,
         save=lambda: saved.append(True),
     )
+
+    def set_model(model_id: str, *, user_selected: bool = True) -> None:
+        session.model = model_id
+        if user_selected:
+            session.model_manual = True
+
+    def set_reasoning(level: str, *, user_selected: bool = True) -> None:
+        session.reasoning_effort = level
+        session.reasoning_user_set = user_selected
+
+    session.set_model = set_model
+    session.set_reasoning = set_reasoning
     monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
     headers = _authenticated_headers(client)
     response = await client.post(
@@ -131,8 +146,23 @@ async def test_start_task_applies_valid_composer_settings(
         model_manual=False,
         web_search=False,
         reasoning_effort="",
+        reasoning_user_set=False,
+        verbosity="",
+        verbosity_user_set=False,
         save=lambda: saved.append(True),
     )
+
+    def set_model(model_id: str, *, user_selected: bool = True) -> None:
+        session.model = model_id
+        if user_selected:
+            session.model_manual = True
+
+    def set_reasoning(level: str, *, user_selected: bool = True) -> None:
+        session.reasoning_effort = level
+        session.reasoning_user_set = user_selected
+
+    session.set_model = set_model
+    session.set_reasoning = set_reasoning
 
     async def fake_run_task(*_args) -> None:
         return None

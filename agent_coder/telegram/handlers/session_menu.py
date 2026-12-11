@@ -98,30 +98,7 @@ async def cb_setmodel(query: CallbackQuery) -> None:
     if not session:
         await query.answer("Нет сессии", show_alert=True)
         return
-    session.model = model_id
-    if (
-        model_id
-        in {
-            "anthropic/claude-haiku-5.5",
-            "anthropic/claude-sonnet-5.5",
-            "anthropic/claude-opus-5.5",
-        }
-        and not session.verbosity
-    ):
-        session.verbosity = "low"
-    # При смене модели не оставляем Claude 5.5 с `none`: минимальный
-    # допустимый уровень для этих моделей — low.
-    if (
-        model_id
-        in {
-            "anthropic/claude-haiku-5.5",
-            "anthropic/claude-sonnet-5.5",
-            "anthropic/claude-opus-5.5",
-        }
-        and session.reasoning_effort == "none"
-    ):
-        session.reasoning_effort = "low"
-    session.model_manual = True  # ручной выбор — роутер не перекрывает
+    session.set_model(model_id)
     session.messages = []  # сбрасываем историю — модель поменялась
     session.save()
     await query.message.edit_text(
@@ -187,7 +164,7 @@ async def cb_setreason(query: CallbackQuery) -> None:
     if not levels or (level != "unset" and level not in levels):
         await query.answer("Этот уровень недоступен для модели", show_alert=True)
         return
-    session.reasoning_effort = "" if level == "unset" else level
+    session.set_reasoning("" if level == "unset" else level)
     session.save()
     await query.message.edit_text(
         f"✅ Reasoning: <b>{session.reasoning_effort or 'не задано'}</b>",
@@ -243,7 +220,7 @@ async def cb_setverbosity(query: CallbackQuery) -> None:
             "Этот уровень verbosity недоступен для модели", show_alert=True
         )
         return
-    session.verbosity = "" if level == "unset" else level
+    session.set_verbosity("" if level == "unset" else level)
     session.save()
     await query.message.edit_text(
         f"✅ Verbosity: <b>{session.verbosity or 'не задано'}</b>",

@@ -279,7 +279,7 @@ def _model_picker(session: Session) -> None:
     except (ValueError, IndexError):
         ui.print_error("Неверный номер")
         return
-    session.model = m.id
+    session.set_model(m.id)
     session.messages = []
     session.save()
     ui.print_success(f"Модель: {m.name} ({m.id}), история очищена")
@@ -315,7 +315,7 @@ def _reasoning_picker(session: Session) -> None:
     except (ValueError, IndexError):
         ui.print_error("Неверный номер")
         return
-    session.reasoning_effort = level
+    session.set_reasoning(level)
     session.save()
     ui.print_success(f"Reasoning: {level}")
 

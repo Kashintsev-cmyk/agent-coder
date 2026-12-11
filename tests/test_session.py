@@ -437,3 +437,53 @@ class TestProjectField:
             workspace="/tmp", model="m", mode=Mode.ACT, project="agent_coder"
         )
         assert s.to_dict()["project"] == "agent_coder"
+
+
+class TestModelAndSettingsCoreMethods:
+    def test_new_session_gets_model_reasoning_and_verbosity_defaults(self):
+        sol = Session.new(workspace="/tmp", model="openai/gpt-6.2-sol", mode=Mode.PLAN)
+        assert sol.reasoning_effort == "medium"
+        assert sol.verbosity == "medium"
+
+        sonnet = Session.new(
+            workspace="/tmp", model="anthropic/claude-sonnet-5.5", mode=Mode.PLAN
+        )
+        assert sonnet.reasoning_effort == "medium"
+        assert sonnet.verbosity == ""
+
+    def test_switch_model_updates_automatic_defaults(self):
+        session = Session.new(
+            workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.PLAN
+        )
+        assert session.reasoning_effort == "low"
+        assert session.verbosity == "medium"
+
+        session.set_model("anthropic/claude-opus-5.5")
+
+        assert session.model == "anthropic/claude-opus-5.5"
+        assert session.reasoning_effort == "medium"
+        assert session.verbosity == ""
+        assert session.model_manual is True
+
+    def test_switch_model_preserves_manual_settings_and_explicit_unset(self):
+        session = Session.new(
+            workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.PLAN
+        )
+        session.set_reasoning("high")
+        session.set_verbosity("")
+        session.set_model("anthropic/claude-opus-5.5")
+
+        assert session.reasoning_effort == "high"
+        assert session.reasoning_user_set is True
+        assert session.verbosity == ""
+        assert session.verbosity_user_set is True
+
+    def test_automatic_router_model_change_does_not_mark_manual(self):
+        session = Session.new(
+            workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.PLAN
+        )
+        session.set_model("anthropic/claude-haiku-5.5", user_selected=False)
+
+        assert session.model == "anthropic/claude-haiku-5.5"
+        assert session.reasoning_effort == "low"
+        assert session.model_manual is False

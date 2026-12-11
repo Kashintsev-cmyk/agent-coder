@@ -22,11 +22,20 @@
 
 | Константа | Значение | Смысл |
 |---|---|---|
-| `DEFAULT_REASONING` | `"none"` | reasoning выключен по умолчанию |
+| `DEFAULT_REASONING` | `"none"` | базовый fallback; для отдельных моделей defaults задаёт `default_reasoning_for()` |
 | `REASONING_LEVELS` | none, low, medium, high, xhigh, max, ultra | **без `minimal`** — см. §3 |
 | `REASONING_NONE_MODELS` | deepseek-flash-1017, deepseek-pro-0813, gpt-6-luna | где `none` проверен и работает |
-| `REASONING_NO_NONE_MODELS` | claude-haiku-5.5, claude-sonnet-5.5, claude-opus-5.5 | где `none` даёт 400 (→ `low`) |
-| `GPT6_NO_NONE_MODELS` | openai/gpt-6.1-sol | где `none` даёт 400 (→ `low`) |
+| `REASONING_NO_NONE_MODELS` | claude-fable-5.2, claude-haiku-5.5, claude-sonnet-5.5, claude-opus-5.5 | где `none` даёт 400 (→ `low`) |
+| `GPT6_NO_NONE_MODELS` | openai/gpt-6.2-sol | где `none` даёт 400 (→ `low`) |
+
+Модельные defaults задаются функциями `default_reasoning_for()` и
+`default_verbosity_for()` в `agent_coder/models.py`. Текущие рекомендации:
+Fable 5.2 — reasoning `high`; Claude Opus/Sonnet 5.5 — `medium`; Haiku 5.5 —
+`low`; GPT-6.2 Sol — `medium`; GPT-6 Luna — `low`; DeepSeek V4.1 Flash —
+`none`. Для GPT-6.2 Sol и GPT-6 Luna verbosity — `medium`; для остальных
+моделей параметр по умолчанию не отправляется. При смене модели сессия
+обновляет автоматические defaults, но сохраняет вручную заданные значения,
+включая явный сброс параметра.
 
 ## 2. Форма запроса
 

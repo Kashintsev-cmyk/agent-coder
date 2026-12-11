@@ -57,13 +57,30 @@ def test_resolve_router_disabled_returns_none(monkeypatch, fresh_router):
 # --- проверка размера контекста ---
 
 
-def test_max_input_tokens_respects_fill_ratio(fresh_router):
-    # GLM 5.3: 1 048 576 * 0.8
-    assert fresh_router.max_input_tokens("deepseek/deepseek-v4.1-flash-1017") == int(
+def test_max_input_tokens_respects_fill_ratio(monkeypatch, fresh_router):
+    # Не зависим от дискового/сетевого каталога: проверяем только
+    # context * fill_ratio, без endpoint-лимитов.
+    from dataclasses import replace
+
+    from agent_coder.model_catalog import catalog
+
+    model_ids = (
+        "deepseek/deepseek-v4.1-flash-1017",
+        "anthropic/claude-haiku-5.5",
+    )
+    isolated = {}
+    for model_id in model_ids:
+        info = find_model(model_id)
+        assert info is not None
+        isolated[model_id] = replace(
+            info, endpoint_context_length=0, max_prompt_tokens=0
+        )
+    monkeypatch.setattr(catalog, "get", lambda model_id: isolated.get(model_id))
+
+    assert fresh_router.max_input_tokens(model_ids[0]) == int(
         1_048_576 * config.CONTEXT_FILL_RATIO
     )
-    # mistral-nemo: 131 072 * 0.8
-    assert fresh_router.max_input_tokens("anthropic/claude-haiku-5.5") == int(
+    assert fresh_router.max_input_tokens(model_ids[1]) == int(
         1_000_000 * config.CONTEXT_FILL_RATIO
     )
 

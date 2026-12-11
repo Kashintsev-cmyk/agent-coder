@@ -402,28 +402,30 @@ GPT6_REASONING_MODELS = frozenset(
 GPT6_NO_NONE_MODELS = frozenset({"openai/gpt-6.2-sol"})
 
 
-def default_reasoning_for(model_id: str) -> str:
-    """Дефолт reasoning для модели.
+_REASONING_DEFAULTS = {
+    "anthropic/claude-fable-5.2": "high",
+    "anthropic/claude-opus-5.5": "medium",
+    "anthropic/claude-sonnet-5.5": "medium",
+    "anthropic/claude-haiku-5.5": "low",
+    "openai/gpt-6.2-sol": "medium",
+    "openai/gpt-6-luna": "low",
+    "deepseek/deepseek-v4.1-flash-1017": "none",
+}
 
-    Политика: reasoning выключен по умолчанию (`none`) для всех GPT/Claude,
-    кроме моделей из REASONING_NO_NONE_MODELS — они не принимают `none`
-    (400), для них минимальный поддерживаемый уровень `low`.
-    Остальные модели — общий DEFAULT_REASONING (не меняем).
-    """
+
+def default_reasoning_for(model_id: str) -> str:
+    """Рекомендуемый reasoning для новой сессии или смены модели."""
+    if model_id in _REASONING_DEFAULTS:
+        return _REASONING_DEFAULTS[model_id]
     if model_id in REASONING_NO_NONE_MODELS or model_id in GPT6_NO_NONE_MODELS:
         return "low"
-    if (
-        model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS
-        or model_id in GPT6_REASONING_MODELS
-    ):
-        return "none"
     return DEFAULT_REASONING
 
 
 def default_verbosity_for(model_id: str) -> str:
-    """Краткий ответ по умолчанию для Claude 5.5 и GPT-6."""
-    if model_id in ANTHROPIC_ADAPTIVE_REASONING_MODELS | GPT6_REASONING_MODELS:
-        return "low"
+    """Рекомендуемая verbosity; пустая строка — параметр не отправлять."""
+    if model_id in {"openai/gpt-6.2-sol", "openai/gpt-6-luna"}:
+        return "medium"
     return ""
 
 

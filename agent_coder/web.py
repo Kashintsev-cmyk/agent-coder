@@ -504,14 +504,13 @@ async def start_task(request: web.Request) -> web.Response:
 
         if selected_model is not None:
             if selected_model:
-                session.model = selected_model
-                session.model_manual = True
+                session.set_model(selected_model)
             else:
                 session.model_manual = False
         if web_search is not None:
             session.web_search = web_search
         if effort is not None:
-            session.reasoning_effort = effort
+            session.set_reasoning(effort)
         session.save()
 
         task_state = WebTask(task_id=secrets.token_urlsafe(12), session_id=session_id)

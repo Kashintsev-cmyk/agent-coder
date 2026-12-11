@@ -82,7 +82,9 @@ class Session:
     # True — роутер не меняет модель, работает только fallback-цепочка.
     model_manual: bool = False
     # Версия миграции настроек reasoning/verbosity.
-    explicit_settings_version: int = 2
+    explicit_settings_version: int = 3
+    reasoning_user_set: bool = False
+    verbosity_user_set: bool = False
     # Структурированная рабочая память (см. agent/work_state.py).
     # Не пересуммаризуется LLM при compress(): детерминированный набор
     # фактов, инжектится в system prompt и служит скелетом резюме.
@@ -135,6 +137,40 @@ class Session:
     # repr/compare/init выключены: это флаг происхождения, не данные.
     _light: bool = field(default=False, repr=False, compare=False, init=False)
 
+    def set_model(self, model_id: str, *, user_selected: bool = True) -> None:
+        """Сменить модель и обновить только настройки, не выбранные вручную."""
+        from agent_coder.models import default_reasoning_for, default_verbosity_for
+
+        old_model = self.model
+        if old_model == model_id:
+            if user_selected:
+                self.model_manual = True
+            return
+
+        if (
+            not self.reasoning_user_set
+            and self.reasoning_effort == default_reasoning_for(old_model)
+        ):
+            self.reasoning_effort = default_reasoning_for(model_id)
+        if not self.verbosity_user_set and self.verbosity == default_verbosity_for(
+            old_model
+        ):
+            self.verbosity = default_verbosity_for(model_id)
+
+        self.model = model_id
+        if user_selected:
+            self.model_manual = True
+
+    def set_reasoning(self, level: str, *, user_selected: bool = True) -> None:
+        """Установить reasoning; пустое значение означает не отправлять параметр."""
+        self.reasoning_effort = level
+        self.reasoning_user_set = user_selected
+
+    def set_verbosity(self, level: str, *, user_selected: bool = True) -> None:
+        """Установить verbosity; пустое значение означает не отправлять параметр."""
+        self.verbosity = level
+        self.verbosity_user_set = user_selected
+
     def set_service_tier(self, tier: str) -> None:
         """Явный выбор тарифа сессии; пустой — конфигурация по умолчанию."""
         if tier not in ("", "default", "flex", "priority"):
@@ -153,7 +189,7 @@ class Session:
         project: str = "",
         chat_id: int = 0,
     ) -> Session:
-        from agent_coder.models import default_reasoning_for
+        from agent_coder.models import default_reasoning_for, default_verbosity_for
 
         return cls(
             id=uuid.uuid4().hex[:8],
@@ -165,7 +201,7 @@ class Session:
             title=title,
             # Единый дефолт reasoning для новой сессии.
             reasoning_effort=default_reasoning_for(model),
-            verbosity="",
+            verbosity=default_verbosity_for(model),
             web_search=web_search,
             model_manual=model_manual,
         )
@@ -356,7 +392,12 @@ class Session:
         elif old_settings_version < 2:
             # Старый JSON без legacy-ключа: оставить провайдерский дефолт.
             data["reasoning_effort"] = ""
-        data["explicit_settings_version"] = 2
+        if old_settings_version < 3:
+            data["reasoning_user_set"] = bool(data.get("reasoning_effort"))
+            data["verbosity_user_set"] = bool(data.get("verbosity"))
+        data.setdefault("reasoning_user_set", False)
+        data.setdefault("verbosity_user_set", False)
+        data["explicit_settings_version"] = 3
         # Все сессии используют единый рабочий режим PLAN.
         _raw_mode = data.get("mode", "act")
         if _raw_mode in ("chat", "audit", "act"):

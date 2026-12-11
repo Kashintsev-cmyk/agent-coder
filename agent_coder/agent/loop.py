@@ -691,7 +691,7 @@ class AgentLoop:
                     self.session.mode.value,
                     self._router_state.input_tokens,
                 )
-                self.session.model = routed
+                self.session.set_model(routed, user_selected=False)
 
         # Единый конечный лимит для всех сессий. Режимные настройки оставлены
         # в config для обратной совместимости, но больше не управляют циклом.

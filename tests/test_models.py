@@ -273,20 +273,34 @@ def test_feature_badges_order():
     assert b.index("⚙") < b.index("🔧")
 
 
-def test_default_reasoning_gpt6():
+def test_recommended_reasoning_defaults_for_seven_models():
     from agent_coder.models import default_reasoning_for
 
-    # Sol не принимает none (probe 2026-12-08) — дефолт low.
-    assert default_reasoning_for("openai/gpt-6.2-sol") == "low"
-    # Terra/Luna принимают none — reasoning выключен по умолчанию.
-    assert default_reasoning_for("openai/gpt-6-luna") == "none"
+    expected = {
+        "anthropic/claude-fable-5.2": "high",
+        "anthropic/claude-opus-5.5": "medium",
+        "anthropic/claude-sonnet-5.5": "medium",
+        "anthropic/claude-haiku-5.5": "low",
+        "openai/gpt-6.2-sol": "medium",
+        "openai/gpt-6-luna": "low",
+        "deepseek/deepseek-v4.1-flash-1017": "none",
+    }
+    assert {model: default_reasoning_for(model) for model in expected} == expected
 
 
-def test_default_reasoning_claude55_is_low():
-    from agent_coder.models import default_reasoning_for
+def test_recommended_verbosity_defaults_for_openai_gpt6():
+    from agent_coder.models import default_verbosity_for
 
-    assert default_reasoning_for("anthropic/claude-haiku-5.5") == "low"
-    assert default_reasoning_for("anthropic/claude-opus-5.5") == "low"
+    assert default_verbosity_for("openai/gpt-6.2-sol") == "medium"
+    assert default_verbosity_for("openai/gpt-6-luna") == "medium"
+    for model in (
+        "anthropic/claude-fable-5.2",
+        "anthropic/claude-opus-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "anthropic/claude-haiku-5.5",
+        "deepseek/deepseek-v4.1-flash-1017",
+    ):
+        assert default_verbosity_for(model) == ""
 
 
 def test_reasoning_levels_claude_no_none():
@@ -303,13 +317,6 @@ def test_reasoning_levels_gpt6_has_none_no_minimal():
     levels = reasoning_levels_for("openai/gpt-6-luna", True)
     assert "none" in levels
     assert "minimal" not in levels
-
-
-def test_default_reasoning_sol_is_low():
-    from agent_coder.models import default_reasoning_for
-
-    assert default_reasoning_for("openai/gpt-6.2-sol") == "low"
-    assert default_reasoning_for("openai/gpt-6-luna") == "none"
 
 
 def test_reasoning_levels_sol_no_none():

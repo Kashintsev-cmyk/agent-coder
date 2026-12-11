@@ -472,7 +472,7 @@ async def _run_task(
         await client.start()
 
         if reasoning_override is not None:
-            session.reasoning_effort = reasoning_override
+            session.set_reasoning(reasoning_override, user_selected=False)
 
         loop = AgentLoop(
             client=client,

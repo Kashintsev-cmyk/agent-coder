@@ -64,7 +64,7 @@ def _apply_recommended_model(session) -> None:
         return
     recommended = config.RECOMMENDED_MODEL_BY_MODE.get(session.mode.value)
     if recommended:
-        session.model = recommended
+        session.set_model(recommended, user_selected=False)
 
 
 @router.message(CommandStart())

@@ -1,9 +1,21 @@
 # Настройки LLM в сессии
 
-Параметры Reasoning и Verbosity задаются явно через меню сессии
-(`/reasoning`) и сохраняются вместе с сессией. Значение по умолчанию —
-`default_reasoning_for(model)` (`none`, для Claude 5.5 и `gpt-6.1-sol` —
-`low`). Источник истины — [`docs/REASONING.md`](REASONING.md).
+Параметры Reasoning и Verbosity задаются через меню сессии
+(`/reasoning`) и сохраняются вместе с сессией. Для новой сессии значения
+рекомендуются по модели через `default_reasoning_for(model)` и
+`default_verbosity_for(model)`. При смене модели автоматически обновляются
+только значения, которые пользователь не задавал вручную; явный сброс
+на «не задано» также сохраняется. Источник истины для уровней reasoning —
+[`docs/REASONING.md`](REASONING.md).
+
+Рекомендуемые defaults reasoning: Claude Fable 5.2 — `high`; Claude Opus 5.5
+и Sonnet 5.5 — `medium`; Haiku 5.5 — `low`; GPT-6.2 Sol — `medium`;
+GPT-6 Luna — `low`; DeepSeek V4.1 Flash — `none`. Для остальных моделей
+используется `DEFAULT_REASONING` (`none`), кроме моделей, не принимающих
+`none`, для которых выбирается `low`.
+
+Рекомендуемый verbosity — `medium` для GPT-6.2 Sol и GPT-6 Luna; для других
+моделей по умолчанию параметр не отправляется.
 
 ## Reasoning
 
