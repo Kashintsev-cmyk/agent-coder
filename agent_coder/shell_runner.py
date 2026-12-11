@@ -43,11 +43,11 @@ _CLEAN_ENV_KEYS = (
 
 
 def clean_env() -> dict[str, str]:
-    """Окружение без секретов бота (M3): только whitelist-ключи.
+    """Окружение subprocess по whitelist без секретов процесса.
 
-    Использовать для subprocess, запускающих untrusted код (pytest в
-    audited workspace). `*_KEY=`, `*_TOKEN=`, `*_SECRET=` из os.environ
-    бота не утекают.
+    Фильтрация окружения не ограничивает доступ к файловой системе и не
+    является sandbox. Используется для `run_command` и `run_checks`, чтобы
+    не передавать ключи провайдеров и токены бота дочерним процессам.
     """
     return {k: os.environ[k] for k in _CLEAN_ENV_KEYS if k in os.environ}
 

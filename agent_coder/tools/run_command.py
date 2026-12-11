@@ -6,7 +6,7 @@ import re
 import shlex
 from typing import Any
 
-from agent_coder.shell_runner import run_shell
+from agent_coder.shell_runner import clean_env, run_shell
 from agent_coder.tools._scope import in_scope
 from agent_coder.tools.registry import (
     Tool,
@@ -788,6 +788,7 @@ async def _execute(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResul
         timeout=TIMEOUT_SEC,
         max_bytes=MAX_OUTPUT,
         mask=True,
+        env=clean_env(),
     )
     if result.error and not result.timed_out:
         return ToolExecutionResult(

@@ -12,6 +12,45 @@ run_command = importlib.import_module("agent_coder.tools.run_command")
 
 
 @pytest.mark.asyncio
+async def test_run_command_passes_clean_env(monkeypatch, tmp_path):
+    captured: dict = {}
+
+    async def fake_run_shell(command, **kwargs):
+        captured.update(kwargs)
+        return ShellResult(returncode=0, stdout="ok", stderr="")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-leak")
+    monkeypatch.setenv("PATH", "/trusted/bin:/usr/bin")
+    monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
+    await run_command._execute(
+        {"command": "echo ok"},
+        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+    )
+
+    assert captured["env"].get("PATH") == "/trusted/bin:/usr/bin"
+    assert "OPENAI_API_KEY" not in captured["env"]
+    assert captured["cwd"] == str(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_run_command_keeps_sibling_project_readable(monkeypatch, tmp_path):
+    workspace = tmp_path / "project"
+    neighbor = tmp_path / "neighbor"
+    workspace.mkdir()
+    neighbor.mkdir()
+    (neighbor / "README.md").write_text("sibling project remains readable")
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-leak")
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    result = await run_command._execute(
+        {"command": "cat ../neighbor/README.md"},
+        ToolContext(workspace=str(workspace), mode=Mode.ACT),
+    )
+
+    assert result.status == ToolStatus.SUCCESS_NO_CHANGE
+    assert "sibling project remains readable" in result.output
+
+
+@pytest.mark.asyncio
 async def test_nonzero_exit_code_is_error(monkeypatch, tmp_path):
     async def fake_run_shell(*args, **kwargs):
         return ShellResult(returncode=7, stdout="", stderr="failed")
