@@ -415,6 +415,12 @@ _WORKSPACE_SNAPSHOT_EXCLUDED = frozenset(
 )
 
 
+# Инструменты, которые меняют только git-индекс/историю, а не содержимое файлов.
+_INDEX_ONLY_TOOLS = frozenset({"git_add", "git_unstage", "git_commit"})
+# Из них у git_add/git_unstage changed_paths — только индекс.
+_STAGING_ONLY_TOOLS = frozenset({"git_add", "git_unstage"})
+
+
 def _workspace_snapshot(workspace: str | Path) -> dict[str, tuple[Any, ...]] | None:
     """Capture workspace entries; None means mutation detection was incomplete."""
     root = Path(workspace)
@@ -1214,15 +1220,14 @@ class AgentLoop:
                             progress_made = True
                 # Коммит меняет Git-историю, но не содержимое проверенных файлов.
                 # Он является прогрессом, однако не должен сбрасывать verification.
-                is_workspace_change = (
-                    tc.name != "git_commit"
+                # git_add/git_unstage меняют только индекс — так же, как коммит.
+                index_only = tc.name in _INDEX_ONLY_TOOLS
+                is_workspace_change = tc.name not in _STAGING_ONLY_TOOLS and (
+                    not index_only
                     or bool(tool_outcome.changed_paths)
                     or tool_outcome.possible_mutation
                 )
-                if (
-                    tc.name == "git_commit"
-                    and tool_outcome.status == ToolStatus.SUCCESS_CHANGED
-                ):
+                if index_only and tool_outcome.status == ToolStatus.SUCCESS_CHANGED:
                     progress_made = True
                 # Изменения workspace требуют проверки перед завершением.
                 if (
@@ -1232,16 +1237,20 @@ class AgentLoop:
                     progress_made = True
                     changed_this_iteration = True
                     files_changed_this_run = True
+                # Пути git_add/git_unstage — это индекс, а не изменение содержимого.
+                content_paths = (
+                    () if tc.name in _STAGING_ONLY_TOOLS else tool_outcome.changed_paths
+                )
                 if is_workspace_change and (
-                    tool_outcome.changed_paths or tool_outcome.possible_mutation
+                    content_paths or tool_outcome.possible_mutation
                 ):
                     progress_made = True
                     changed_this_iteration = True
                     files_changed_this_run = True
-                    changed_paths.update(tool_outcome.changed_paths)
+                    changed_paths.update(content_paths)
                     possible_mutation |= tool_outcome.possible_mutation or (
                         tool_outcome.status == ToolStatus.SUCCESS_CHANGED
-                        and not tool_outcome.changed_paths
+                        and not content_paths
                     )
                     if requires_verification(
                         tool_outcome.changed_paths,
@@ -1674,7 +1683,7 @@ class AgentLoop:
                     # Ошибка классификатора — сохраняем осторожный snapshot.
                     safe_read_only_command = False
 
-        observe_workspace = tc.name == "git_commit" or (
+        observe_workspace = tc.name in _INDEX_ONLY_TOOLS or (
             tc.name == "run_command" and not safe_read_only_command
         )
         before = _workspace_snapshot(ctx.workspace) if observe_workspace else None

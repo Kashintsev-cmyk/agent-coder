@@ -16,7 +16,9 @@ from agent_coder.telegram.handlers import commands
 
 
 @pytest.fixture
-def source(tmp_path: Path) -> Session:
+def source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
+    # Изолируем каталог сессий: list_all() иначе видит реальные сессии на диске.
+    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "sessions")
     workspace = tmp_path / "project"
     workspace.mkdir()
     (workspace / "local-edit.txt").write_text("uncommitted", encoding="utf-8")

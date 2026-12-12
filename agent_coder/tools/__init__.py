@@ -3,11 +3,14 @@
 from agent_coder.tools.check_project_standard import check_project_standard_tool
 from agent_coder.tools.edit_file import edit_file_tool
 from agent_coder.tools.git import (
+    git_add_tool,
     git_commit_tool,
     git_diff_tool,
     git_log_tool,
+    git_show_tool,
     git_snapshot_tool,
     git_status_tool,
+    git_unstage_tool,
 )
 from agent_coder.tools.list_files import list_files_tool
 from agent_coder.tools.read_file import read_file_tool
@@ -46,6 +49,9 @@ def build_registry(*, include_web_search: bool = True) -> ToolRegistry:
     registry.register(git_status_tool)
     registry.register(git_diff_tool)
     registry.register(git_log_tool)
+    registry.register(git_show_tool)
+    registry.register(git_add_tool)
+    registry.register(git_unstage_tool)
     registry.register(git_commit_tool)
     # Рабочая память (structured memory, переживает compress)
     registry.register(update_work_state_tool)

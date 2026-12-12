@@ -316,3 +316,146 @@ git_commit_tool = Tool(
     requires_approval=True,
     read_only=False,
 )
+
+
+# ---------- git_add / git_unstage / git_show ----------
+
+
+def _validate_paths(raw: Any) -> list[str] | str:
+    """Вернуть список путей или текст ошибки."""
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list) or not raw:
+        return "Ошибка: укажи непустой список paths"
+    paths: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            return "Ошибка: путь должен быть непустой строкой"
+        if item.startswith("-"):
+            return f"Ошибка: путь не должен начинаться с дефиса: {item}"
+        paths.append(item)
+    return paths
+
+
+async def _staged_names(ctx: ToolContext, paths: list[str]) -> list[str]:
+    code, out, _ = await _run_git(ctx, "diff", "--staged", "--name-only", "--", *paths)
+    return out.strip().splitlines() if code == 0 else []
+
+
+async def _add_result(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResult:
+    checked = _validate_paths(args.get("paths"))
+    if isinstance(checked, str):
+        return _error(checked)
+    code, _, err = await _run_git(ctx, "add", "--", *checked)
+    if code != 0:
+        return _error(f"git add упал (код {code}): {err.strip()}")
+    staged = await _staged_names(ctx, checked)
+    if not staged:
+        return _success("Индекс не изменился: подходящих изменений нет")
+    return ToolExecutionResult(
+        f"В индекс добавлено: {len(staged)} ({', '.join(staged[:5])})",
+        ToolStatus.SUCCESS_CHANGED,
+        changed_paths=tuple(staged),
+    )
+
+
+git_add_tool = Tool(
+    name="git_add",
+    description=(
+        "Добавить файлы в индекс (git add -- <paths>). Принимает явный список путей. "
+        "Частичная индексация внутри файла не поддерживается: для неё "
+        "используй git_unstage/правку файла или run_command с git apply --cached."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "paths": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Пути файлов относительно workspace",
+            },
+        },
+        "required": ["paths"],
+    },
+    executor=_add_result,
+    requires_approval=True,
+    read_only=False,
+)
+
+
+async def _unstage_result(
+    args: dict[str, Any], ctx: ToolContext
+) -> ToolExecutionResult:
+    checked = _validate_paths(args.get("paths"))
+    if isinstance(checked, str):
+        return _error(checked)
+    before = await _staged_names(ctx, checked)
+    if not before:
+        return _success("Нечего убирать из индекса для указанных путей")
+    code, _, err = await _run_git(ctx, "restore", "--staged", "--", *checked)
+    if code != 0:
+        return _error(f"git restore --staged упал (код {code}): {err.strip()}")
+    return ToolExecutionResult(
+        f"Из индекса убрано: {len(before)} ({', '.join(before[:5])})",
+        ToolStatus.SUCCESS_CHANGED,
+        changed_paths=tuple(before),
+    )
+
+
+git_unstage_tool = Tool(
+    name="git_unstage",
+    description=(
+        "Убрать файлы из индекса (git restore --staged -- <paths>). "
+        "Рабочая копия файлов не меняется."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "paths": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Пути файлов относительно workspace",
+            },
+        },
+        "required": ["paths"],
+    },
+    executor=_unstage_result,
+    requires_approval=True,
+    read_only=False,
+)
+
+
+async def _show_result(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResult:
+    rev = str(args.get("rev") or "HEAD").strip() or "HEAD"
+    if rev.startswith("-"):
+        return _error("Ошибка: ревизия не должна начинаться с дефиса")
+    cmd = ["show", "--no-color", "--stat", "--patch", rev]
+    if args.get("path"):
+        cmd += ["--", str(args["path"])]
+    code, out, err = await _run_git(ctx, *cmd)
+    if code != 0:
+        return _error(f"git show упал (код {code}): {err.strip()}")
+    if not out.strip():
+        return _success("Пустой вывод git show")
+    return _success(_truncate_diff(out.rstrip()))
+
+
+git_show_tool = Tool(
+    name="git_show",
+    description=(
+        "Показать коммит или файл на ревизии: метаданные, stat и патч. "
+        "По умолчанию HEAD; path ограничивает вывод одним файлом."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "rev": {
+                "type": "string",
+                "description": "Ревизия (коммит, ветка, HEAD~1). По умолчанию HEAD",
+            },
+            "path": {"type": "string", "description": "Ограничить одним файлом"},
+        },
+    },
+    executor=_show_result,
+    read_only=True,
+)

@@ -10,11 +10,14 @@ import pytest
 from agent_coder.agent.prompts import Mode
 from agent_coder.tools import git
 from agent_coder.tools.git import (
+    git_add_tool,
     git_commit_tool,
     git_diff_tool,
     git_log_tool,
+    git_show_tool,
     git_snapshot_tool,
     git_status_tool,
+    git_unstage_tool,
 )
 from agent_coder.tools.registry import ToolContext, ToolExecutionResult, ToolStatus
 
@@ -112,6 +115,51 @@ def test_git_commit_reports_changed_staged_paths(
     assert result.status == ToolStatus.SUCCESS_CHANGED
     assert result.changed_paths == ("file.txt", "other.txt")
     assert "Коммит abc123: Add files" in result.output
+
+
+def test_git_add_reports_staged_paths_and_rejects_dash_paths(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[Any, ...]] = []
+    responses = iter([(0, "", ""), (0, "a.py\n", "")])
+
+    async def fake_run_git(*args: Any, **kwargs: Any) -> tuple[int, str, str]:
+        calls.append(args[1:])
+        return next(responses)
+
+    monkeypatch.setattr(git, "_run_git", fake_run_git)
+    result = asyncio.run(git_add_tool.executor({"paths": ["a.py"]}, ctx))
+    assert result.status == ToolStatus.SUCCESS_CHANGED
+    assert result.changed_paths == ("a.py",)
+    assert calls[0] == ("add", "--", "a.py")
+
+    bad = asyncio.run(git_add_tool.executor({"paths": ["--all"]}, ctx))
+    assert bad.status == ToolStatus.ERROR
+
+
+def test_git_unstage_and_show_tools(
+    ctx: ToolContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    responses = iter([(0, "a.py\n", ""), (0, "", "")])
+
+    async def fake_run_git(*args: Any, **kwargs: Any) -> tuple[int, str, str]:
+        return next(responses)
+
+    monkeypatch.setattr(git, "_run_git", fake_run_git)
+    result = asyncio.run(git_unstage_tool.executor({"paths": ["a.py"]}, ctx))
+    assert result.status == ToolStatus.SUCCESS_CHANGED
+    assert result.changed_paths == ("a.py",)
+
+    async def show_run(*args: Any, **kwargs: Any) -> tuple[int, str, str]:
+        assert args[1:3] == ("show", "--no-color")
+        return 0, "commit abc\n", ""
+
+    monkeypatch.setattr(git, "_run_git", show_run)
+    shown = asyncio.run(git_show_tool.executor({"rev": "HEAD~1"}, ctx))
+    assert shown.status == ToolStatus.SUCCESS_NO_CHANGE
+    assert "commit abc" in shown.output
+    rejected = asyncio.run(git_show_tool.executor({"rev": "--output=/tmp/x"}, ctx))
+    assert rejected.status == ToolStatus.ERROR
 
 
 def test_git_compatibility_wrappers_return_plain_text(

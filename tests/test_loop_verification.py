@@ -66,7 +66,13 @@ class _Registry:
         return []
 
     def get(self, name):
-        if name not in {"edit_file", "run_checks", "run_command", "git_commit"}:
+        if name not in {
+            "edit_file",
+            "run_checks",
+            "run_command",
+            "git_commit",
+            "git_add",
+        }:
             return None
         registry = self
 
@@ -94,6 +100,12 @@ class _Registry:
                             if registry.check_status == ToolStatus.SUCCESS_NO_CHANGE
                             else 1
                         ),
+                    )
+                if name == "git_add":
+                    return ToolExecutionResult(
+                        "added",
+                        ToolStatus.SUCCESS_CHANGED,
+                        changed_paths=("src/example.py",),
                     )
                 if name == "git_commit":
                     if registry.commit_mutates:
@@ -427,6 +439,36 @@ async def test_commit_after_successful_check_does_not_require_reverification(
     assert session.task_state == {}
     assert client.index == 4
     assert any("commit done" in str(m.get("content", "")) for m in session.messages)
+    assert not any(
+        "ПРОВЕРКА ИЗМЕНЕНИЙ" in str(message.get("content", ""))
+        for message in session.messages
+    )
+
+
+@pytest.mark.asyncio
+async def test_git_add_after_successful_check_does_not_require_reverification(
+    tmp_path,
+) -> None:
+    session = _session(str(tmp_path))
+    client = _Client(
+        [
+            ("edit_file", {}),
+            ("run_checks", {}),
+            ("git_add", {}),
+            None,
+        ]
+    )
+    loop = AgentLoop(
+        client=client,
+        registry=_Registry(),
+        session=session,
+        events=_events(),
+    )
+
+    result = await loop.run("исправь код, проверь и добавь в индекс")
+
+    assert not result.no_progress
+    assert client.index == 4
     assert not any(
         "ПРОВЕРКА ИЗМЕНЕНИЙ" in str(message.get("content", ""))
         for message in session.messages

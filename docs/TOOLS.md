@@ -38,6 +38,9 @@
 | `git_snapshot` | Статус, незастейдженный `diff --stat` и короткий лог | `log_count`: 1–20 (по умолчанию 3); diff stat и лог — до 4 000 симв. каждый | — |
 | `git_diff` | `git diff` (+ `--staged`, `path`) | `MAX_DIFF_LINES=200` строк, обрезка по границе `@@` | — |
 | `git_log` | `git log --oneline` | `MAX_OUTPUT=20_000` симв. | — |
+| `git_show` | `git show --stat --patch <rev> [-- path]` | `MAX_DIFF_LINES`, обрезка по `@@` | — |
+| `git_add` | `git add -- <paths>` (явный список путей) | пути не с `-`; approval | да (или YOLO) |
+| `git_unstage` | `git restore --staged -- <paths>` | пути не с `-`; approval | да (или YOLO) |
 | `git_commit` | Коммит изменений | сообщение обязательно; approval | да (или YOLO) |
 
 ## Выполнение и проверки
