@@ -22,6 +22,7 @@ from openai import APIConnectionError, APITimeoutError, RateLimitError
 
 from agent_coder.agent import compression
 from agent_coder.agent.cache_guard import CacheGuard
+from agent_coder.agent.prefetch import build_prefetch_context
 from agent_coder.agent.prompts import system_prompt, volatile_block
 from agent_coder.agent.session import Session
 from agent_coder.agent.verification import (
@@ -673,19 +674,37 @@ class AgentLoop:
         content = _build_user_content(task, images)
         # Снимок добавляется один раз к сообщению задачи и сохраняется в
         # истории. Следующие итерации дополняют историю, не теряя его.
+        prefetch = ""
+        if not continuation:
+            prefetch = await build_prefetch_context(
+                task,
+                self.session.workspace,
+                audit_scopes=getattr(self.session, "audit_scopes", None) or None,
+                read_paths=self.session.read_paths,
+            )
+            if prefetch:
+                prefetch = _neutralize_spoofing(prefetch)
         context = volatile_block(
             self._work_state_handle(),
             self.session.read_paths or None,
             mode=self.session.mode,
         )
-        if context:
-            context_text = f"\n\n[КОНТЕКСТ СЕССИИ — начало хода]\n{context}"
+        extra_blocks = [
+            b
+            for b in (
+                prefetch,
+                f"[КОНТЕКСТ СЕССИИ — начало хода]\n{context}" if context else "",
+            )
+            if b
+        ]
+        if extra_blocks:
+            extra_text = "\n\n" + "\n\n".join(extra_blocks)
             if isinstance(content, str):
-                content += context_text
+                content += extra_text
             else:
                 content = [
                     *content,
-                    {"type": "text", "text": context_text.lstrip()},
+                    {"type": "text", "text": extra_text.lstrip()},
                 ]
         if continuation:
             self.session.sanitize_tool_calls()
@@ -1518,10 +1537,23 @@ class AgentLoop:
             float(stat.get("duration_ms_sum", 0.0)) for stat in stats.values()
         )
         usage = self.session.total_usage
+        llm_calls = getattr(self.client, "calls", None)
+        llm_attempts = getattr(self.client, "attempts", None)
+        calls_str = (
+            ",".join(f"{k}:{v}" for k, v in sorted(llm_calls.items()))
+            if isinstance(llm_calls, dict) and llm_calls
+            else "-"
+        )
+        attempts_str = (
+            ",".join(f"{k}:{v}" for k, v in sorted(llm_attempts.items()))
+            if isinstance(llm_attempts, dict) and llm_attempts
+            else "-"
+        )
         logger.info(
             "task_metrics session_id=%s iterations=%d tool_calls=%d "
             "error_rate=%.2f avg_tool_ms=%d tools=%s tokens_in=%d tokens_out=%d "
-            "cached=%d tokens_task=%d cost=%.4f verifications=%d",
+            "cached=%d tokens_task=%d cost=%.4f verifications=%d "
+            "llm_calls=%s llm_attempts=%s",
             self.session.id,
             iterations,
             calls,
@@ -1538,6 +1570,8 @@ class AgentLoop:
             task_tokens,
             usage.cost,
             verifications,
+            calls_str,
+            attempts_str,
         )
 
     async def _handle_tool_call(

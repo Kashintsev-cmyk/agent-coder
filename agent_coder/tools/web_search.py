@@ -153,6 +153,7 @@ async def _execute_result(
             # Sticky-роутинг RouterAI: тот же x-session-id, что у основной сессии,
             # чтобы поиск попадал на тот же upstream и не ломал prefix-кэш.
             session_id=ctx.session_id,
+            source="web_search",
         )
     except Exception as exc:
         logger.warning("web_search: запрос не удался (%s): %s", model, exc)

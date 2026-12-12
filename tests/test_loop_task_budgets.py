@@ -157,4 +157,9 @@ async def test_tool_stats_and_task_metrics_are_recorded(monkeypatch, caplog) -> 
     assert stat["calls"] == 1
     assert stat["errors"] == 0
     assert stat["duration_ms_sum"] >= 0.0
-    assert any("task_metrics" in rec.getMessage() for rec in caplog.records)
+    assert any(
+        "task_metrics" in rec.getMessage()
+        and "llm_calls=" in rec.getMessage()
+        and "llm_attempts=" in rec.getMessage()
+        for rec in caplog.records
+    )
