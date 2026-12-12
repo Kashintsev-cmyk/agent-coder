@@ -149,8 +149,6 @@ def system_prompt(
     Любая правка в нём сбивает OpenAI prefix-кэш на всём контексте.
     Их отдаёт volatile_block() и loop добавляет в хвост запроса.
 
-    audit_scopes — B11.3: относительные пути из --scope/--scope-file.
-    Legacy-параметр со списком относительных путей workspace.
     """
     # ACT оставлен как legacy-символ; фактически все сессии используют PLAN.
     template = SYSTEM_PLAN
