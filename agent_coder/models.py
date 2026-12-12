@@ -508,7 +508,8 @@ REASONING_NONE_MODELS = frozenset(
 #   "none". Supported values are: low, medium, high, xhigh, max.
 REASONING_NO_NONE_MODELS = frozenset(
     {
-        "anthropic/claude-fable-5.2",
+        "google/gemini-4-neon",
+        "google/gemini-4-hydrogen",
         "anthropic/claude-haiku-5.5",
         "anthropic/claude-sonnet-5.5",
         "anthropic/claude-opus-5.5",
