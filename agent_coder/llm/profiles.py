@@ -11,6 +11,8 @@ from __future__ import annotations
 from typing import Any
 
 MODEL_PROFILES: dict[str, dict[str, Any]] = {
+    "google/gemini-4-neon": {},
+    "google/gemini-4-hydrogen": {},
     "openai/gpt-6.2-sol": {},
     "anthropic/claude-fable-5.2": {},
     "deepseek/deepseek-v4.1-flash-1017": {},

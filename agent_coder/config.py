@@ -159,6 +159,8 @@ class Config:
         "openai/gpt-6-luna",
         "anthropic/claude-sonnet-5.5",
         "anthropic/claude-opus-5.5",
+        "google/gemini-4-neon",
+        "google/gemini-4-hydrogen",
     ]
 
     # Единый список моделей (B1): все модели, доступные в UI и роутере.
@@ -197,6 +199,8 @@ class Config:
         "openai/gpt-6-luna": ["plan"],
         "anthropic/claude-sonnet-5.5": ["plan"],
         "anthropic/claude-opus-5.5": ["plan"],
+        "google/gemini-4-neon": ["plan"],
+        "google/gemini-4-hydrogen": ["plan"],
     }
 
     # Рекомендованная модель по режиму: ПЕРВАЯ в MODEL_IDS, для которой
