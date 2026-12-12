@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from agent_coder.tools.run_command import _is_safe_command, run_command_tool
 
 
@@ -26,6 +28,13 @@ def test_description_lists_read_only_whitelist():
         "для истории и содержимого коммитов используй git_log/git_diff, не run_command"
         in description
     )
+
+
+def test_description_examples_match_whitelist():
+    description = run_command_tool.description
+    assert re.search(r"\btop\b", description) is None
+    for command in ("pgrep -x sshd", "netstat -tln", "ping -c 2 127.0.0.1"):
+        assert _cmd(command), command
 
 
 def _cmd(s: str) -> bool:
