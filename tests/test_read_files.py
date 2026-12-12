@@ -153,6 +153,17 @@ async def test_batch_ranges_and_scope(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_batch_range_past_eof_is_reported_as_error(tmp_path) -> None:
+    (tmp_path / "a.py").write_text("x\ny\n", encoding="utf-8")
+    result = await rf._execute_result(
+        {"paths": [{"path": "a.py", "offset": 50, "limit": 10}]}, _ctx(tmp_path)
+    )
+    assert result.status.name == "ERROR"
+    assert "offset=50 за пределами файла (2 строк)" in result.output
+    assert "offset не больше 2" in result.output
+
+
+@pytest.mark.asyncio
 async def test_mixed_ranges_errors_and_digests(tmp_path) -> None:
     (tmp_path / "a.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
     (tmp_path / "b.py").write_text("other\n", encoding="utf-8")

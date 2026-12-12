@@ -193,6 +193,11 @@ async def _execute_result(
             return _read_error(f"Ошибка чтения: {e}")
 
         if not chunk:
+            if offset > total:
+                return _read_error(
+                    f"{rel}: offset={offset} за пределами файла "
+                    f"({total} строк). Используй offset не больше {total}."
+                )
             return _read_success(f"{rel}: пусто (offset={offset}, limit={limit})")
         out = _render(rel, chunk, offset, total)
         if out is None:

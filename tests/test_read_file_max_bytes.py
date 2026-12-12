@@ -131,11 +131,23 @@ async def test_empty_file(tmp_path) -> None:
 
 @pytest.mark.asyncio
 async def test_offset_past_eof(tmp_path) -> None:
-    """offset за концом файла → «пусто», без трейсбека."""
+    """offset за концом файла → ошибка с фактическим количеством строк."""
     f = tmp_path / "a.py"
     f.write_text("x\ny\n", encoding="utf-8")
     out = await _execute({"path": "a.py", "offset": 50, "limit": 5}, _ctx(tmp_path))
+    assert "за пределами файла" in out
+    assert "2 строк" in out
+    assert "offset не больше 2" in out
+
+
+@pytest.mark.asyncio
+async def test_offset_at_eof_returns_empty_not_error(tmp_path) -> None:
+    """Offset ровно в EOF допустим и возвращает пустой диапазон."""
+    f = tmp_path / "a.py"
+    f.write_text("x\ny\n", encoding="utf-8")
+    out = await _execute({"path": "a.py", "offset": 2, "limit": 5}, _ctx(tmp_path))
     assert "пусто" in out
+    assert "за пределами файла" not in out
 
 
 def test_env_overrides(monkeypatch) -> None:
