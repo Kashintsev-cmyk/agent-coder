@@ -67,3 +67,11 @@ tests/test_loop_doc.py — страж: ключевые константы и п
 
 tests/test_cache_prefix_stable.py — граница хода не сдвигается.
 tests/test_summary_model_tier.py — tier-aware суммаризатор.
+
+7. Полный цикл от сборки промпта до завершения сессии
+1. `AgentLoop._refresh_system_prompt()` (`agent_coder/agent/loop.py:673`) собирает стабильный системный промпт (режим, правила, `AGENTS.md`, `PROJECT STANDARD`, `COMMAND STYLE`).
+2. `_build_user_content(task, images)`, стартовый `build_prefetch_context(...)` (при `not continuation`, с нейтрализацией спуфинга) и `volatile_block(...)` (`loop.py:674-708`) добавляют к сообщению пользователя предзагруженный контекст и снимок `work_state`/`read_paths`.
+3. `session.add_message(...)` + `session.save()` (`loop.py:711-712`), затем оценка `input_tokens` для роутера (`loop.py:716`).
+4. В цикле `while iteration < max_iter`: калибровка контекста и при необходимости `compression.compress(...)`, затем `self.client.chat(..., source="loop")`.
+5. Выполнение `tool_calls` (в т.ч. быстрый путь `[LOCAL_VERIFIED_REPORT]`), обновление `read_paths`, `work_state`, `task_state` (эпохи мутаций/проверок, watchdog), сохранение сессии.
+6. Выход из цикла (`completed`, `limit_reached`, `no_progress`, `consecutive_errors`, `cost_limit_reached`) → `_log_task_metrics` (включая `llm_calls` и `llm_attempts` по `source`) → возврат `LoopResult`.
