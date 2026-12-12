@@ -2,6 +2,7 @@
 
 Источник истины для схем, лимитов и режимов доступа. При изменении
 инструмента — обновить эту таблицу (тест `tests/test_tools_doc.py`).
+Отдельно: [обзор Git и shell с чек-листом ручного сравнения](GIT_AND_SHELL_REVIEW.md).
 
 ## Файловые
 
@@ -10,8 +11,8 @@
 | `read_file` | Читает один файл, с номерами строк | `READ_MAX_BYTES=80_000`, `READ_MAX_LINES=2_000`, `READ_MAX_LINE_CHARS=2_000` (env-overridable) | — |
 | `read_files` | Батч до 10 файлов или диапазонов `{path, offset, limit}` за вызов | `MAX_BATCH_FILES=10`, `MAX_TOTAL_BYTES=120_000`, `MAX_BATCH_LINE_CHARS=2_000` (defense-in-depth) | — |
 | `list_files` | Листинг каталога | `MAX_ENTRIES` (см. модуль), skip `.venv*`/`*.egg-info` | — |
-| `write_file` | Записать файл | путь внутри workspace | да (или YOLO) |
-| `edit_file` | Точечная замена old→new | путь внутри workspace, `old_string` непустой | да (или YOLO) |
+| `write_file` | Записать файл | путь внутри workspace | — |
+| `edit_file` | Точечная замена old→new | путь внутри workspace, `old_string` непустой | — |
 
 ## Поиск
 
