@@ -93,19 +93,6 @@ async def test_readonly_path_traversal_is_rejected(ctx):
     assert "за пределы" in result.output
 
 
-@pytest.mark.asyncio
-async def test_readonly_project_is_rejected_in_scoped_audit(projects):
-    main, peer = projects
-    ctx = ToolContext(
-        workspace=str(main),
-        mode=Mode.PLAN,
-        audit_scopes=["src/"],
-        project_aliases={"peer": str(peer)},
-    )
-    result = await read_file({"path": "@peer/module.py"}, ctx)
-    assert result.status == ToolStatus.ERROR
-
-
 def test_legacy_session_readonly_projects_are_ignored(projects):
     main, _peer = projects
     session = Session.new(

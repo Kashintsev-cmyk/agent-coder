@@ -685,7 +685,6 @@ class AgentLoop:
             prefetch = await build_prefetch_context(
                 task,
                 self.session.workspace,
-                audit_scopes=getattr(self.session, "audit_scopes", None) or None,
                 read_paths=self.session.read_paths,
             )
             if prefetch:
@@ -1663,7 +1662,6 @@ class AgentLoop:
     async def _execute_tool(self, tc: ToolCall, tool: Any) -> ToolExecutionResult:
         ctx = ToolContext(
             workspace=self.session.workspace,
-            audit_scopes=self.session.audit_scopes or None,
             project_aliases=_discover_readonly_projects(),
             mode=self.session.mode,
             yolo=self.yolo,
@@ -1797,9 +1795,7 @@ class AgentLoop:
         return WorkStateHandle(self.session.work_state)
 
     def _refresh_system_prompt(self) -> None:
-        # Legacy audit_scopes может ограничивать область workspace; [] → None.
-        scopes = getattr(self.session, "audit_scopes", None) or None
-        # Стабильный system зависит только от режима, workspace и scopes.
+        # Стабильный system зависит только от режима и workspace.
         # Пересобираем лишь при смене ключа (AGENTS.md читается с диска
         # внутри system_prompt — не делаем это каждую итерацию).
         project_aliases = _discover_readonly_projects()
@@ -1810,7 +1806,6 @@ class AgentLoop:
         key = (
             self.session.mode,
             self.session.workspace,
-            tuple(scopes or ()),
             readonly,
             agents_md,
         )
@@ -1823,7 +1818,6 @@ class AgentLoop:
         prompt = system_prompt(
             self.session.mode,
             self.session.workspace,
-            audit_scopes=scopes,
         )
         if readonly:
             sources = "\\n".join(f"- @{alias} → {path}" for alias, path in readonly)

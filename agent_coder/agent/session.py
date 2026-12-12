@@ -96,10 +96,6 @@ class Session:
     # видела «уже читал X» и не перечитывала целиком (сессия 6cc7d5bd:
     # 92 read_file, 37 уникальных, 55 повторов после сжатий = деньги).
     read_paths: dict[str, str] = field(default_factory=dict)
-    # B11.3: область аудита — относительные пути внутри workspace.
-    # Пусто = без ограничения. Заполняется из --scope / --scope-file,
-    # резолвится в __main__ на старте AUDIT. Переживает resume.
-    audit_scopes: list[str] = field(default_factory=list)
     # Состояние незавершённой задачи для продолжения между процессными волнами.
     # Пустой dict — активной задачи нет; это состояние входит в session JSON.
     task_state: dict[str, Any] = field(default_factory=dict)
@@ -522,8 +518,7 @@ class Session:
             data["verify_results"] = []
         if "patch_results" not in data:
             data["patch_results"] = []
-        if "audit_scopes" not in data:
-            data["audit_scopes"] = []
+        data.pop("audit_scopes", None)
         if "project" not in data:
             data["project"] = ""
         if "chat_id" not in data:

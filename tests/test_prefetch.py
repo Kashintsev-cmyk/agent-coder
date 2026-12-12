@@ -24,16 +24,6 @@ def test_extract_explicit_paths_only_existing_and_safe(tmp_path) -> None:
     assert paths == ["cli.py", "sub/mod.py"]
 
 
-def test_extract_explicit_paths_respects_audit_scopes(tmp_path) -> None:
-    (tmp_path / "a.py").write_text("a = 1\n", encoding="utf-8")
-    (tmp_path / "b.py").write_text("b = 2\n", encoding="utf-8")
-
-    paths = extract_explicit_paths(
-        "Check a.py and b.py", tmp_path, audit_scopes=["b.py"]
-    )
-    assert paths == ["b.py"]
-
-
 def test_extract_candidate_symbols_filters_stop_words() -> None:
     syms = extract_candidate_symbols(
         "Fix wait_and_close() so `CancelledError` is not swallowed, also check `chunk`."

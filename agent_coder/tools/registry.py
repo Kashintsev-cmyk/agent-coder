@@ -83,9 +83,6 @@ class ToolContext:
     # Это не блокирует повторное чтение актуального содержимого.
     # None — для tools/адаптеров, которым state не нужен (например, telegram).
     read_paths: dict[str, str] | None = None
-    # Legacy path scope: относительные пути от workspace, независимо от режима;
-    # None/[] — без дополнительного ограничения области.
-    audit_scopes: list[str] | None = None
     # Автоматически обнаруженные alias проектов для файлового чтения.
     project_aliases: dict[str, str] | None = None
     # Модель активной сессии — web_search использует её для поиска.

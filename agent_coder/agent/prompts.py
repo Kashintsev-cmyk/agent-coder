@@ -137,7 +137,6 @@ def _with_rules(base: str, workspace: str) -> str:
 def system_prompt(
     mode: Mode,
     workspace: str,
-    audit_scopes: list[str] | None = None,
 ) -> str:
     """Собрать СТАБИЛЬНЫЙ system prompt для главного агента.
 
@@ -156,16 +155,6 @@ def system_prompt(
     # ACT оставлен как legacy-символ; фактически все сессии используют PLAN.
     template = SYSTEM_PLAN
     base = template.format(workspace=workspace)
-
-    if audit_scopes:
-        scope_lines = "\n".join(f"- `{scope}`" for scope in audit_scopes)
-        base += (
-            "\n\n## Ограниченная область файлов\n"
-            "Работай только с перечисленными относительными путями внутри "
-            "workspace. Фактический доступ дополнительно ограничен "
-            "проверками инструментов.\n"
-            f"{scope_lines}"
-        )
 
     base = base + "\n\n" + _WORK_STATE_RULE
     return _with_rules(base, workspace)

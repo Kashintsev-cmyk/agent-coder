@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from agent_coder.tools._scope import in_scope
 from agent_coder.tools.registry import (
     Tool,
     ToolContext,
@@ -43,14 +42,6 @@ async def _execute_result(
         full.relative_to(base)
     except ValueError:
         return _rejected(f"Ошибка: путь вне workspace: {rel}")
-
-    # B1b (8f0cd848): scope-gate ДО exists() — иначе «файл не найден»
-    # маскирует «вне области аудита» для несуществующего scoped-пути.
-    if not in_scope(rel, ctx.audit_scopes):
-        return _rejected(
-            f"Ошибка: {rel!r} вне области аудита {ctx.audit_scopes}. "
-            f"Пиши только в разрешённые пути."
-        )
 
     if not full.exists():
         return _error(f"Файл не найден: {rel}")

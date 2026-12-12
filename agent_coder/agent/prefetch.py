@@ -8,7 +8,6 @@ import shutil
 from pathlib import Path
 
 from agent_coder.agent.work_state import make_read_digest
-from agent_coder.tools._scope import in_scope
 from agent_coder.tools.list_files import _is_skipped_dir
 
 PREFETCH_MAX_FILES = 3
@@ -78,7 +77,7 @@ def _is_sensitive_path(rel: str) -> bool:
     return "secret" in name or "credential" in name
 
 
-def _is_safe_rel_path(rel: str, audit_scopes: list[str] | None) -> bool:
+def _is_safe_rel_path(rel: str) -> bool:
     if not rel or rel.startswith("/") or rel.startswith("@"):
         return False
     parts = Path(rel).parts
@@ -86,16 +85,12 @@ def _is_safe_rel_path(rel: str, audit_scopes: list[str] | None) -> bool:
         return False
     if any(_is_skipped_dir(p) for p in parts[:-1]):
         return False
-    if _is_sensitive_path(rel):
-        return False
-    return in_scope(rel, audit_scopes)
+    return not _is_sensitive_path(rel)
 
 
 def extract_explicit_paths(
     task: str,
     workspace: str | Path,
-    *,
-    audit_scopes: list[str] | None = None,
 ) -> list[str]:
     """Извлечь из текста задачи существующие относительные пути файлов."""
     root = Path(workspace)
@@ -109,7 +104,7 @@ def extract_explicit_paths(
             candidate = candidate[2:]
         if not candidate or candidate in seen:
             continue
-        if not _is_safe_rel_path(candidate, audit_scopes):
+        if not _is_safe_rel_path(candidate):
             continue
         full = root / candidate
         try:
@@ -147,8 +142,6 @@ def extract_candidate_symbols(task: str) -> list[str]:
 async def _find_unique_symbol_file(
     symbol: str,
     workspace: Path,
-    *,
-    audit_scopes: list[str] | None = None,
 ) -> str | None:
     """Найти файл, в котором однозначно определён symbol (ровно 1 совпадение)."""
     rg = shutil.which("rg")
@@ -196,7 +189,7 @@ async def _find_unique_symbol_file(
             rel = rel[2:]
         if not rel:
             continue
-        if not _is_safe_rel_path(rel, audit_scopes):
+        if not _is_safe_rel_path(rel):
             continue
         matches.append(rel)
     if len(matches) == 1:
@@ -241,7 +234,6 @@ async def build_prefetch_context(
     task: str,
     workspace: str | Path,
     *,
-    audit_scopes: list[str] | None = None,
     read_paths: dict[str, str] | None = None,
 ) -> str:
     """Собрать ограниченный стартовый контекст по явным путям или однозначным символам."""
@@ -249,14 +241,12 @@ async def build_prefetch_context(
     if not task or not root.is_dir():
         return ""
 
-    paths = extract_explicit_paths(task, root, audit_scopes=audit_scopes)
+    paths = extract_explicit_paths(task, root)
     if len(paths) < PREFETCH_MAX_FILES:
         for sym in extract_candidate_symbols(task):
             if len(paths) >= PREFETCH_MAX_FILES:
                 break
-            matched = await _find_unique_symbol_file(
-                sym, root, audit_scopes=audit_scopes
-            )
+            matched = await _find_unique_symbol_file(sym, root)
             if matched and matched not in paths:
                 paths.append(matched)
 
