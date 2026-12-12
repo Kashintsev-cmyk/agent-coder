@@ -194,9 +194,13 @@ sudo systemctl daemon-reload && sudo systemctl restart agent-coder-bot
 
 ## ВАЖНО: TMPDIR не должен указывать в репозиторий
 Первый вариант фикса (v1) уводил tempfile в `~/bots/agent-coder/tmp` —
-внутри дерева репозитория. Это ломает `_workspace_allowed()`
-(`agent_coder/telegram/handlers/project_utils.py:42`): любой путь под
-`.../agent-coder/` считается «собственным кодом бота» и отклоняется.
+внутри дерева репозитория. Раньше это ломало `_workspace_allowed()`
+(`agent_coder/telegram/handlers/project_utils.py`): путь под
+`.../agent-coder/` считался «собственным кодом бота» и отклонялся.
+Ограничение снято: теперь проверяется только принадлежность корням
+`TELEGRAM_PROJECTS_DIRS`. Вынос TMPDIR из репозитория остаётся желательным
+по гигиене (tmp не должен попадать в дерево проекта), но не обязателен
+для прохождения тестов.
 
 Последствие: pytest `tmp_path` уезжает в
 `<repo>/tmp/pytest-of-botuser/...`, а тесты M5

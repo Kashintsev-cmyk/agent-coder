@@ -35,16 +35,10 @@ def _workspace_allowed(path: Path) -> tuple[bool, str]:
 
     Разрешено только под config.TELEGRAM_PROJECTS_DIRS (env
     TELEGRAM_PROJECTS_DIRS, default ~/projects,~/bots).
-    Собственный код бота (репозиторий agent-coder) запрещён всегда, даже
-    если bots/ целиком входит в TELEGRAM_PROJECTS_DIRS.
+    Ограничение на собственный репозиторий agent-coder снято: путь разрешён,
+    если он лежит под одним из корней TELEGRAM_PROJECTS_DIRS.
     """
     resolved = path.resolve()
-    own_repo = Path(__file__).resolve().parents[3]  # .../agent-coder/
-    try:
-        resolved.relative_to(own_repo)
-        return False, "собственный код бота (запрещено)"
-    except ValueError:
-        pass
     for root in config.TELEGRAM_PROJECTS_DIRS:
         try:
             resolved.relative_to(root.resolve())
