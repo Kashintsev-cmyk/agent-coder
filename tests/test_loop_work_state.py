@@ -253,32 +253,6 @@ async def test_work_state_updates_counter_in_act(monkeypatch) -> None:
     assert s.work_state["findings"] == ["f1", "f2"]
 
 
-# --- B9.1e: PLAN reminder --------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_plan_does_not_inject_reminder_after_seven_reads(monkeypatch) -> None:
-    """PLAN research never gets the periodic AUDIT reminder."""
-    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS", 50)
-    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 100)
-
-    responses = [_read(f"f{i}.py") for i in range(1, 8)] + [_done()]
-    client = _ScriptedClient(responses)
-
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
-    s.messages = [{"role": "system", "content": "S"}]
-    loop = AgentLoop(client=client, registry=_WsRegistry(), session=s, events=_events())
-    res = await loop.run("план")
-
-    reminder_msgs = [
-        m
-        for m in s.messages
-        if m.get("role") == "user" and "[НАПОМИНАНИЕ B9.1]" in (m.get("content") or "")
-    ]
-    assert reminder_msgs == []
-    assert res.work_state_updates == 0
-
-
 @pytest.mark.asyncio
 async def test_plan_guard_not_triggered(monkeypatch) -> None:
     """PLAN не добавляет audit-specific reminder."""

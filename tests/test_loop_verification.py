@@ -586,7 +586,7 @@ def test_verification_command_classification(command: str, expected: bool) -> No
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        # A30: рантайм-артефакты не требуют проверки кода
+        # A44: рантайм-артефакты не требуют проверки кода
         ("data/market_cache/moex_prices.json", False),
         ("data/state/capital.json", False),
         ("db/trading.db", False),
@@ -785,7 +785,7 @@ async def test_run_command_without_workspace_mutation_needs_no_verification(
 
 @pytest.mark.asyncio
 async def test_runtime_artifacts_do_not_require_verification(tmp_path) -> None:
-    """A30: прогон, писавший в data/db/logs, не должен требовать pytest."""
+    """A44: прогон, писавший в data/db/logs, не должен требовать pytest."""
 
     class _RuntimeRegistry(_Registry):
         def get(self, name):

@@ -200,7 +200,7 @@ async def test_auto_continue_stops_when_wave_has_no_progress(monkeypatch) -> Non
 async def test_completed_task_sends_explicit_summary_without_continue_button(
     monkeypatch,
 ) -> None:
-    """Нормальный финал не должен выдаваться за «лимит итераций» (A31)."""
+    """Нормальный финал не должен выдаваться за «лимит итераций» (A45)."""
     monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
     monkeypatch.setattr(task_handlers.config, "MAX_AUTO_CONTINUE", 0)

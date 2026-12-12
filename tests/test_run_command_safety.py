@@ -24,10 +24,11 @@ def test_description_lists_read_only_whitelist():
         "git show",
     ):
         assert command in description
-    assert (
-        "для истории и содержимого коммитов используй git_log/git_diff, не run_command"
-        in description
+    hint = (
+        "для истории используй git_log, для рабочего/staged diff — git_diff, "
+        "для конкретной ревизии — git_show, не run_command"
     )
+    assert hint in description
 
 
 def test_description_examples_match_whitelist():

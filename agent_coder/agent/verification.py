@@ -8,7 +8,7 @@ from pathlib import Path
 from agent_coder.config import config
 from agent_coder.llm.types import ToolCall
 
-# Проверка нужна для кода и конфигурации сборки (A30). Раньше правило было
+# Проверка нужна для кода и конфигурации сборки (A44). Раньше правило было
 # чёрным списком: «всё, кроме документации, требует проверки» — из-за этого
 # прогон задачи, который писал в data/, db/ или logs/, требовал pytest от
 # торговых артефактов (moex_prices.json, trading.db, trading.log).
