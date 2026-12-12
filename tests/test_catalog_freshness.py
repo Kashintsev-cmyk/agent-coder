@@ -23,6 +23,8 @@ LEGACY_IDS: set[str] = {
     "deepseek/deepseek-v4-pro",
     "google/gemini-2.5-flash",
     "google/gemini-4-argon",
+    "google/gemini-4-neon",
+    "google/gemini-4-hydrogen",
     "moonshotai/kimi-k2.7-code",
     "openai/gpt-6.2-sol",
     # pro-варианты оставлены в каталоге для ручного /model и старых сессий.

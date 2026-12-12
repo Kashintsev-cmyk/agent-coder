@@ -278,12 +278,12 @@ def test_recommended_reasoning_defaults_for_seven_models():
 
     expected = {
         "anthropic/claude-fable-5.2": "high",
-        "anthropic/claude-opus-5.5": "medium",
+        "anthropic/claude-opus-5.5": "high",
         "anthropic/claude-sonnet-5.5": "high",
-        "anthropic/claude-haiku-5.5": "medium",
-        "openai/gpt-6.2-sol": "medium",
-        "openai/gpt-6-luna": "medium",
-        "deepseek/deepseek-v4.1-flash-1017": "high",
+        "anthropic/claude-haiku-5.5": "low",
+        "openai/gpt-6.2-sol": "high",
+        "openai/gpt-6-luna": "low",
+        "deepseek/deepseek-v4.1-flash-1017": "low",
     }
     assert {model: default_reasoning_for(model) for model in expected} == expected
 
@@ -291,8 +291,8 @@ def test_recommended_reasoning_defaults_for_seven_models():
 def test_recommended_verbosity_defaults_for_openai_gpt6():
     from agent_coder.models import default_verbosity_for
 
-    assert default_verbosity_for("openai/gpt-6.2-sol") == "medium"
-    assert default_verbosity_for("openai/gpt-6-luna") == "medium"
+    assert default_verbosity_for("openai/gpt-6.2-sol") == "low"
+    assert default_verbosity_for("openai/gpt-6-luna") == "low"
     for model in (
         "anthropic/claude-fable-5.2",
         "anthropic/claude-opus-5.5",

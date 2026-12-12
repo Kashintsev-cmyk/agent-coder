@@ -99,14 +99,14 @@ class TestReasoningMigration:
     def test_new_deepseek_flash_session_defaults_to_high_and_roundtrips(self):
         model = "deepseek/deepseek-v4.1-flash-1017"
         session = Session.new(workspace="/tmp", model=model, mode=Mode.PLAN)
-        assert session.reasoning_effort == "high"
+        assert session.reasoning_effort == "low"
         restored = Session.from_dict(session.to_dict())
-        assert restored.reasoning_effort == "high"
+        assert restored.reasoning_effort == "low"
         assert "deepseek_thinking" not in restored.to_dict()
 
     def test_legacy_deepseek_thinking_values_migrate(self):
         for legacy_value, expected in (
-            (True, "high"),
+            (True, "low"),
             (False, "none"),
             (None, ""),
         ):
@@ -439,8 +439,8 @@ class TestProjectField:
 class TestModelAndSettingsCoreMethods:
     def test_new_session_gets_model_reasoning_and_verbosity_defaults(self):
         sol = Session.new(workspace="/tmp", model="openai/gpt-6.2-sol", mode=Mode.PLAN)
-        assert sol.reasoning_effort == "medium"
-        assert sol.verbosity == "medium"
+        assert sol.reasoning_effort == "high"
+        assert sol.verbosity == "low"
 
         sonnet = Session.new(
             workspace="/tmp", model="anthropic/claude-sonnet-5.5", mode=Mode.PLAN
@@ -452,13 +452,13 @@ class TestModelAndSettingsCoreMethods:
         session = Session.new(
             workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.PLAN
         )
-        assert session.reasoning_effort == "medium"
-        assert session.verbosity == "medium"
+        assert session.reasoning_effort == "low"
+        assert session.verbosity == "low"
 
         session.set_model("anthropic/claude-opus-5.5")
 
         assert session.model == "anthropic/claude-opus-5.5"
-        assert session.reasoning_effort == "medium"
+        assert session.reasoning_effort == "high"
         assert session.verbosity == ""
         assert session.model_manual is True
 
@@ -482,5 +482,5 @@ class TestModelAndSettingsCoreMethods:
         session.set_model("anthropic/claude-haiku-5.5", user_selected=False)
 
         assert session.model == "anthropic/claude-haiku-5.5"
-        assert session.reasoning_effort == "medium"
+        assert session.reasoning_effort == "low"
         assert session.model_manual is False

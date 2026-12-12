@@ -142,8 +142,8 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         # по endpoint'ам ограничена, см. /endpoints.
         reasoning_effort=True,
         web_search_builtin=False,
-        input_price=3.01,
-        output_price=30.13,
+        input_price=12.05,
+        output_price=15.07,
         cache_read_price=0.293833,
         # 0 = тиров нет (проверено по 49 endpoints). Legacy ×5 неприменим.
         tier_threshold=0,
@@ -161,7 +161,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         web_search_builtin=True,
         verbosity=False,
         input_price=10.76,
-        output_price=53.8,
+        output_price=53.82,
         cache_read_price=1.068484,
         # prompt-threshold >100K: вход и выход ×5.
         tier_threshold=100_000,
@@ -180,8 +180,8 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         reasoning_effort=True,
         web_search_builtin=True,
         verbosity=True,
-        input_price=215.21,
-        output_price=1076.03,
+        input_price=215.26,
+        output_price=1076.32,
         cache_read_price=10.684843,
         # 0 = тиров нет (проверено по 5 endpoints).
         tier_threshold=0,
@@ -198,8 +198,8 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         reasoning_effort=True,
         web_search_builtin=True,
         verbosity=True,
-        input_price=430.41,
-        output_price=2152.06,
+        input_price=430.53,
+        output_price=2152.64,
         cache_read_price=21.369686,
         # 0 = тиров нет (проверено по 6 endpoints).
         tier_threshold=0,
@@ -217,7 +217,7 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         web_search_builtin=False,
         verbosity=False,
         input_price=10.76,
-        output_price=53.8,
+        output_price=53.82,
         cache_read_price=1.068484,
         tag="plan fallback (drop-in Haiku)",
     ),
@@ -230,8 +230,8 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         tools=True,
         reasoning_effort=True,
         web_search_builtin=False,
-        input_price=860.83,
-        output_price=4304.13,
+        input_price=861.05,
+        output_price=4305.27,
         tag="флагман",
     ),
     "openai/gpt-6.2-sol": ModelInfo(
@@ -243,9 +243,35 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         tools=True,
         reasoning_effort=True,
         web_search_builtin=False,
-        input_price=215.21,
-        output_price=1076.03,
+        input_price=215.26,
+        output_price=1076.32,
         tag="дефолт",
+    ),
+    "google/gemini-4-neon": ModelInfo(
+        id="google/gemini-4-neon",
+        name="Gemini 4 Neon",
+        context=1_048_576,
+        reasoning=True,
+        vision=True,
+        tools=True,
+        reasoning_effort=True,
+        web_search_builtin=False,
+        input_price=322.90,
+        output_price=1614.48,
+        tag="кандидат (тест)",
+    ),
+    "google/gemini-4-hydrogen": ModelInfo(
+        id="google/gemini-4-hydrogen",
+        name="Gemini 4 Hydrogen",
+        context=1_048_576,
+        reasoning=True,
+        vision=True,
+        tools=True,
+        reasoning_effort=True,
+        web_search_builtin=False,
+        input_price=161.45,
+        output_price=807.24,
+        tag="кандидат (тест)",
     ),
 }
 
@@ -404,12 +430,12 @@ GPT6_NO_NONE_MODELS = frozenset({"openai/gpt-6.2-sol"})
 
 _REASONING_DEFAULTS = {
     "anthropic/claude-fable-5.2": "high",
-    "anthropic/claude-opus-5.5": "medium",
+    "anthropic/claude-opus-5.5": "high",
     "anthropic/claude-sonnet-5.5": "high",
-    "anthropic/claude-haiku-5.5": "medium",
-    "openai/gpt-6.2-sol": "medium",
-    "openai/gpt-6-luna": "medium",
-    "deepseek/deepseek-v4.1-flash-1017": "high",
+    "anthropic/claude-haiku-5.5": "low",
+    "openai/gpt-6.2-sol": "high",
+    "openai/gpt-6-luna": "low",
+    "deepseek/deepseek-v4.1-flash-1017": "low",
 }
 
 
@@ -425,7 +451,7 @@ def default_reasoning_for(model_id: str) -> str:
 def default_verbosity_for(model_id: str) -> str:
     """Рекомендуемая verbosity; пустая строка — параметр не отправлять."""
     if model_id in {"openai/gpt-6.2-sol", "openai/gpt-6-luna"}:
-        return "medium"
+        return "low"
     return ""
 
 
@@ -491,6 +517,8 @@ REASONING_NO_NONE_MODELS = frozenset(
 
 
 DEEPSEEK_REASONING_LEVELS = ["none", "low", "high", "max"]
+# Sonnet 5.5: max хуже high (46.2% vs 52.1%) и 3-5x дороже — скрываем
+SONNET_NO_MAX_MODELS = frozenset({"anthropic/claude-sonnet-5.5"})
 
 
 def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
@@ -503,6 +531,8 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     if model_id.startswith("deepseek/"):
         return list(DEEPSEEK_REASONING_LEVELS)
     levels = list(REASONING_LEVELS)
+    if model_id in SONNET_NO_MAX_MODELS and "max" in levels:
+        levels.remove("max")
     if model_id in REASONING_NO_NONE_MODELS:
         levels = [level for level in levels if level != "none"]
     # Каталог RouterAI не отражает effort на endpoint'ах Claude 5.5,
