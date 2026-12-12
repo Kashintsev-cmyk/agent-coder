@@ -245,6 +245,61 @@ class Session:
             model_manual=model_manual,
         )
 
+    @classmethod
+    def fork(
+        cls,
+        source_id: str,
+        *,
+        chat_id: int | None = None,
+        workspace_allowed: Callable[[Path], bool] | None = None,
+        model: str | None = None,
+    ) -> Session | None:
+        """Save a new session with the source workspace and task context only.
+
+        Local CLI callers may omit chat_id; remote callers must supply the
+        authenticated owner and their workspace policy.
+        """
+        from agent_coder.agent.work_state import MAX_ITEM_CHARS, normalize
+
+        if not re.fullmatch(r"[0-9a-f]{8}", source_id):
+            return None
+        source = cls.load(source_id)
+        if source is None or (chat_id is not None and source.chat_id != chat_id):
+            return None
+        try:
+            workspace = Path(source.workspace).resolve(strict=True)
+            if not workspace.is_dir() or (
+                workspace_allowed is not None and not workspace_allowed(workspace)
+            ):
+                return None
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+        child = cls.new(
+            workspace=str(workspace),
+            model=model or source.model,
+            model_manual=model is not None or source.model_manual,
+            mode=Mode.PLAN,
+            project=source.project,
+            chat_id=source.chat_id,
+            title=f"Продолжение: {source.title or source.id}"[:120],
+        )
+        child.work_state = normalize(source.work_state)
+        if not child.work_state["user_requests"]:
+            request = source.task_state.get("request") or next(
+                (
+                    content_to_text(message.get("content"))
+                    for message in source.messages
+                    if message.get("role") == "user"
+                ),
+                "",
+            )
+            goal = content_to_text(request).split("[ КОНТЕКСТ СЕССИИ", 1)[0].strip()
+            if goal:
+                child.work_state["user_requests"] = [goal[:MAX_ITEM_CHARS]]
+        child.save()
+        return child
+
     def save_media(self, data: bytes, ext: str = "bin") -> Path:
         """Сохранить бинарные данные в media_dir с уникальным именем.
 
@@ -419,7 +474,7 @@ class Session:
         # Миграция удалённого DeepSeek-переключателя. `none` проверен живым probe.
         if has_legacy_thinking:
             if legacy_thinking is True:
-                data["reasoning_effort"] = "high"
+                data["reasoning_effort"] = "low"
             elif legacy_thinking is False:
                 from agent_coder.models import REASONING_NO_NONE_MODELS
 
