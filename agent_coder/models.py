@@ -415,6 +415,15 @@ ANTHROPIC_ADAPTIVE_REASONING_MODELS = frozenset(
     }
 )
 
+# Gemini 4 Neon/Hydrogen: reasoning_effort в API нестабилен (Neon — нет,
+# Hydrogen — да). Включаем принудительно, как для GPT-6.
+GEMINI_REASONING_MODELS = frozenset(
+    {
+        "google/gemini-4-neon",
+        "google/gemini-4-hydrogen",
+    }
+)
+
 GPT6_REASONING_MODELS = frozenset(
     {
         "openai/gpt-6-luna",
@@ -436,6 +445,8 @@ _REASONING_DEFAULTS = {
     "openai/gpt-6.2-sol": "high",
     "openai/gpt-6-luna": "low",
     "deepseek/deepseek-v4.1-flash-1017": "low",
+    "google/gemini-4-neon": "high",
+    "google/gemini-4-hydrogen": "high",
 }
 
 
@@ -531,6 +542,8 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     """
     if model_id.startswith("deepseek/"):
         return list(DEEPSEEK_REASONING_LEVELS)
+    if model_id in GEMINI_REASONING_MODELS:
+        return ["low", "medium", "high", "xhigh", "max"]
     levels = list(REASONING_LEVELS)
     if model_id in SONNET_NO_MAX_MODELS and "max" in levels:
         levels.remove("max")
