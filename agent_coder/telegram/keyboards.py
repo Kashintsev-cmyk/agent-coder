@@ -387,6 +387,13 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     )
     rows.append(
         [
+            InlineKeyboardButton(
+                text="↪️ Продолжить в новой сессии", callback_data=f"fork:{sid}"
+            ),
+        ]
+    )
+    rows.append(
+        [
             InlineKeyboardButton(text="📜 История", callback_data=f"history:{sid}"),
             InlineKeyboardButton(text="🗑 Удалить", callback_data=f"del:{sid}"),
         ]

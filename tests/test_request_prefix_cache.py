@@ -155,6 +155,22 @@ async def test_context_snapshot_is_persisted_and_requests_grow_by_append(
     assert session.messages[1] == snapshot
 
 
+async def test_forked_session_loads_context_on_first_turn(tmp_path) -> None:
+    source = Session.new(str(tmp_path), "openai/gpt-6-luna", Mode.PLAN)
+    source.work_state = {"todo": ["закончить рефакторинг"]}
+    source.add_message({"role": "assistant", "content": "не переносить старый ответ"})
+    source.save()
+    child = Session.fork(source.id)
+    assert child is not None
+    client = _RecordingClient()
+    await _loop(child, client).run("Продолжи")
+    assert "закончить рефакторинг" in client.sent[0][1]["content"]
+    assert all(
+        "не переносить старый ответ" not in str(message.get("content"))
+        for message in client.sent[0]
+    )
+
+
 async def test_context_snapshot_is_not_rebuilt_each_iteration(tmp_path) -> None:
     """В истории остаётся один исходный снимок, без дублирования на каждом запросе."""
     client = _RecordingClient()

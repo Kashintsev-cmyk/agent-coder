@@ -37,7 +37,13 @@ def parse_args() -> argparse.Namespace:
         "--plan", action="store_true", help="Устаревший флаг; PLAN — единственный режим"
     )
     p.add_argument("--yolo", action="store_true", help="Без подтверждений")
-    p.add_argument("--resume", metavar="ID", help="Возобновить сессию по ID")
+    session_flags = p.add_mutually_exclusive_group()
+    session_flags.add_argument(
+        "--resume", metavar="ID", help="Возобновить сессию по ID"
+    )
+    session_flags.add_argument(
+        "--fork", metavar="ID", help="Новая сессия с workspace и контекстом исходной"
+    )
     p.add_argument(
         "--max-iterations",
         type=int,
@@ -46,7 +52,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--verbose", "-v", action="store_true")
     p.add_argument("--version", action="version", version=f"agent-coder {__version__}")
-    p.add_argument(
+    session_flags.add_argument(
         "--continue",
         dest="continue_last",
         action="store_true",
@@ -357,12 +363,18 @@ def main() -> int:
             return 2
         config.MAX_ITERATIONS = args.max_iterations
 
-    workspace = str(Path(args.cwd).resolve())
-    if not Path(workspace).is_dir():
+    workspace = str(Path(args.cwd).resolve()) if not args.fork else ""
+    if not args.fork and not Path(workspace).is_dir():
         ui.print_error(f"Директория не найдена: {workspace}")
         return 2
 
-    if args.resume:
+    if args.fork:
+        session = Session.fork(args.fork, model=args.model)
+        if session is None:
+            ui.print_error(f"Исходная сессия или её workspace недоступны: {args.fork}")
+            return 2
+        ui.print_info(f"Новая сессия {session.id} из {args.fork}: {session.workspace}")
+    elif args.resume:
         session = Session.load(args.resume)
         if session is None:
             ui.print_error(f"Сессия не найдена: {args.resume}")

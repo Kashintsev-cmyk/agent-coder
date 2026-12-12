@@ -53,6 +53,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec(
         "new", "session", "создать/открыть проект", "/new <name>", module="commands.py"
     ),
+    CommandSpec(
+        "fork",
+        "session",
+        "продолжить в новой сессии",
+        "/fork [ID]",
+        module="commands.py",
+    ),
     CommandSpec("sessions", "session", "все сессии", "/sessions", module="commands.py"),
     CommandSpec(
         "current", "session", "текущая сессия", "/current", module="commands.py"

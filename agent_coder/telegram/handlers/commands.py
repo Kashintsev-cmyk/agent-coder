@@ -109,6 +109,48 @@ async def cmd_projects(message: Message) -> None:
 # ---------- /new ----------
 
 
+async def _fork_session(message: Message, source_id: str) -> None:
+    chat_id = message.chat.id
+    running = _running.get(chat_id)
+    if running and not running.done():
+        await message.answer(
+            "Дождись завершения текущего запуска или используй /cancel."
+        )
+        return
+    session = Session.fork(
+        source_id,
+        chat_id=chat_id,
+        workspace_allowed=lambda path: _workspace_allowed(path)[0],
+    )
+    if session is None:
+        await message.answer("Исходная сессия или её workspace недоступны.")
+        return
+    tg_state.set_active_session(chat_id, session.id)
+    await message.answer(
+        f"✅ Продолжение в новой сессии:\n{_session_summary(session)}",
+        reply_markup=keyboards.session_menu_keyboard(session),
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("fork"))
+async def cmd_fork(message: Message) -> None:
+    parts = (message.text or "").split(maxsplit=1)
+    source_id = parts[1].strip() if len(parts) == 2 else None
+    source_id = source_id or tg_state.get_active_session(message.chat.id)
+    if not source_id:
+        await message.answer("Нет активной сессии. Укажи /fork <ID>.")
+        return
+    await _fork_session(message, source_id)
+
+
+@router.callback_query(F.data.startswith("fork:"))
+async def cb_fork(query: CallbackQuery) -> None:
+    await query.answer()
+    if isinstance(query.message, Message) and query.data is not None:
+        await _fork_session(query.message, query.data.removeprefix("fork:"))
+
+
 @router.message(Command("new"))
 async def cmd_new(message: Message) -> None:
     """Создать или открыть проект.

@@ -78,6 +78,41 @@ def _authenticated_headers(client: TestClient) -> dict[str, str]:
 
 
 @pytest.mark.asyncio
+async def test_fork_session_requires_owner_allowed_workspace_and_csrf(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    monkeypatch.setattr(web_module, "_list_projects", lambda: [workspace])
+    source = web_module.Session.new(
+        str(workspace),
+        web_module.catalog.default().id,
+        web_module.Mode.PLAN,
+        chat_id=123,
+    )
+    source.work_state = {"todo": ["Запустить тесты"]}
+    source.save()
+    route = f"/api/sessions/{source.id}/fork"
+    assert (await client.post(route)).status == 401
+    headers = _authenticated_headers(client)
+    assert (await client.post(route)).status == 403
+    response = await client.post(route, headers=headers)
+    assert response.status == 201
+    child = web_module.Session.load((await response.json())["id"])
+    assert child is not None and child.id != source.id
+    assert child.workspace == source.workspace and child.chat_id == 123
+    assert child.work_state["todo"] == ["Запустить тесты"]
+
+    source.chat_id = 999
+    source.save()
+    assert (await client.post(route, headers=headers)).status == 404
+    source.chat_id = 123
+    source.workspace = str(tmp_path)
+    source.save()
+    assert (await client.post(route, headers=headers)).status == 404
+
+
+@pytest.mark.asyncio
 async def test_models_endpoint_returns_curated_capabilities(client: TestClient) -> None:
     assert (await client.get("/api/models")).status == 401
     _authenticated_headers(client)

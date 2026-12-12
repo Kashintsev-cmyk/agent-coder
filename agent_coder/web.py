@@ -430,6 +430,17 @@ async def create_session(request: web.Request) -> web.Response:
     return _json_response(_session_json(session), 201)
 
 
+async def fork_session(request: web.Request) -> web.Response:
+    session = Session.fork(
+        request.match_info["session_id"],
+        chat_id=request[USER_ID],
+        workspace_allowed=lambda path: _project_for_path(str(path)) is not None,
+    )
+    if session is None:
+        return _json_response({"error": "session not found"}, 404)
+    return _json_response(_session_json(session), 201)
+
+
 async def session_detail(request: web.Request) -> web.Response:
     session = _session_owned(request.match_info["session_id"], request[USER_ID])
     if session is None:
@@ -704,6 +715,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/projects", list_projects)
     app.router.add_get("/api/sessions", list_sessions)
     app.router.add_post("/api/sessions", create_session)
+    app.router.add_post("/api/sessions/{session_id}/fork", fork_session)
     app.router.add_post("/api/sessions/{session_id}/rename", rename_session)
     app.router.add_post("/api/sessions/{session_id}/delete", delete_session)
     app.router.add_get("/api/sessions/{session_id}/export", export_session)

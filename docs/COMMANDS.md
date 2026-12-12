@@ -12,6 +12,7 @@
 | `/help` | эта справка | — | `commands.py` |
 | `/projects` | список проектов | — | `commands.py` |
 | `/new <name>` | создать/открыть проект | — | `commands.py` |
+| `/fork [ID]` | продолжить выбранную или текущую задачу в новой сессии | — | `commands.py` |
 | `/sessions` | все сессии | — | `commands.py` |
 | `/current` | текущая сессия | — | `commands.py` |
 | `/delete` | удалить сессию | — | `commands.py` |

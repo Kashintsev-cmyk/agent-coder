@@ -448,6 +448,7 @@ function renderSessions(sessions) {
     menu.className = "session-menu hidden";
     menu.setAttribute("role", "menu");
     for (const [action, label] of [
+      ["fork", "Продолжить в новой сессии"],
       ["rename", "Переименовать"],
       ["download", "Скачать Markdown"],
       ["delete", "Удалить"],
@@ -467,6 +468,19 @@ function renderSessions(sessions) {
 }
 
 async function handleSessionAction(action, sessionId, row) {
+  if (action === "fork") {
+    if (activeTask || $("send").disabled) {
+      throw new Error("Дождись завершения текущего запуска.");
+    }
+    const created = await api(`/sessions/${encodeURIComponent(sessionId)}/fork`, {
+      method: "POST",
+    });
+    await loadSession(created.id);
+    await refreshSessions();
+    closeSidebarMobile();
+    return;
+  }
+
   const title = row.querySelector(".session-item").firstChild.textContent.trim();
 
   if (action === "rename") {
