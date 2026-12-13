@@ -99,13 +99,15 @@ class Session:
     # Состояние незавершённой задачи для продолжения между процессными волнами.
     # Пустой dict — активной задачи нет; это состояние входит в session JSON.
     task_state: dict[str, Any] = field(default_factory=dict)
-    # Результаты /verify (B9): история прогонов, append. Каждый элемент:
+    # Legacy (compat): результаты удалённой команды /verify (B9). Писать некому,
+    # поле читается только для старых сессий. Каждый элемент:
     # {"text": str, "status": "confirmed|rejected|uncertain|unparsed",
     #  "evidence": str, "reason": str, "model": str, "cost": float,
     #  "ts": float, "run_id": str}. Не переживает compress в messages
     # (это отдельное поле), но переживает compress истории.
     verify_results: list[dict[str, Any]] = field(default_factory=list)
-    # Результаты /patch (B9.2): история прогонов, append. Каждый элемент:
+    # Legacy (compat): результаты удалённой команды /patch (B9.2). Писать некому,
+    # поле читается только для старых сессий. Каждый элемент:
     # {"run_id": str, "ts": float, "model": str, "iterations": int,
     #  "cost": float, "files_changed": list[str], "git_diff_stat": str,
     #  "error": str, "budget_exceeded": bool}. Как verify_results —
