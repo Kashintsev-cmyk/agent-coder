@@ -31,6 +31,19 @@
         "tier_threshold": 100000,
         "tier_input_factor": 5.0,
         "tier_output_factor": 5.0,
+        "supported_parameters": [
+          "include_reasoning",
+          "max_completion_tokens",
+          "max_tokens",
+          "reasoning",
+          "reasoning_effort",
+          "response_format",
+          "stop",
+          "structured_outputs",
+          "tool_choice",
+          "tools",
+          "verbosity"
+        ],
         "tag": "chat_bot fast-tier; summary"
       },
       "profile": {},
@@ -52,6 +65,19 @@
         "output_price": 1076.32,
         "cache_read_price": 10.684843,
         "tier_threshold": 0,
+        "supported_parameters": [
+          "include_reasoning",
+          "max_completion_tokens",
+          "max_tokens",
+          "reasoning",
+          "reasoning_effort",
+          "response_format",
+          "stop",
+          "structured_outputs",
+          "tool_choice",
+          "tools",
+          "verbosity"
+        ],
         "tag": "chat_bot balanced-tier"
       },
       "profile": {},
@@ -73,6 +99,19 @@
         "output_price": 2152.64,
         "cache_read_price": 21.369686,
         "tier_threshold": 0,
+        "supported_parameters": [
+          "include_reasoning",
+          "max_completion_tokens",
+          "max_tokens",
+          "reasoning",
+          "reasoning_effort",
+          "response_format",
+          "stop",
+          "structured_outputs",
+          "tool_choice",
+          "tools",
+          "verbosity"
+        ],
         "tag": "chat_bot premium-tier"
       },
       "profile": {},
@@ -91,6 +130,20 @@
         "web_search_builtin": false,
         "input_price": 861.05,
         "output_price": 4305.27,
+        "tier_threshold": 0,
+        "supported_parameters": [
+          "include_reasoning",
+          "max_completion_tokens",
+          "max_tokens",
+          "reasoning",
+          "reasoning_effort",
+          "response_format",
+          "stop",
+          "structured_outputs",
+          "tool_choice",
+          "tools",
+          "verbosity"
+        ],
         "tag": "флагман"
       },
       "profile": {},

@@ -334,7 +334,7 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     # Компактный блок быстрых настроек: reasoning | web | tier | verbosity.
     # Адаптивно — только применимые к модели; раскладка 1/2/3/2+2.
     # reasoning гейтим по reasoning_levels_for: для GPT/Claude уровни приходят
-    # из модельных наборов (models.py), а не из каталога RouterAI — каталог
+    # из модельных наборов (agent_coder/models/), а не из каталога RouterAI — каталог
     # не отражает effort на endpoint'ах этих моделей.
     quick: list[InlineKeyboardButton] = []
     from agent_coder.models import reasoning_levels_for

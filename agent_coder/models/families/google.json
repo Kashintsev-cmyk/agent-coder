@@ -17,6 +17,21 @@
         "verbosity": false,
         "input_price": 322.9,
         "output_price": 1614.48,
+        "tier_threshold": 0,
+        "supported_parameters": [
+          "include_reasoning",
+          "max_tokens",
+          "reasoning",
+          "reasoning_effort",
+          "response_format",
+          "seed",
+          "stop",
+          "structured_outputs",
+          "temperature",
+          "tool_choice",
+          "tools",
+          "top_p"
+        ],
         "tag": "кандидат (тест)"
       },
       "profile": {},
@@ -35,6 +50,21 @@
         "verbosity": false,
         "input_price": 161.45,
         "output_price": 807.24,
+        "tier_threshold": 0,
+        "supported_parameters": [
+          "include_reasoning",
+          "max_tokens",
+          "reasoning",
+          "reasoning_effort",
+          "response_format",
+          "seed",
+          "stop",
+          "structured_outputs",
+          "temperature",
+          "tool_choice",
+          "tools",
+          "top_p"
+        ],
         "tag": "кандидат (тест)"
       },
       "profile": {},

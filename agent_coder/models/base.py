@@ -54,6 +54,8 @@ class ModelInfo:
     endpoint_context_length: int = 0
     max_completion_tokens: int = 0
     max_prompt_tokens: int = 0
+    # Поддерживаемые параметры API RouterAI (из /v1/models).
+    supported_parameters: tuple[str, ...] = ()
     # Тариф «время суток»: (дни_utc | None, час_от, час_до, вход_x, выход_x,
     # база_провайдера_₽/1M). Множитель применяется только к своей базе.
     tod_windows: tuple[

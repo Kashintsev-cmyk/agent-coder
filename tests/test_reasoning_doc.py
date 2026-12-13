@@ -1,4 +1,4 @@
-"""Страж: docs/REASONING.md соответствует models.py.
+"""Страж: docs/REASONING.md соответствует agent_coder/models/.
 
 Если меняешь наборы уровней/дефолты — перегенерируй docs/REASONING.md
 (команда в шапке файла) и обнови тест.

@@ -135,15 +135,15 @@ effort. Устойчив только бинарный эффект (`none` → 
 
 ## 6. Порядок сверки при добавлении модели
 
-1. Добавить профиль в `agent_coder/llm/profiles.py` (пустой `{}` = sampling
+1. Добавить модель и её профиль в `agent_coder/models/families/<family>.json` (пустой `{}` = sampling
    не отправляется).
-2. Добавить ID в `agent_coder/config.py` (`CURATED_MODEL_IDS`).
+2. Добавить ID в `agent_coder/models/common.json` (`curated_order`).
 3. Прогнать `scripts/reasoning_probe.py --models <id>`.
 4. По результату:
-   - `none` работает → добавить в `REASONING_NONE_MODELS`;
-   - `none` даёт 400 → добавить в `REASONING_NO_NONE_MODELS`;
+   - `none` работает → добавить в `none_verified` (`REASONING_NONE_MODELS`);
+   - `none` даёт 400 → добавить в `no_none` (`REASONING_NO_NONE_MODELS`);
    - какие уровни реально включают reasoning → зафиксировать здесь в §3.
-5. Обновить тесты в `tests/test_models.py` и `tests/test_model_profiles.py`.
+5. Обновить тесты в `tests/test_models.py` и `tests/test_models_golden.py` (при необходимости).
 
 ## 7. Замеры и даты
 
