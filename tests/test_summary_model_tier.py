@@ -18,9 +18,6 @@ def test_deepseek_300k_avoids_luna_x2():
     assert _summary_model_for("deepseek/deepseek-v4.1-flash-1017", 300_000) == (
         "deepseek/deepseek-v4.1-flash-1017"
     )
-    assert _summary_model_for("deepseek/deepseek-v4-pro-0813", 300_000) == (
-        "deepseek/deepseek-v4.1-flash-1017"
-    )
 
 
 def test_small_inputs_keep_cheap_models():

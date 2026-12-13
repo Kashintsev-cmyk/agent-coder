@@ -1,0 +1,52 @@
+{
+  "family": "openai",
+  "reasoning_sets": {
+    "gpt6": ["openai/gpt-6-luna", "openai/gpt-6.2-sol"],
+    "gpt6_no_none": ["openai/gpt-6.2-sol"],
+    "none_verified": ["openai/gpt-6-luna"]
+  },
+  "models": {
+    "openai/gpt-6-luna": {
+      "info": {
+        "name": "OpenAI GPT-6 Luna",
+        "context": 1050000,
+        "reasoning": false,
+        "vision": false,
+        "tools": true,
+        "reasoning_effort": false,
+        "web_search_builtin": false,
+        "verbosity": false,
+        "input_price": 10.76,
+        "output_price": 53.82,
+        "cache_read_price": 1.068484,
+        "tag": "plan fallback (drop-in Haiku)"
+      },
+      "profile": {},
+      "default_reasoning": "low",
+      "default_verbosity": "low",
+      "service_tiers": ["default", "flex"],
+      "mode_fit": ["plan"],
+      "history_token_limit": 250000
+    },
+    "openai/gpt-6.2-sol": {
+      "info": {
+        "name": "GPT-6.2 Sol",
+        "context": 1050000,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "reasoning_effort": true,
+        "web_search_builtin": false,
+        "verbosity": false,
+        "input_price": 215.26,
+        "output_price": 1076.32,
+        "tag": "дефолт"
+      },
+      "profile": {},
+      "default_reasoning": "high",
+      "default_verbosity": "low",
+      "mode_fit": ["plan"],
+      "history_token_limit": 250000
+    }
+  }
+}

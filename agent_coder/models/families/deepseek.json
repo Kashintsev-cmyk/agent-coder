@@ -1,0 +1,31 @@
+{
+  "family": "deepseek",
+  "id_prefix": "deepseek/",
+  "reasoning_levels": ["none", "low", "high", "max"],
+  "reasoning_sets": {
+    "none_verified": ["deepseek/deepseek-v4.1-flash-1017"],
+    "effort_override": ["deepseek/deepseek-v4.1-flash-1017"]
+  },
+  "models": {
+    "deepseek/deepseek-v4.1-flash-1017": {
+      "info": {
+        "name": "DeepSeek V4.1 Flash",
+        "context": 1048576,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "reasoning_effort": true,
+        "web_search_builtin": false,
+        "input_price": 12.05,
+        "output_price": 15.07,
+        "cache_read_price": 0.293833,
+        "tier_threshold": 0,
+        "tag": "chat_bot fast-tier"
+      },
+      "profile": {},
+      "default_reasoning": "low",
+      "mode_fit": ["plan"],
+      "history_token_limit": 400000
+    }
+  }
+}

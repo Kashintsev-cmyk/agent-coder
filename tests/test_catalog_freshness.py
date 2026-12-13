@@ -45,15 +45,11 @@ def test_no_zero_prices() -> None:
 
 
 def test_no_todo_in_catalog() -> None:
-    src = Path("agent_coder/models.py").read_text(encoding="utf-8")
-    lines = src.splitlines()
-    in_fb = False
-    bad: list[int] = []
-    for i, line in enumerate(lines, 1):
-        if "_FALLBACK_CATALOG" in line and "=" in line:
-            in_fb = True
-        elif in_fb and line.startswith("}"):
-            break
-        elif in_fb and "TODO" in line:
-            bad.append(i)
-    assert not bad, f"TODO в проде, строки: {bad}"
+    """В data-файлах реестра не должно оставаться TODO."""
+    root = Path("agent_coder/models")
+    bad: list[str] = []
+    for path in [root / "common.json", *sorted((root / "families").glob("*.json"))]:
+        for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "TODO" in line:
+                bad.append(f"{path}:{i}")
+    assert not bad, f"TODO в данных каталога: {bad}"

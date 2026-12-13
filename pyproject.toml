@@ -64,6 +64,7 @@ include = ["agent_coder*"]
     ".gitignore-base",
 ]
 "agent_coder.rules" = ["*.md"]
+"agent_coder.models" = ["*.json", "families/*.json"]
 
 # mypy входит в CI (шаг "Mypy", только Python 3.12 — второй матричный
 # прогон ничего нового не даёт). handlers/ исключён: union-attr от aiogram

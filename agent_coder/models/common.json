@@ -1,0 +1,61 @@
+{
+  "curated_order": [
+    "deepseek/deepseek-v4.1-flash-1017",
+    "openai/gpt-6.2-sol",
+    "anthropic/claude-fable-5.2",
+    "anthropic/claude-haiku-5.5",
+    "openai/gpt-6-luna",
+    "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-opus-5.5",
+    "google/gemini-4-neon",
+    "google/gemini-4-hydrogen"
+  ],
+  "legacy_ids": [
+    "deepseek/deepseek-v4.1-flash",
+    "qwen/qwen3.7-flash",
+    "z-ai/glm-5.3-flash",
+    "mistralai/mistral-nemo",
+    "openai/gpt-6-luna",
+    "anthropic/claude-haiku-4.5",
+    "anthropic/claude-sonnet-4.6",
+    "anthropic/claude-sonnet-5.5",
+    "deepseek/deepseek-v4-flash",
+    "google/gemini-2.5-flash",
+    "google/gemini-4-argon",
+    "moonshotai/kimi-k2.7-code",
+    "openai/gpt-6.2-sol",
+    "openai/gpt-6-luna-pro",
+    "openai/gpt-6.1-terra-pro",
+    "openai/gpt-6.2-sol-pro",
+    "qwen/qwen3-coder-next",
+    "x-ai/grok-4.20",
+    "z-ai/glm-5.3"
+  ],
+  "reasoning_levels": ["none", "low", "medium", "high", "xhigh", "max"],
+  "default_reasoning": "none",
+  "verbosity_levels": ["low", "medium", "high", "xhigh", "max"],
+  "verbosity_settings_levels": ["low", "medium", "high"],
+  "default_verbosity": "medium",
+  "default_model": "openai/gpt-6.2-sol",
+  "recommended_by_mode": {
+    "plan": "openai/gpt-6.2-sol"
+  },
+  "summary": {
+    "default": "openai/gpt-6-luna",
+    "by_prefix": {
+      "anthropic/": "anthropic/claude-haiku-5.5",
+      "deepseek/": "deepseek/deepseek-v4.1-flash-1017"
+    },
+    "tier_fallback": "deepseek/deepseek-v4.1-flash-1017"
+  },
+  "reasoning_sets": [
+    "adaptive",
+    "no_none",
+    "no_max",
+    "gemini",
+    "gpt6",
+    "gpt6_no_none",
+    "none_verified",
+    "effort_override"
+  ]
+}

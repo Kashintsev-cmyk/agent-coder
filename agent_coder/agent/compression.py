@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_coder import models as _models
 from agent_coder.agent import tool_extract
 from agent_coder.agent.session import content_to_text
 from agent_coder.config import config
@@ -670,23 +671,27 @@ def _summary_model_for(target_model: str, estimated_tokens: int = 0) -> str:
     from agent_coder.model_catalog import catalog
 
     # Env-override: SUMMARY_MODEL=<model_id> — принудительный суммаризатор.
-    # Дефолт — deepseek-flash (tier=0, укладывается в max_tokens, точен в коде).
-    # Qwen3.8-omni-flash — опция: дешевле за токен, но раздувается и обрезается.
+    # Читается напрямую, а не через config.SUMMARY_MODEL: у того есть дефолт,
+    # и он стал бы принудительным, сломав выбор по префиксу ниже.
+    # Дефолты и таблица по префиксам — agent_coder/models/common.json (`summary`).
     forced = os.getenv("SUMMARY_MODEL")
     if forced:
         return forced
 
-    if target_model.startswith("anthropic/"):
-        candidate = "anthropic/claude-haiku-5.5"
-    elif target_model.startswith("deepseek/"):
-        candidate = "deepseek/deepseek-v4.1-flash-1017"
-    else:
-        candidate = "openai/gpt-6-luna"
+    candidate = next(
+        (
+            mid
+            for prefix, mid in _models.SUMMARY_BY_PREFIX.items()
+            if target_model.startswith(prefix)
+        ),
+        _models.SUMMARY_DEFAULT_MODEL,
+    )
+    fallback = _models.SUMMARY_TIER_FALLBACK_MODEL
 
     m = catalog.get(candidate)
     if m and m.tier_threshold and estimated_tokens > m.tier_threshold:
-        # Не платим ×2/×5: deepseek-flash без tier-скачка.
-        return "deepseek/deepseek-v4.1-flash-1017"
+        # Не платим ×2/×5: суммаризатор без tier-скачка.
+        return fallback
     return candidate
 
 

@@ -1,0 +1,45 @@
+{
+  "family": "google",
+  "reasoning_sets": {
+    "gemini": ["google/gemini-4-neon", "google/gemini-4-hydrogen"],
+    "no_none": ["google/gemini-4-neon", "google/gemini-4-hydrogen"]
+  },
+  "models": {
+    "google/gemini-4-neon": {
+      "info": {
+        "name": "Gemini 4 Neon",
+        "context": 1048576,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "reasoning_effort": true,
+        "web_search_builtin": false,
+        "verbosity": false,
+        "input_price": 322.9,
+        "output_price": 1614.48,
+        "tag": "кандидат (тест)"
+      },
+      "profile": {},
+      "default_reasoning": "high",
+      "mode_fit": ["plan"]
+    },
+    "google/gemini-4-hydrogen": {
+      "info": {
+        "name": "Gemini 4 Hydrogen",
+        "context": 1048576,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "reasoning_effort": true,
+        "web_search_builtin": false,
+        "verbosity": false,
+        "input_price": 161.45,
+        "output_price": 807.24,
+        "tag": "кандидат (тест)"
+      },
+      "profile": {},
+      "default_reasoning": "high",
+      "mode_fit": ["plan"]
+    }
+  }
+}

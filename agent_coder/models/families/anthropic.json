@@ -1,0 +1,102 @@
+{
+  "family": "anthropic",
+  "reasoning_sets": {
+    "adaptive": [
+      "anthropic/claude-haiku-5.5",
+      "anthropic/claude-sonnet-5.5",
+      "anthropic/claude-opus-5.5",
+      "anthropic/claude-fable-5.2"
+    ],
+    "no_none": [
+      "anthropic/claude-haiku-5.5",
+      "anthropic/claude-sonnet-5.5",
+      "anthropic/claude-opus-5.5"
+    ],
+    "no_max": ["anthropic/claude-sonnet-5.5"]
+  },
+  "models": {
+    "anthropic/claude-haiku-5.5": {
+      "info": {
+        "name": "Claude Haiku 5.5",
+        "context": 1000000,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "reasoning_effort": true,
+        "web_search_builtin": true,
+        "verbosity": false,
+        "input_price": 10.76,
+        "output_price": 53.82,
+        "cache_read_price": 1.068484,
+        "tier_threshold": 100000,
+        "tier_input_factor": 5.0,
+        "tier_output_factor": 5.0,
+        "tag": "chat_bot fast-tier; summary"
+      },
+      "profile": {},
+      "default_reasoning": "low",
+      "mode_fit": ["plan"],
+      "history_token_limit": 90000
+    },
+    "anthropic/claude-sonnet-5.5": {
+      "info": {
+        "name": "Claude Sonnet 5.5",
+        "context": 1000000,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "reasoning_effort": true,
+        "web_search_builtin": true,
+        "verbosity": true,
+        "input_price": 215.26,
+        "output_price": 1076.32,
+        "cache_read_price": 10.684843,
+        "tier_threshold": 0,
+        "tag": "chat_bot balanced-tier"
+      },
+      "profile": {},
+      "default_reasoning": "high",
+      "mode_fit": ["plan"],
+      "history_token_limit": 250000
+    },
+    "anthropic/claude-opus-5.5": {
+      "info": {
+        "name": "Claude Opus 5.5",
+        "context": 1000000,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "reasoning_effort": true,
+        "web_search_builtin": true,
+        "verbosity": true,
+        "input_price": 430.53,
+        "output_price": 2152.64,
+        "cache_read_price": 21.369686,
+        "tier_threshold": 0,
+        "tag": "chat_bot premium-tier"
+      },
+      "profile": {},
+      "default_reasoning": "high",
+      "mode_fit": ["plan"],
+      "history_token_limit": 250000
+    },
+    "anthropic/claude-fable-5.2": {
+      "info": {
+        "name": "Claude Fable 5.2",
+        "context": 1000000,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "reasoning_effort": true,
+        "web_search_builtin": false,
+        "input_price": 861.05,
+        "output_price": 4305.27,
+        "tag": "флагман"
+      },
+      "profile": {},
+      "default_reasoning": "high",
+      "mode_fit": ["plan"],
+      "history_token_limit": 250000
+    }
+  }
+}

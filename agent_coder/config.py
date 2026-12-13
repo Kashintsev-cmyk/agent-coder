@@ -7,6 +7,7 @@ from typing import ClassVar
 
 from dotenv import load_dotenv
 
+from agent_coder import models as _models
 from agent_coder.models import CURATED_ORDER
 
 # Web adapter settings are consumed directly by agent_coder.web.
@@ -110,29 +111,6 @@ def _parse_model_history_token_limits(raw: str) -> dict[str, int]:
     return limits
 
 
-def _recommended_from_fit(
-    model_ids: list[str],
-    fit: dict[str, list[str]],
-    default: str,
-) -> dict[str, str]:
-    """Вывести RECOMMENDED_MODEL_BY_MODE из MODEL_IDS + MODEL_MODE_FIT.
-
-    Первая в MODEL_IDS (порядок = приоритет), для которой mode ∈ FIT.
-    Fallback — ``default`` (DEFAULT_MODEL_ID).
-
-    Module-level, а не comprehension в теле класса: в class-body
-    генератор не видит class-переменные (Python scoping) —
-    NameError: name 'MODEL_IDS' is not defined.
-    """
-    return {
-        mode: next(
-            (mid for mid in model_ids if mode in fit.get(mid, [])),
-            default,
-        )
-        for mode in ("plan",)
-    }
-
-
 class Config:
     BASE_DIR: Path = BASE_DIR
 
@@ -144,7 +122,7 @@ class Config:
     ROUTERAI_TIMEOUT: float = float(os.getenv("ROUTERAI_TIMEOUT", "300.0"))
 
     # Модели
-    MODEL_MAIN: str = os.getenv("MODEL_MAIN", "openai/gpt-6.2-sol")
+    MODEL_MAIN: str = os.getenv("MODEL_MAIN", _models.DEFAULT_MODEL_ID)
     # Fallback для RECOMMENDED_MODEL_BY_MODE (см. telegram/handlers/project_utils.py).
 
     # Единый список моделей (B1): UI, роутер, дефолты.
@@ -173,7 +151,7 @@ class Config:
     ).strip().lower() in ("1", "true", "yes", "on")
 
     # Модель по умолчанию (должна входить в MODEL_IDS)
-    DEFAULT_MODEL_ID: str = os.getenv("DEFAULT_MODEL_ID", "openai/gpt-6.2-sol")
+    DEFAULT_MODEL_ID: str = os.getenv("DEFAULT_MODEL_ID", _models.DEFAULT_MODEL_ID)
 
     # B1: соответствие «модель → режимы, для которых подходит».
     # Один источник истины для UI-пометок 🎯 и для
@@ -181,35 +159,16 @@ class Config:
     # Пустой список = «универсальная, режим не указан» (разрешено,
     # не блокирует добавление новых моделей).
     # Порядок MODEL_IDS = приоритет авто-выбора (не порядок этого dict).
+    # Значения — из agent_coder/models/families/*.json (SSOT).
     MODEL_MODE_FIT: ClassVar[dict[str, list[str]]] = {
-        # chat_bot fast-tier models. Keep the established mode winners while
-        # exposing the same exact IDs as its runtime selector.
-        "deepseek/deepseek-v4.1-flash-1017": ["plan"],
-        "openai/gpt-6.2-sol": ["plan"],
-        "anthropic/claude-fable-5.2": ["plan"],
-        "anthropic/claude-haiku-5.5": ["plan"],
-        "openai/gpt-6-luna": ["plan"],
-        "anthropic/claude-sonnet-5.5": ["plan"],
-        "anthropic/claude-opus-5.5": ["plan"],
-        "google/gemini-4-neon": ["plan"],
-        "google/gemini-4-hydrogen": ["plan"],
+        mid: list(modes) for mid, modes in _models.MODEL_MODE_FIT.items()
     }
 
-    # Рекомендованная модель по режиму: ПЕРВАЯ в MODEL_IDS, для которой
-    # mode ∈ MODEL_MODE_FIT[mid]. Выводится, а не задаётся руками — чтобы
-    # UI-пометки 🎯 и авто-выбор (router.resolve) не разъезжались.
-    # Fallback — DEFAULT_MODEL_ID, если ни одна модель не подошла (это
-    # поймает validate() ниже, но код не упадёт на импорте).
-    RECOMMENDED_MODEL_BY_MODE: ClassVar[dict[str, str]] = _recommended_from_fit(
-        MODEL_IDS, MODEL_MODE_FIT, DEFAULT_MODEL_ID
+    # Рекомендованная модель по режиму — из agent_coder/models/common.json
+    # (`recommended_by_mode`). Задаётся явно, не выводится из MODEL_MODE_FIT.
+    RECOMMENDED_MODEL_BY_MODE: ClassVar[dict[str, str]] = dict(
+        _models.RECOMMENDED_MODEL_BY_MODE
     )
-
-    # ACT winner (benchmark 6×3, 2026-10-24): haiku-5.5 — best
-    # bootstrap signal (2/6 hard pass, 0 hard fails, fastest).
-    # NOTE: fixture has testpaths bug (benchmark_target.py root
-    # tests not collected) — 4/6 tasks soft-pass unverified.
-    # Re-run after fixture fix; revision possible.
-    RECOMMENDED_MODEL_BY_MODE["plan"] = "openai/gpt-6.2-sol"
 
     # Model catalog (кэш метаданных моделей из RouterAI)
     # TTL дискового кэша каталога моделей, часы (минимум 1)
@@ -238,19 +197,12 @@ class Config:
     MAX_HISTORY_TOKENS: int = _env_int("MAX_HISTORY_TOKENS", "90000")
     # Опциональные per-model пороги: model_id=tokens,model_id=tokens.
     # Пусто — использовать MAX_HISTORY_TOKENS для всех моделей.
+    # Дефолты — history_token_limit в families/*.json; env заменяет их целиком.
+    _mhl_raw: str | None = os.getenv("MODEL_HISTORY_TOKEN_LIMITS")
     MODEL_HISTORY_TOKEN_LIMITS: ClassVar[dict[str, int]] = (
-        _parse_model_history_token_limits(
-            os.getenv(
-                "MODEL_HISTORY_TOKEN_LIMITS",
-                "deepseek/deepseek-v4.1-flash-1017=400000,"
-                "anthropic/claude-haiku-5.5=90000,"
-                "openai/gpt-6-luna=250000,"
-                "openai/gpt-6.2-sol=250000,"
-                "anthropic/claude-sonnet-5.5=250000,"
-                "anthropic/claude-opus-5.5=250000,"
-                "anthropic/claude-fable-5.2=250000",
-            )
-        )
+        _parse_model_history_token_limits(_mhl_raw)
+        if _mhl_raw is not None
+        else dict(_models.MODEL_HISTORY_TOKEN_LIMIT_DEFAULTS)
     )
 
     # Дефолтная температура генерации (0.0–2.0). Для кода — 0.2.
@@ -281,7 +233,7 @@ class Config:
     # ds-flash 8/364 / 0.46₽ — теряет больше половины фактов.
     # qwen 8/364 / 2.82₽ — дорого+плохо. 201K > context limit haiku
     # (~200K) — падает, для >200K fallback на kimi.
-    SUMMARY_MODEL: str = os.getenv("SUMMARY_MODEL", "openai/gpt-6-luna")
+    SUMMARY_MODEL: str = os.getenv("SUMMARY_MODEL", _models.SUMMARY_DEFAULT_MODEL)
 
     # Retention сессий по неактивности (last updated_at): старые данные удаляются
     # фоновой задачей бота раз в сутки + один раз при старте.

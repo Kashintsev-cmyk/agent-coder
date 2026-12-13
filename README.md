@@ -296,7 +296,6 @@ RouterAI и кэшируются на диск.
 | **DeepSeek V4.1 Flash** *(default)* | `deepseek/deepseek-v4.1-flash-1017` | default, recommended для plan | 1 048 576 | 5.288997 / 29.383318 |
 | Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` | доступна через каталог моделей | 1 000 000 | 10.684843 / 53.424215 |
 | GPT-6 Luna | `openai/gpt-6-luna` | summary; может выбираться при подборе модели по контексту | 1 050 000 | 10.684843 / 53.424215 |
-| DeepSeek V4 Pro | `deepseek/deepseek-v4-pro-0813` | plan fallback | 1 048 576 | 19.745590 / 59.236770 |
 | GPT-6.1 Terra | `openai/gpt-6.1-terra` | plan fallback | 1 050 000 | 106.848430 / 534.242150 |
 | Claude Sonnet 5.5 | `anthropic/claude-sonnet-5.5` | premium, manual `/model` | 1 000 000 | 213.696860 / 1068.484300 |
 | GPT-6.1 Sol | `openai/gpt-6.1-sol` | premium, manual `/model` | 1 050 000 | 213.696860 / 1068.484300 |
