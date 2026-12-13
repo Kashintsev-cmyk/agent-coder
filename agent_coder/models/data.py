@@ -37,7 +37,7 @@ _COMMON_KEYS = frozenset(
         "summary",
     }
 )
-_SUMMARY_KEYS = frozenset({"default", "by_prefix", "tier_fallback"})
+_SUMMARY_KEYS = frozenset({"by_model"})
 _FAMILY_KEYS = frozenset(
     {"family", "id_prefix", "reasoning_levels", "reasoning_sets", "models"}
 )
@@ -150,15 +150,21 @@ def _check_refs(common: dict[str, Any], reg: Registry) -> None:
     """
     summary = common["summary"]
     _check_keys("common.json:summary", summary, _SUMMARY_KEYS)
-    refs: dict[str, str] = {
-        "default_model": common["default_model"],
-        "summary.default": summary["default"],
-        "summary.tier_fallback": summary["tier_fallback"],
-    }
+    summary_models = summary["by_model"]
+    if not isinstance(summary_models, dict) or not summary_models:
+        raise ValueError("common.json: summary.by_model должен быть непустым объектом")
+    for source, summarizer in summary_models.items():
+        if source not in reg.catalog or summarizer not in reg.catalog:
+            raise ValueError(
+                f"common.json: summary.by_model[{source!r}]={summarizer!r} нет в каталоге"
+            )
+        if summarizer != source:
+            raise ValueError(
+                f"common.json: summary.by_model[{source!r}] должна суммировать сама себя"
+            )
+    refs: dict[str, str] = {"default_model": common["default_model"]}
     for mode, mid in common["recommended_by_mode"].items():
         refs[f"recommended_by_mode[{mode!r}]"] = mid
-    for prefix, mid in summary["by_prefix"].items():
-        refs[f"summary.by_prefix[{prefix!r}]"] = mid
     for where, mid in refs.items():
         if mid not in reg.catalog:
             raise ValueError(f"common.json: {where}={mid!r} нет в каталоге моделей")
@@ -175,9 +181,7 @@ _check_refs(_COMMON, _REG)
 CURATED_ORDER: tuple[str, ...] = tuple(_COMMON["curated_order"])
 DEFAULT_MODEL_ID: str = _COMMON["default_model"]
 RECOMMENDED_MODEL_BY_MODE: dict[str, str] = dict(_COMMON["recommended_by_mode"])
-SUMMARY_DEFAULT_MODEL: str = _COMMON["summary"]["default"]
-SUMMARY_BY_PREFIX: dict[str, str] = dict(_COMMON["summary"]["by_prefix"])
-SUMMARY_TIER_FALLBACK_MODEL: str = _COMMON["summary"]["tier_fallback"]
+SUMMARY_MODELS: dict[str, str] = dict(_COMMON["summary"]["by_model"])
 MODEL_MODE_FIT: dict[str, list[str]] = _REG.mode_fit
 MODEL_HISTORY_TOKEN_LIMIT_DEFAULTS: dict[str, int] = _REG.history_limits
 LEGACY_IDS: frozenset[str] = frozenset(_COMMON["legacy_ids"])

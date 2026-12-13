@@ -41,12 +41,10 @@
     "plan": "openai/gpt-6.2-sol"
   },
   "summary": {
-    "default": "openai/gpt-6-luna",
-    "by_prefix": {
-      "anthropic/": "anthropic/claude-haiku-5.5",
-      "deepseek/": "deepseek/deepseek-v4.1-flash-1017"
-    },
-    "tier_fallback": "deepseek/deepseek-v4.1-flash-1017"
+    "by_model": {
+      "anthropic/claude-haiku-5.5": "anthropic/claude-haiku-5.5",
+      "openai/gpt-6-luna": "openai/gpt-6-luna"
+    }
   },
   "reasoning_sets": [
     "adaptive",

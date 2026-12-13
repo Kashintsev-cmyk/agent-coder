@@ -11,7 +11,7 @@ from agent_coder.agent.compression import (
 from agent_coder.config import config
 
 
-def _mk_session(model="openai/gpt-5.6-luna"):
+def _mk_session(model="openai/gpt-6-luna"):
     from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
 
@@ -699,7 +699,7 @@ async def test_compression_result_reports_model_threshold(monkeypatch):
     from agent_coder.agent import compression
 
     s = _session_for_compress()
-    s.model = "test/per-model-limit"
+    s.model = "openai/gpt-6-luna"
     monkeypatch.setitem(compression.config.MODEL_HISTORY_TOKEN_LIMITS, s.model, 123456)
 
     comp = await compression.compress(s, _ZeroCostClient(reply="СЖАТО"))

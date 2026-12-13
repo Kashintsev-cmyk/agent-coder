@@ -225,15 +225,10 @@ class Config:
     # моделей), т.е. худший случай ограничен: opus 32768×2136₽/1M ≈ 70₽ вместо
     # 273₽ без лимита.
     MAX_OUTPUT_TOKENS: int = _env_int("MAX_OUTPUT_TOKENS", "32768")
-    # Модель для суммаризации старых сообщений. Должна быть в MODEL_IDS
-    # (или в _FALLBACK_CATALOG). Дешёвая — для вспомогательной задачи.
-    # B9.2g summary-bench 2026-10-22: winner haiku-5.5.
-    # e4045517 (248 msgs, 163K tokens): 25/364 paths, 0.73₽, 1394 tok summary.
-    # vs kimi 21/364 / 6.16₽ (8.4×); glm-flash 20/364 / 1.07₽.
-    # ds-flash 8/364 / 0.46₽ — теряет больше половины фактов.
-    # qwen 8/364 / 2.82₽ — дорого+плохо. 201K > context limit haiku
-    # (~200K) — падает, для >200K fallback на kimi.
-    SUMMARY_MODEL: str = os.getenv("SUMMARY_MODEL", _models.SUMMARY_DEFAULT_MODEL)
+    # Legacy compatibility setting; runtime model routing is defined in common.json.
+    SUMMARY_MODEL: str = os.getenv(
+        "SUMMARY_MODEL", _models.SUMMARY_MODELS["openai/gpt-6-luna"]
+    )
 
     # Retention сессий по неактивности (last updated_at): старые данные удаляются
     # фоновой задачей бота раз в сутки + один раз при старте.
@@ -488,14 +483,14 @@ class Config:
                 else configured
             )
         summary_limit = max(effective_limits, default=cls.MAX_HISTORY_TOKENS)
-        # Суммаризатор обязан влезать в собственный порог сжатия: old-блок
-        # доходит до всего soft_limit, и если context модели меньше — сжатие
-        # падает на 400 context-length уже в рантайме (после старта).
+        # Проверяем только суммаризаторы, реально заданные в common.json.
         from agent_coder.agent.compression import summary_model_problem
+        from agent_coder.models import SUMMARY_MODELS
 
-        problem = summary_model_problem(cls.SUMMARY_MODEL, soft=summary_limit)
-        if problem:
-            errors.append(problem)
+        for summary_model in SUMMARY_MODELS.values():
+            problem = summary_model_problem(summary_model, soft=summary_limit)
+            if problem:
+                errors.append(problem)
 
         if cls.SESSION_RETENTION_DAYS < 1:
             errors.append(

@@ -747,7 +747,12 @@ class AgentLoop:
         # в config для обратной совместимости, но больше не управляют циклом.
         max_iter = config.MAX_ITERATIONS
 
-        soft = compression.soft_limit(self.session)
+        # Сжатие доступно только для моделей, перечисленных в common.json.
+        soft = (
+            compression.soft_limit(self.session)
+            if compression._summary_model_for(self.session.model) is not None
+            else float("inf")
+        )
         # Общий счётчик «сколько раз state реально менялся» (метрика).
         work_state_updates = 0
 

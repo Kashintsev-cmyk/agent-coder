@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 from dataclasses import dataclass
@@ -657,42 +656,9 @@ def _register_success(session_id: str) -> None:
     _fail_until.pop(session_id, None)
 
 
-def _summary_model_for(target_model: str, estimated_tokens: int = 0) -> str:
-    """Выбрать модель для сжатия, не платя tier-множитель за сам summary.
-
-    Индустриальный паттерн: порог сжатия = min(доля окна, pricing cliff).
-    Здесь тот же принцип для суммаризатора: если оценка входа превышает
-    tier_threshold кандидата — берём deepseek-flash (tier_threshold=0,
-    без скачка ×2/×5).
-
-    Claude → Haiku 5.5 (tier 100K), GPT/остальные → Luna (tier 272K).
-    При превышении их tier_threshold — deepseek/deepseek-v4.1-flash-1017.
-    """
-    from agent_coder.model_catalog import catalog
-
-    # Env-override: SUMMARY_MODEL=<model_id> — принудительный суммаризатор.
-    # Читается напрямую, а не через config.SUMMARY_MODEL: у того есть дефолт,
-    # и он стал бы принудительным, сломав выбор по префиксу ниже.
-    # Дефолты и таблица по префиксам — agent_coder/models/common.json (`summary`).
-    forced = os.getenv("SUMMARY_MODEL")
-    if forced:
-        return forced
-
-    candidate = next(
-        (
-            mid
-            for prefix, mid in _models.SUMMARY_BY_PREFIX.items()
-            if target_model.startswith(prefix)
-        ),
-        _models.SUMMARY_DEFAULT_MODEL,
-    )
-    fallback = _models.SUMMARY_TIER_FALLBACK_MODEL
-
-    m = catalog.get(candidate)
-    if m and m.tier_threshold and estimated_tokens > m.tier_threshold:
-        # Не платим ×2/×5: суммаризатор без tier-скачка.
-        return fallback
-    return candidate
+def _summary_model_for(target_model: str) -> str | None:
+    """Суммаризировать только Haiku и Luna — каждая модель сама себя."""
+    return _models.SUMMARY_MODELS.get(target_model)
 
 
 async def compress(session, client) -> CompressionResult | None:
@@ -701,6 +667,8 @@ async def compress(session, client) -> CompressionResult | None:
     Возвращает CompressionResult при успехе (для лога в UI) или None,
     если сжатие не выполнялось/не удалось.
     """
+    if _summary_model_for(session.model) is None:
+        return None
     if _cooldown_active(session.id):
         return None
 
@@ -787,18 +755,15 @@ async def compress(session, client) -> CompressionResult | None:
     ptl_retries = _PTL_MAX_RETRIES
     while True:
         try:
-            summary_input = estimate_tokens(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user_content},
-                ]
-            )
+            summary_model = _summary_model_for(session.model)
+            if summary_model is None:
+                return None
             resp = await client.chat(
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": user_content},
                 ],
-                model=_summary_model_for(session.model, summary_input),
+                model=summary_model,
                 reasoning_effort="none",
                 temperature=0.0,
                 session_id=session.id,
@@ -889,8 +854,11 @@ async def compress(session, client) -> CompressionResult | None:
         )
     summary_cost = getattr(resp.usage, "cost", 0.0) or 0.0
     if summary_cost <= 0:
+        summary_model = _summary_model_for(session.model)
+        if summary_model is None:
+            return None
         summary_cost = model_price(
-            _summary_model_for(session.model),
+            summary_model,
             summary_input_tokens,
             output_tokens=estimate_tokens([{"role": "assistant", "content": text}]),
             cache_read_tokens=getattr(resp.usage, "cache_read_tokens", 0) or 0,

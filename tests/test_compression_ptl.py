@@ -109,7 +109,7 @@ class _FakeResponse:
 
 
 def _mk_session() -> Session:
-    s = Session.new(workspace="/tmp", model="openai/gpt-5.6-luna", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.ACT)
     s.messages = [{"role": "system", "content": "S"}]
     # 14 раундов user/assistant — стабильная old-часть.
     for i in range(14):

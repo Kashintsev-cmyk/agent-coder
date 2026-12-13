@@ -439,8 +439,9 @@ def test_summary_cost_at_soft_limit_stays_in_cheap_tier(model):
     assert soft < TIER_THRESHOLD_TOKENS, (
         f"MAX_HISTORY_TOKENS={soft} уже за порогом тира {TIER_THRESHOLD_TOKENS}"
     )
-    summary_entry = model_price(config.SUMMARY_MODEL, soft)
-    summary_tier = model_price(config.SUMMARY_MODEL, TIER_THRESHOLD_TOKENS + 1)
+    summary_model = "anthropic/claude-haiku-5.5"
+    summary_entry = model_price(summary_model, soft)
+    summary_tier = model_price(summary_model, TIER_THRESHOLD_TOKENS + 1)
     assert summary_entry < summary_tier
 
 

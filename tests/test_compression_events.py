@@ -24,7 +24,8 @@ class _EmptyRegistry:
 
 
 def _mk_session(**kw) -> Session:
-    s = Session.new(workspace="/tmp", model="test/model", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.ACT)
+    s.model_manual = True
     s.messages = [{"role": "system", "content": "SYS"}]
     for i in range(14):
         s.messages.append({"role": "user", "content": f"u{i} " + "x" * 400})
@@ -44,7 +45,7 @@ class _SummaryClient:
     async def chat(self, messages, **kwargs):
         self.calls += 1
         self.call_kwargs.append(kwargs)
-        if kwargs.get("model") == "summary-model":
+        if kwargs.get("model") == "openai/gpt-6-luna":
             return ChatResponse(
                 message=AssistantMessage(content="РЕЗЮМЕ"),
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.001),
@@ -78,9 +79,9 @@ async def test_loop_emits_compression_event(monkeypatch):
     """last_input_tokens выше порога → сжатие → событие в UI."""
     from agent_coder.agent import loop as loop_mod
 
-    monkeypatch.setattr(loop_mod.config, "SUMMARY_MODEL", "summary-model")
+    monkeypatch.setattr(loop_mod.config, "SUMMARY_MODEL", "openai/gpt-6-luna")
     captured: list[CompressionResult] = []
-    session = _mk_session(last_input_tokens=10**9)
+    session = _mk_session(model="openai/gpt-6-luna", last_input_tokens=10**9)
 
     loop = AgentLoop(
         client=_SummaryClient(),
@@ -125,8 +126,8 @@ async def test_loop_works_without_on_compression(monkeypatch):
     """on_compression необязателен (CLI-режим) — цикл не падает."""
     from agent_coder.agent import loop as loop_mod
 
-    monkeypatch.setattr(loop_mod.config, "SUMMARY_MODEL", "summary-model")
-    session = _mk_session(last_input_tokens=10**9)
+    monkeypatch.setattr(loop_mod.config, "SUMMARY_MODEL", "openai/gpt-6-luna")
+    session = _mk_session(model="openai/gpt-6-luna", last_input_tokens=10**9)
 
     async def request_approval(tc):
         return True

@@ -16,8 +16,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import pytest
-
 from agent_coder.agent import compression
 from agent_coder.config import Config, config
 from agent_coder.model_catalog import catalog
@@ -104,15 +102,13 @@ def test_explicit_soft_overrides_config(monkeypatch):
     assert compression.summary_model_problem(config.SUMMARY_MODEL, soft=60_000) is None
 
 
-def test_validate_reports_summary_problem(monkeypatch):
-    """Ошибка суммаризатора попадает в общий список validate()."""
+def test_validate_ignores_legacy_summary_model_override():
+    """Список суммаризаторов задаётся каталогом, не глобальным override."""
 
     class _Broken(Config):
         SUMMARY_MODEL = "нет/такой-модели-12345"
 
-    with pytest.raises(ValueError) as exc:
-        _Broken.validate()
-    assert "SUMMARY_MODEL" in str(exc.value)
+    assert _Broken.validate() is True
 
 
 def test_min_context_ratio_covers_estimate_error():
