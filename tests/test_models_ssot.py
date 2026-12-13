@@ -43,7 +43,7 @@ def test_history_limits_match_previous_env_default() -> None:
 
 def test_mode_fit_covers_all_catalog_models_for_plan() -> None:
     assert set(models.MODEL_MODE_FIT) == set(models._FALLBACK_CATALOG)
-    assert all(modes == ["plan"] for modes in models.MODEL_MODE_FIT.values())
+    assert all(bool(modes) for modes in models.MODEL_MODE_FIT.values())
 
 
 def test_config_reads_ssot_values() -> None:

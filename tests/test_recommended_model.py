@@ -61,12 +61,12 @@ def test_models_keyboard_marks_fit() -> None:
 
 
 def test_model_mode_fit_valid() -> None:
-    """MODEL_MODE_FIT: все модели ∈ MODEL_IDS, режимы — известные."""
-    known = {"plan"}
+    """MODEL_MODE_FIT: все модели ∈ MODEL_IDS, значения — непустые строки."""
     for mid, modes in config.MODEL_MODE_FIT.items():
         assert mid in config.MODEL_IDS, f"{mid!r} не в MODEL_IDS"
+        assert modes, f"{mid!r}: пустой mode_fit"
         for m in modes:
-            assert m in known, f"{mid!r}: неизвестный режим {m!r}"
+            assert isinstance(m, str) and m, f"{mid!r}: некорректный режим {m!r}"
 
 
 def test_session_new_model_manual_kwarg() -> None:

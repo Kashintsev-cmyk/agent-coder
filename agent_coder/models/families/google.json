@@ -9,67 +9,79 @@
       "info": {
         "name": "Gemini 4 Neon",
         "context": 1048576,
+        "max_output": 65536,
         "reasoning": true,
         "vision": true,
         "tools": true,
         "reasoning_effort": true,
-        "web_search_builtin": false,
+        "reasoning_levels": ["low", "medium", "high", "xhigh"],
+        "web_search_builtin": true,
         "verbosity": false,
         "input_price": 322.9,
         "output_price": 1614.48,
+        "cache_read_price": 16.0,
+        "cache_write_price": 8.0,
         "tier_threshold": 0,
         "supported_parameters": [
           "include_reasoning",
           "max_tokens",
+          "parallel_tool_calls",
           "reasoning",
           "reasoning_effort",
           "response_format",
           "seed",
           "stop",
           "structured_outputs",
-          "temperature",
           "tool_choice",
-          "tools",
-          "top_p"
+          "tools"
         ],
         "tag": "кандидат (тест)"
       },
-      "profile": {},
+      "profile": {
+        "max_tokens": 65536,
+        "include_reasoning": true
+      },
       "default_reasoning": "high",
-      "mode_fit": ["plan"]
+      "mode_fit": ["plan", "code", "debug", "review"]
     },
     "google/gemini-4-hydrogen": {
       "info": {
         "name": "Gemini 4 Hydrogen",
         "context": 1048576,
+        "max_output": 65536,
         "reasoning": true,
         "vision": true,
         "tools": true,
         "reasoning_effort": true,
-        "web_search_builtin": false,
+        "reasoning_levels": ["low", "medium", "high", "xhigh"],
+        "web_search_builtin": true,
         "verbosity": false,
         "input_price": 161.45,
         "output_price": 807.24,
+        "cache_read_price": 8.0,
+        "cache_write_price": 9.0,
         "tier_threshold": 0,
         "supported_parameters": [
           "include_reasoning",
           "max_tokens",
+          "parallel_tool_calls",
           "reasoning",
           "reasoning_effort",
           "response_format",
           "seed",
           "stop",
           "structured_outputs",
-          "temperature",
           "tool_choice",
-          "tools",
-          "top_p"
+          "tools"
         ],
         "tag": "кандидат (тест)"
       },
-      "profile": {},
-      "default_reasoning": "high",
-      "mode_fit": ["plan"]
+      "profile": {
+        "max_tokens": 49152,
+        "include_reasoning": true
+      },
+      "default_reasoning": "medium",
+      "mode_fit": ["code", "subagent", "fast"]
     }
   }
 }

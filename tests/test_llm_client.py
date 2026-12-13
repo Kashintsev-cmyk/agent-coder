@@ -536,9 +536,7 @@ def test_cache_anchor_is_idempotent():
 
 
 def test_reasoning_none_claude_maps_to_low():
-    kw = _build_request_kwargs(
-        "anthropic/claude-haiku-5.5", [], reasoning_effort="none"
-    )
+    kw = _build_request_kwargs("anthropic/claude-opus-5.5", [], reasoning_effort="none")
     assert kw["extra_body"]["reasoning"]["effort"] == "low"
 
 

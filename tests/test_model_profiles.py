@@ -72,9 +72,9 @@ class TestHaiku5_5:
         assert kwargs["extra_body"]["reasoning"]["effort"] == "medium"
 
     def test_none_maps_to_low_for_claude(self) -> None:
-        # Claude 5.5 не принимает "none" (400) — минимальный уровень low.
+        # Claude Opus 5.5 не принимает "none" (400) — минимальный уровень low.
         kwargs = _build_request_kwargs(
-            "anthropic/claude-haiku-5.5", MSG, reasoning_effort="none"
+            "anthropic/claude-opus-5.5", MSG, reasoning_effort="none"
         )
         assert kwargs["extra_body"]["reasoning"]["effort"] == "low"
 

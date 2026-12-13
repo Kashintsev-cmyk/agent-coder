@@ -50,6 +50,7 @@ _ENTRY_KEYS = frozenset(
         "service_tiers",
         "mode_fit",
         "history_token_limit",
+        "history_token_limit_scope",
     }
 )
 _INFO_FIELDS = frozenset(f.name for f in fields(ModelInfo)) - {"id"}
@@ -206,6 +207,16 @@ REASONING_NO_NONE_MODELS: frozenset[str] = _REG.reasoning_sets["no_none"]
 SONNET_NO_MAX_MODELS: frozenset[str] = _REG.reasoning_sets["no_max"]
 REASONING_NONE_MODELS: frozenset[str] = _REG.reasoning_sets["none_verified"]
 _REASONING_EFFORT_OVERRIDES: frozenset[str] = _REG.reasoning_sets["effort_override"]
+OFF_VIA_BETWEEN_TOOLS_MODELS: frozenset[str] = _REG.reasoning_sets[
+    "off_via_between_tools"
+]
+OFF_ONLY_WITH_EFFORT_UP_TO_HIGH_MODELS: frozenset[str] = _REG.reasoning_sets[
+    "off_only_with_effort_up_to_high"
+]
+NO_FORCED_TOOL_CHOICE_MODELS: frozenset[str] = _REG.reasoning_sets[
+    "no_forced_tool_choice"
+]
+NO_SAMPLING_PARAMS_MODELS: frozenset[str] = _REG.reasoning_sets["no_sampling_params"]
 
 
 def get_profile(model_id: str) -> dict[str, Any] | None:

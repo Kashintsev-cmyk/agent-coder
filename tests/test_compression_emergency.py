@@ -28,6 +28,7 @@ def _fixed_history_cap(monkeypatch):
     ломается. Фиксируем cap, чтобы файл не зависел от окружения.
     """
     monkeypatch.setattr("agent_coder.config.config.MAX_HISTORY_TOKENS", 60000)
+    monkeypatch.setattr("agent_coder.config.config.MODEL_HISTORY_TOKEN_LIMITS", {})
 
 
 class _FakeMessage:
@@ -55,7 +56,7 @@ class _FakeClient:
 
 
 def _mk_session() -> Session:
-    return Session.new(workspace="/tmp", model="openai/gpt-5.6-luna", mode=Mode.ACT)
+    return Session.new(workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.ACT)
 
 
 @pytest.mark.asyncio

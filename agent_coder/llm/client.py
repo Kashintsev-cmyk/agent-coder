@@ -176,18 +176,26 @@ def _build_request_kwargs(
     if tools:
         kwargs["tools"] = tools
     if tool_choice:
-        kwargs["tool_choice"] = tool_choice
+        from agent_coder.models import NO_FORCED_TOOL_CHOICE_MODELS
+
+        if tool_choice in ("required", "any") and model in NO_FORCED_TOOL_CHOICE_MODELS:
+            kwargs["tool_choice"] = "auto"
+        else:
+            kwargs["tool_choice"] = tool_choice
 
     profile = get_profile(model)
     if profile is not None:
         # Модель в реестре: sampling-параметры — только из профиля.
         # top_k — не параметр OpenAI SDK (TypeError: unexpected keyword),
         # но RouterAI принимает его через extra_body (probe 2026-11-04).
-        for key in ("temperature", "top_p"):
-            if key in profile:
-                kwargs[key] = profile[key]
-        if "top_k" in profile:
-            kwargs.setdefault("extra_body", {})["top_k"] = profile["top_k"]
+        from agent_coder.models import NO_SAMPLING_PARAMS_MODELS
+
+        if model not in NO_SAMPLING_PARAMS_MODELS:
+            for key in ("temperature", "top_p"):
+                if key in profile:
+                    kwargs[key] = profile[key]
+            if "top_k" in profile:
+                kwargs.setdefault("extra_body", {})["top_k"] = profile["top_k"]
     elif temperature is not None:
         # Модель вне реестра: legacy-поведение.
         kwargs["temperature"] = temperature
@@ -261,6 +269,10 @@ def _build_request_kwargs(
         except Exception:  # pragma: no cover — catalog should be importable
             info = None
         endpoint_limit = getattr(info, "max_completion_tokens", 0)
+        if not (isinstance(endpoint_limit, int) and endpoint_limit > 0):
+            endpoint_limit = getattr(info, "max_output", 0) or getattr(
+                info, "max_output_tokens", 0
+            )
         if isinstance(endpoint_limit, int) and endpoint_limit > 0:
             limit = min(limit, endpoint_limit)
         kwargs["max_tokens"] = limit

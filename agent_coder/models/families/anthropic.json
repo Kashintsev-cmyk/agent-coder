@@ -8,29 +8,68 @@
       "anthropic/claude-fable-5.2"
     ],
     "no_none": [
+      "anthropic/claude-sonnet-5.5",
+      "anthropic/claude-opus-5.5",
+      "anthropic/claude-fable-5.2"
+    ],
+    "no_max": [],
+    "off_via_between_tools": ["anthropic/claude-sonnet-5.5"],
+    "off_only_with_effort_up_to_high": [
+      "anthropic/claude-haiku-5.5",
+      "anthropic/claude-sonnet-5.5"
+    ],
+    "no_forced_tool_choice": ["anthropic/claude-fable-5.2"],
+    "no_sampling_params": [
       "anthropic/claude-haiku-5.5",
       "anthropic/claude-sonnet-5.5",
-      "anthropic/claude-opus-5.5"
-    ],
-    "no_max": ["anthropic/claude-sonnet-5.5"]
+      "anthropic/claude-opus-5.5",
+      "anthropic/claude-fable-5.2"
+    ]
   },
   "models": {
     "anthropic/claude-haiku-5.5": {
       "info": {
         "name": "Claude Haiku 5.5",
         "context": 1000000,
+        "max_output": 128000,
         "reasoning": true,
         "vision": true,
         "tools": true,
         "reasoning_effort": true,
+        "effort_levels": ["low", "medium", "high", "xhigh", "max"],
+        "native_default_effort": "medium",
+        "thinking": {
+          "mode": "adaptive",
+          "can_disable": true,
+          "off_value": "disabled",
+          "off_max_effort": "high"
+        },
         "web_search_builtin": true,
-        "verbosity": false,
+        "verbosity": true,
+        "verbosity_maps_to": "output_config.effort",
+        "tool_choice_forced": null,
+        "cache_min_tokens": 512,
         "input_price": 10.76,
         "output_price": 53.82,
         "cache_read_price": 1.068484,
         "tier_threshold": 100000,
         "tier_input_factor": 5.0,
         "tier_output_factor": 5.0,
+        "tier_cache_read_factor": 5.0,
+        "price_usd_per_mtok": {
+          "input": 0.10,
+          "output": 0.50,
+          "cache_write_5m": 0.125,
+          "cache_write_1h": 0.20,
+          "cache_read": 0.01,
+          "above_threshold": {
+            "input": 0.50,
+            "output": 2.50,
+            "cache_write_5m": 0.625,
+            "cache_write_1h": 1.00,
+            "cache_read": 0.05
+          }
+        },
         "supported_parameters": [
           "include_reasoning",
           "max_completion_tokens",
@@ -55,16 +94,35 @@
       "info": {
         "name": "Claude Sonnet 5.5",
         "context": 1000000,
+        "max_output": 128000,
         "reasoning": true,
         "vision": true,
         "tools": true,
         "reasoning_effort": true,
+        "effort_levels": ["low", "medium", "high", "xhigh", "max"],
+        "native_default_effort": "high",
+        "thinking": {
+          "mode": "adaptive",
+          "can_disable": false,
+          "off_value": "between_tools",
+          "off_max_effort": "high"
+        },
         "web_search_builtin": true,
         "verbosity": true,
+        "verbosity_maps_to": "output_config.effort",
+        "tool_choice_forced": null,
+        "cache_min_tokens": 512,
         "input_price": 215.26,
         "output_price": 1076.32,
         "cache_read_price": 10.684843,
         "tier_threshold": 0,
+        "price_usd_per_mtok": {
+          "input": 2.0,
+          "output": 10.0,
+          "cache_write_5m": 2.5,
+          "cache_write_1h": 4.0,
+          "cache_read": 0.10
+        },
         "supported_parameters": [
           "include_reasoning",
           "max_completion_tokens",
@@ -89,16 +147,35 @@
       "info": {
         "name": "Claude Opus 5.5",
         "context": 1000000,
+        "max_output": 128000,
         "reasoning": true,
         "vision": true,
         "tools": true,
         "reasoning_effort": true,
+        "effort_levels": ["low", "medium", "high", "xhigh", "max"],
+        "native_default_effort": "medium",
+        "thinking": {
+          "mode": "adaptive",
+          "can_disable": false,
+          "off_value": null,
+          "off_max_effort": null
+        },
         "web_search_builtin": true,
         "verbosity": true,
+        "verbosity_maps_to": "output_config.effort",
+        "tool_choice_forced": null,
+        "cache_min_tokens": 512,
         "input_price": 430.53,
         "output_price": 2152.64,
         "cache_read_price": 21.369686,
         "tier_threshold": 0,
+        "price_usd_per_mtok": {
+          "input": 4.0,
+          "output": 20.0,
+          "cache_write_5m": 5.0,
+          "cache_write_1h": 8.0,
+          "cache_read": 0.20
+        },
         "supported_parameters": [
           "include_reasoning",
           "max_completion_tokens",
@@ -123,14 +200,35 @@
       "info": {
         "name": "Claude Fable 5.2",
         "context": 1000000,
+        "max_output": 128000,
         "reasoning": true,
         "vision": true,
         "tools": true,
         "reasoning_effort": true,
+        "effort_levels": ["low", "medium", "high", "xhigh", "max"],
+        "native_default_effort": "high",
+        "thinking": {
+          "mode": "adaptive",
+          "can_disable": false,
+          "off_value": null,
+          "off_max_effort": null
+        },
         "web_search_builtin": false,
+        "verbosity": true,
+        "verbosity_maps_to": "output_config.effort",
+        "tool_choice_forced": false,
+        "data_retention": "30d_required_no_legacy_zdr",
         "input_price": 861.05,
         "output_price": 4305.27,
+        "cache_read_price": 21.369686,
         "tier_threshold": 0,
+        "price_usd_per_mtok": {
+          "input": 8.0,
+          "output": 40.0,
+          "cache_write_5m": 10.0,
+          "cache_write_1h": 16.0,
+          "cache_read": 0.20
+        },
         "supported_parameters": [
           "include_reasoning",
           "max_completion_tokens",

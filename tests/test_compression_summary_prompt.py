@@ -39,7 +39,7 @@ def _long_session(n: int = 12) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4().hex,
         messages=msgs,
-        model="test/model",
+        model="openai/gpt-6-luna",
         total_usage=None,
         summary_count=0,
         last_input_tokens=0,

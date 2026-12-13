@@ -54,6 +54,10 @@
     "gpt6",
     "gpt6_no_none",
     "none_verified",
-    "effort_override"
+    "effort_override",
+    "off_via_between_tools",
+    "off_only_with_effort_up_to_high",
+    "no_forced_tool_choice",
+    "no_sampling_params"
   ]
 }

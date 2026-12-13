@@ -25,6 +25,7 @@ from agent_coder.models.data import (
     VERBOSITY_LEVELS,
     VERBOSITY_SETTINGS_LEVELS,
 )
+from agent_coder.models.lookup import find_model
 
 __all__ = [
     "DEFAULT_REASONING",
@@ -93,6 +94,10 @@ def reasoning_levels_for(model_id: str, supports_effort: bool) -> list[str]:
     Модели из REASONING_NO_NONE_MODELS получают список без "none":
     отправить им "none" нельзя (400), «выключено» = не отправлять параметр.
     """
+    # 1. Явные reasoning_levels из info модели (SSOT из families/*.json).
+    info = find_model(model_id)
+    if info is not None and info.reasoning_levels:
+        return list(info.reasoning_levels)
     for prefix, levels in FAMILY_REASONING_LEVELS.items():
         if model_id.startswith(prefix):
             return list(levels)

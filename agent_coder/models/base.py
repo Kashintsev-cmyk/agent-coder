@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger("agent_coder.models")
 
@@ -54,8 +55,22 @@ class ModelInfo:
     endpoint_context_length: int = 0
     max_completion_tokens: int = 0
     max_prompt_tokens: int = 0
+    max_output: int = 0
+    max_output_tokens: int = 0
     # Поддерживаемые параметры API RouterAI (из /v1/models).
     supported_parameters: tuple[str, ...] = ()
+    effort_levels: tuple[str, ...] = ()
+    reasoning_levels: tuple[str, ...] = ()
+    native_default_effort: str = ""
+    thinking: dict[str, Any] = field(default_factory=dict)
+    verbosity_maps_to: str = ""
+    tool_choice_forced: bool | None = None
+    cache_min_tokens: int = 0
+    tier_cache_read_factor: float = 1.0
+    price_usd_per_mtok: dict[str, Any] = field(default_factory=dict)
+    price_currency: str = ""
+    price_unit: str = ""
+    data_retention: str = ""
     # Тариф «время суток»: (дни_utc | None, час_от, час_до, вход_x, выход_x,
     # база_провайдера_₽/1M). Множитель применяется только к своей базе.
     tod_windows: tuple[

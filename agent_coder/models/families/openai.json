@@ -1,17 +1,24 @@
 {
   "family": "openai",
   "reasoning_sets": {
-    "gpt6": ["openai/gpt-6-luna", "openai/gpt-6.2-sol"],
-    "gpt6_no_none": ["openai/gpt-6.2-sol"],
-    "none_verified": ["openai/gpt-6-luna"]
+    "gpt6": [
+      "openai/gpt-6-luna",
+      "openai/gpt-6.2-sol"
+    ],
+    "gpt6_no_none": [
+      "openai/gpt-6.2-sol"
+    ],
+    "none_verified": [
+      "openai/gpt-6-luna"
+    ]
   },
   "models": {
     "openai/gpt-6-luna": {
       "info": {
         "name": "OpenAI GPT-6 Luna",
         "context": 1050000,
-        "reasoning": false,
-        "vision": false,
+        "reasoning": true,
+        "vision": true,
         "tools": true,
         "reasoning_effort": false,
         "web_search_builtin": false,
@@ -24,25 +31,31 @@
         "tier_output_factor": 1.5,
         "supported_parameters": [
           "include_reasoning",
-          "max_completion_tokens",
           "max_tokens",
-          "reasoning",
-          "reasoning_effort",
           "response_format",
-          "seed",
           "structured_outputs",
+          "seed",
           "tool_choice",
           "tools",
-          "verbosity"
+          "reasoning"
         ],
-        "tag": "plan fallback (drop-in Haiku)"
+        "tag": "plan fallback (drop-in Haiku)",
+        "max_output_tokens": 128000,
+        "price_currency": "RUB",
+        "price_unit": "per_1m_tokens"
       },
       "profile": {},
       "default_reasoning": "low",
       "default_verbosity": "low",
-      "service_tiers": ["default", "flex"],
-      "mode_fit": ["plan"],
-      "history_token_limit": 250000
+      "service_tiers": [
+        "default",
+        "flex"
+      ],
+      "mode_fit": [
+        "plan"
+      ],
+      "history_token_limit": 250000,
+      "history_token_limit_scope": "agent_history_policy_not_model_context_limit"
     },
     "openai/gpt-6.2-sol": {
       "info": {
@@ -61,24 +74,27 @@
         "tier_output_factor": 1.5,
         "supported_parameters": [
           "include_reasoning",
-          "max_completion_tokens",
           "max_tokens",
-          "reasoning",
-          "reasoning_effort",
           "response_format",
-          "seed",
           "structured_outputs",
+          "seed",
           "tool_choice",
           "tools",
-          "verbosity"
+          "reasoning"
         ],
-        "tag": "дефолт"
+        "tag": "дефолт",
+        "max_output_tokens": 128000,
+        "price_currency": "RUB",
+        "price_unit": "per_1m_tokens"
       },
       "profile": {},
-      "default_reasoning": "high",
+      "default_reasoning": "medium",
       "default_verbosity": "low",
-      "mode_fit": ["plan"],
-      "history_token_limit": 250000
+      "mode_fit": [
+        "plan"
+      ],
+      "history_token_limit": 250000,
+      "history_token_limit_scope": "agent_history_policy_not_model_context_limit"
     }
   }
 }

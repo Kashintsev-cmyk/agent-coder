@@ -47,7 +47,7 @@ class _FakeClient:
 
 
 def _mk_session() -> Session:
-    s = Session.new(workspace="/tmp", model="openai/gpt-5.6-luna", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.ACT)
     s.messages = [{"role": "system", "content": "SYSTEM"}]
     for i in range(14):
         s.messages.append({"role": "user", "content": f"задача {i}"})

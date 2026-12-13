@@ -99,9 +99,9 @@ class TestReasoningMigration:
     def test_new_deepseek_flash_session_defaults_to_high_and_roundtrips(self):
         model = "deepseek/deepseek-v4.1-flash-1017"
         session = Session.new(workspace="/tmp", model=model, mode=Mode.PLAN)
-        assert session.reasoning_effort == "low"
+        assert session.reasoning_effort == "high"
         restored = Session.from_dict(session.to_dict())
-        assert restored.reasoning_effort == "low"
+        assert restored.reasoning_effort == "high"
         assert "deepseek_thinking" not in restored.to_dict()
 
     def test_legacy_deepseek_thinking_values_migrate(self):
@@ -439,7 +439,7 @@ class TestProjectField:
 class TestModelAndSettingsCoreMethods:
     def test_new_session_gets_model_reasoning_and_verbosity_defaults(self):
         sol = Session.new(workspace="/tmp", model="openai/gpt-6.2-sol", mode=Mode.PLAN)
-        assert sol.reasoning_effort == "high"
+        assert sol.reasoning_effort == "medium"
         assert sol.verbosity == "low"
 
         sonnet = Session.new(

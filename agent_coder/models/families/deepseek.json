@@ -47,8 +47,11 @@
         ],
         "tag": "chat_bot fast-tier"
       },
-      "profile": {},
-      "default_reasoning": "low",
+      "profile": {
+        "max_tokens": 49152,
+        "include_reasoning": true
+      },
+      "default_reasoning": "high",
       "mode_fit": ["plan"],
       "history_token_limit": 400000
     }

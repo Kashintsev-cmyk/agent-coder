@@ -657,8 +657,8 @@ def _register_success(session_id: str) -> None:
 
 
 def _summary_model_for(target_model: str) -> str | None:
-    """Суммаризировать только Haiku и Luna — каждая модель сама себя."""
-    return _models.SUMMARY_MODELS.get(target_model)
+    """Модель суммаризации: из SUMMARY_MODELS или fallback на саму модель."""
+    return _models.SUMMARY_MODELS.get(target_model) or target_model
 
 
 async def compress(session, client) -> CompressionResult | None:
@@ -840,6 +840,7 @@ async def compress(session, client) -> CompressionResult | None:
         ]
     )
     if summary_input_tokens > TIER_THRESHOLD_TOKENS:
+        summary_model_for_log = _summary_model_for(session.model) or session.model
         logger.warning(
             "compress: вход суммаризатора ~%d токенов > %d — long-context тир "
             "(×%.0f к ставке), сжатие стоит ~%.2f₽",
@@ -847,7 +848,7 @@ async def compress(session, client) -> CompressionResult | None:
             TIER_THRESHOLD_TOKENS,
             TIER_FACTOR,
             model_price(
-                _summary_model_for(session.model),
+                summary_model_for_log,
                 summary_input_tokens,
                 provider=getattr(resp, "provider", "") or "",
             ),

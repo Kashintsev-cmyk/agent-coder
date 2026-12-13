@@ -281,9 +281,9 @@ def test_recommended_reasoning_defaults_for_seven_models():
         "anthropic/claude-opus-5.5": "high",
         "anthropic/claude-sonnet-5.5": "high",
         "anthropic/claude-haiku-5.5": "low",
-        "openai/gpt-6.2-sol": "high",
+        "openai/gpt-6.2-sol": "medium",
         "openai/gpt-6-luna": "low",
-        "deepseek/deepseek-v4.1-flash-1017": "low",
+        "deepseek/deepseek-v4.1-flash-1017": "high",
     }
     assert {model: default_reasoning_for(model) for model in expected} == expected
 

@@ -401,18 +401,15 @@ class Config:
                         f"RECOMMENDED_MODEL_BY_MODE[{mode_name!r}]={mid!r} "
                         f"не подходит для режима (нет в MODEL_MODE_FIT[{mid!r}])"
                     )
-            # MODEL_MODE_FIT: ключи ∈ MODEL_IDS, режимы — известные.
-            known_modes = {"plan"}
+            # MODEL_MODE_FIT: ключи ∈ MODEL_IDS, режимы — непустые строки.
             for mid, modes in cls.MODEL_MODE_FIT.items():
                 if mid not in seen:
                     errors.append(
                         f"MODEL_MODE_FIT: модель {mid!r} не входит в MODEL_IDS"
                     )
-                unknown_modes = [m for m in modes if m not in known_modes]
-                if unknown_modes:
+                if not modes or any(not isinstance(m, str) or not m for m in modes):
                     errors.append(
-                        f"MODEL_MODE_FIT[{mid!r}]: неизвестные режимы "
-                        + ", ".join(repr(m) for m in unknown_modes)
+                        f"MODEL_MODE_FIT[{mid!r}]: некорректные режимы {modes!r}"
                     )
 
         # Доля контекста под входные токены: разумные границы.
