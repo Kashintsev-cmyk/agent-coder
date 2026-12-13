@@ -196,6 +196,13 @@ def _build_request_kwargs(
                     kwargs[key] = profile[key]
             if "top_k" in profile:
                 kwargs.setdefault("extra_body", {})["top_k"] = profile["top_k"]
+
+        # Пиннинг провайдера (RouterAI extension). `provider` — top-level
+        # в JSON-теле, но openai-python не знает такого kwarg, поэтому
+        # отправляем через extra_body. setdefault — чтобы не затереть
+        # уже положенные туда top_k / reasoning.
+        if "provider" in profile:
+            kwargs.setdefault("extra_body", {})["provider"] = profile["provider"]
     elif temperature is not None:
         # Модель вне реестра: legacy-поведение.
         kwargs["temperature"] = temperature

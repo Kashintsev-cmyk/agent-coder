@@ -51,8 +51,10 @@ class TestRegistry:
 class TestHaiku5_5:
     """Claude 4.7+: temperature/top_p/top_k не поддерживаются, не-дефолт = 400."""
 
-    def test_profile_is_empty(self) -> None:
-        assert MODEL_PROFILES["anthropic/claude-haiku-5.5"] == {}
+    def test_profile_contains_request_limits_and_reasoning_metadata(self) -> None:
+        profile = MODEL_PROFILES["anthropic/claude-haiku-5.5"]
+        assert profile["max_tokens"] == 49152
+        assert profile["include_reasoning"] is True
 
     def test_no_sampling_params_in_request(self) -> None:
         # compression.py:510 передаёт именно temperature=0.0 — не должен уйти.

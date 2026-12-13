@@ -1,10 +1,19 @@
 {
   "family": "deepseek",
   "id_prefix": "deepseek/",
-  "reasoning_levels": ["none", "low", "high", "max"],
+  "reasoning_levels": [
+    "none",
+    "low",
+    "high",
+    "max"
+  ],
   "reasoning_sets": {
-    "none_verified": ["deepseek/deepseek-v4.1-flash-1017"],
-    "effort_override": ["deepseek/deepseek-v4.1-flash-1017"]
+    "none_verified": [
+      "deepseek/deepseek-v4.1-flash-1017"
+    ],
+    "effort_override": [
+      "deepseek/deepseek-v4.1-flash-1017"
+    ]
   },
   "models": {
     "deepseek/deepseek-v4.1-flash-1017": {
@@ -16,9 +25,10 @@
         "tools": true,
         "reasoning_effort": true,
         "web_search_builtin": false,
-        "input_price": 12.05,
-        "output_price": 15.07,
-        "cache_read_price": 0.293833,
+        "input_price": 17.0,
+        "output_price": 71.0,
+        "cache_read_price": 0,
+        "cache_write_price": 0,
         "tier_threshold": 0,
         "supported_parameters": [
           "frequency_penalty",
@@ -49,10 +59,18 @@
       },
       "profile": {
         "max_tokens": 49152,
-        "include_reasoning": true
+        "include_reasoning": true,
+        "provider": {
+          "only": [
+            "deepseek"
+          ],
+          "allow_fallbacks": false
+        }
       },
       "default_reasoning": "high",
-      "mode_fit": ["plan"],
+      "mode_fit": [
+        "plan"
+      ],
       "history_token_limit": 400000
     }
   }

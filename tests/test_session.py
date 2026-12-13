@@ -452,7 +452,7 @@ class TestModelAndSettingsCoreMethods:
         session = Session.new(
             workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.PLAN
         )
-        assert session.reasoning_effort == "low"
+        assert session.reasoning_effort == "medium"
         assert session.verbosity == "low"
 
         session.set_model("anthropic/claude-opus-5.5")
@@ -482,5 +482,5 @@ class TestModelAndSettingsCoreMethods:
         session.set_model("anthropic/claude-haiku-5.5", user_selected=False)
 
         assert session.model == "anthropic/claude-haiku-5.5"
-        assert session.reasoning_effort == "low"
+        assert session.reasoning_effort == "medium"
         assert session.model_manual is False

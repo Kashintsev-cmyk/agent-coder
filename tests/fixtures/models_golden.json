@@ -193,7 +193,10 @@
         "|priority": "default"
       },
       "feature_badges": "👁⚙🔧",
-      "profile": {},
+      "profile": {
+        "include_reasoning": true,
+        "max_tokens": 65536
+      },
       "reasoning_levels": {
         "False": [
           "low",
@@ -357,7 +360,7 @@
         "vision": true,
         "web_search_builtin": true
       },
-      "default_reasoning": "low",
+      "default_reasoning": "medium",
       "default_verbosity": "",
       "effective_tier": {
         "bogus|default": "default",
@@ -377,7 +380,10 @@
         "|priority": "default"
       },
       "feature_badges": "👁🌐⚙🔧",
-      "profile": {},
+      "profile": {
+        "include_reasoning": true,
+        "max_tokens": 49152
+      },
       "reasoning_levels": {
         "False": [
           "low",
@@ -504,7 +510,10 @@
         "|priority": "default"
       },
       "feature_badges": "👁🌐⚙🔧",
-      "profile": {},
+      "profile": {
+        "include_reasoning": true,
+        "max_tokens": 65536
+      },
       "reasoning_levels": {
         "False": [
           "low",
@@ -681,7 +690,10 @@
         "|priority": "default"
       },
       "feature_badges": "👁🌐⚙🔧",
-      "profile": {},
+      "profile": {
+        "include_reasoning": true,
+        "max_tokens": 65536
+      },
       "reasoning_levels": {
         "False": [
           "low",
@@ -827,22 +839,22 @@
     "deepseek/deepseek-v4.1-flash-1017": {
       "catalog": {
         "cache_min_tokens": 0,
-        "cache_read_price": 0.293833,
-        "cache_write_price": 0.0,
+        "cache_read_price": 0,
+        "cache_write_price": 0,
         "context": 1048576,
         "data_retention": "",
         "description": "",
         "effort_levels": [],
         "endpoint_context_length": 0,
         "id": "deepseek/deepseek-v4.1-flash-1017",
-        "input_price": 12.05,
+        "input_price": 17.0,
         "max_completion_tokens": 0,
         "max_output": 0,
         "max_output_tokens": 0,
         "max_prompt_tokens": 0,
         "name": "DeepSeek V4.1 Flash",
         "native_default_effort": "",
-        "output_price": 15.07,
+        "output_price": 71.0,
         "price_currency": "",
         "price_unit": "",
         "price_usd_per_mtok": {},
@@ -911,7 +923,13 @@
       "feature_badges": "👁⚙🔧",
       "profile": {
         "include_reasoning": true,
-        "max_tokens": 49152
+        "max_tokens": 49152,
+        "provider": {
+          "allow_fallbacks": false,
+          "only": [
+            "deepseek"
+          ]
+        }
       },
       "reasoning_levels": {
         "False": [
@@ -1379,13 +1397,13 @@
         "input_price": 10.76,
         "max_completion_tokens": 0,
         "max_output": 0,
-        "max_output_tokens": 128000,
+        "max_output_tokens": 0,
         "max_prompt_tokens": 0,
         "name": "OpenAI GPT-6 Luna",
         "native_default_effort": "",
         "output_price": 53.82,
-        "price_currency": "RUB",
-        "price_unit": "per_1m_tokens",
+        "price_currency": "",
+        "price_unit": "",
         "price_usd_per_mtok": {},
         "provider_prices": {},
         "reasoning": true,
@@ -1415,7 +1433,7 @@
         "vision": true,
         "web_search_builtin": false
       },
-      "default_reasoning": "low",
+      "default_reasoning": "medium",
       "default_verbosity": "low",
       "effective_tier": {
         "bogus|default": "default",
@@ -1424,9 +1442,9 @@
         "default|default": "default",
         "default|flex": "default",
         "default|priority": "default",
-        "flex|default": "flex",
-        "flex|flex": "flex",
-        "flex|priority": "flex",
+        "flex|default": "default",
+        "flex|flex": "default",
+        "flex|priority": "default",
         "priority|default": "default",
         "priority|flex": "default",
         "priority|priority": "default",
@@ -1435,7 +1453,10 @@
         "|priority": "default"
       },
       "feature_badges": "👁🧠🔧",
-      "profile": {},
+      "profile": {
+        "include_reasoning": true,
+        "max_tokens": 49152
+      },
       "reasoning_levels": {
         "False": [
           "none",
@@ -1455,8 +1476,7 @@
         ]
       },
       "service_tiers": [
-        "default",
-        "flex"
+        "default"
       ],
       "verbosity_levels": {
         "False": [
@@ -1589,13 +1609,13 @@
         "input_price": 215.26,
         "max_completion_tokens": 0,
         "max_output": 0,
-        "max_output_tokens": 128000,
+        "max_output_tokens": 0,
         "max_prompt_tokens": 0,
         "name": "GPT-6.2 Sol",
         "native_default_effort": "",
         "output_price": 1076.32,
-        "price_currency": "RUB",
-        "price_unit": "per_1m_tokens",
+        "price_currency": "",
+        "price_unit": "",
         "price_usd_per_mtok": {},
         "provider_prices": {},
         "reasoning": true,
@@ -1645,7 +1665,10 @@
         "|priority": "default"
       },
       "feature_badges": "👁⚙🔧",
-      "profile": {},
+      "profile": {
+        "include_reasoning": true,
+        "max_tokens": 49152
+      },
       "reasoning_levels": {
         "False": [
           "low",

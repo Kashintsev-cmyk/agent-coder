@@ -85,8 +85,11 @@
         ],
         "tag": "chat_bot fast-tier; summary"
       },
-      "profile": {},
-      "default_reasoning": "low",
+      "profile": {
+        "max_tokens": 49152,
+        "include_reasoning": true
+      },
+      "default_reasoning": "medium",
       "mode_fit": ["plan"],
       "history_token_limit": 90000
     },
@@ -138,7 +141,10 @@
         ],
         "tag": "chat_bot balanced-tier"
       },
-      "profile": {},
+      "profile": {
+        "max_tokens": 65536,
+        "include_reasoning": true
+      },
       "default_reasoning": "high",
       "mode_fit": ["plan"],
       "history_token_limit": 250000
@@ -191,7 +197,10 @@
         ],
         "tag": "chat_bot premium-tier"
       },
-      "profile": {},
+      "profile": {
+        "max_tokens": 65536,
+        "include_reasoning": true
+      },
       "default_reasoning": "high",
       "mode_fit": ["plan"],
       "history_token_limit": 250000
@@ -244,7 +253,10 @@
         ],
         "tag": "флагман"
       },
-      "profile": {},
+      "profile": {
+        "max_tokens": 65536,
+        "include_reasoning": true
+      },
       "default_reasoning": "high",
       "mode_fit": ["plan"],
       "history_token_limit": 250000
