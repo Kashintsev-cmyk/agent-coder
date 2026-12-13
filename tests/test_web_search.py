@@ -313,7 +313,17 @@ def test_tool_is_registered_and_read_only():
     tool = registry.get("web_search")
     assert tool is not None
     assert tool.read_only is True
-    assert tool.requires_approval is False
+    assert tool.requires_approval is True
+
+
+def test_web_search_always_needs_approval():
+    """Каждый вызов поиска требует подтверждения, даже с безопасными аргументами."""
+    from agent_coder.tools import build_registry
+
+    tool = build_registry().get("web_search")
+    assert tool is not None
+    assert tool.needs_approval({"query": "python release"}) is True
+    assert tool.needs_approval({"query": ""}) is True
 
 
 def test_web_search_available_in_plan_and_act():

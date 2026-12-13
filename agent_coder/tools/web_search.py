@@ -199,5 +199,8 @@ web_search_tool = Tool(
         "required": ["query"],
     },
     executor=_execute_result,
+    # Каждый запрос к интернету подтверждает пользователь (approve/deny в
+    # Telegram, веб и CLI). Без is_safe_call подтверждение нужно всегда.
+    requires_approval=True,
     read_only=True,
 )
