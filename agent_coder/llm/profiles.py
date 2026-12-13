@@ -8,37 +8,6 @@ reasoning_effort в client.py при catalog.reasoning_effort=True.
 
 from __future__ import annotations
 
-from typing import Any
+from agent_coder.models import MODEL_PROFILES, get_profile
 
-MODEL_PROFILES: dict[str, dict[str, Any]] = {
-    "google/gemini-4-neon": {},
-    "google/gemini-4-hydrogen": {},
-    "openai/gpt-6.2-sol": {},
-    "anthropic/claude-fable-5.2": {},
-    "deepseek/deepseek-v4.1-flash-1017": {},
-    # Claude 4.7+ / API 2026-10-21: temperature/top_p/top_k не поддерживаются,
-    # не-дефолтное значение = 400. Для GPT-6 действует тот же контракт.
-    "anthropic/claude-haiku-5.5": {},
-    "openai/gpt-6-luna": {},
-    # Baseline reasoning намеренно НЕ задан: политика проекта — все настройки
-    # выключены по умолчанию, уровень выбирает пользователь (/reasoning).
-    "anthropic/claude-sonnet-5.5": {},
-    "anthropic/claude-opus-5.5": {},
-    # Legacy IDs retained for existing sessions and manual /model choices.
-}
-
-
-def get_profile(model_id: str) -> dict[str, Any] | None:
-    """Профиль модели или None, если модели нет в реестре.
-
-    Возвращаемое значение:
-    - dict (возможно пустой) — модель в MODEL_PROFILES, профиль
-      авторитетен для sampling-параметров. Пустой {} = не отправлять
-      sampling вообще (закрытые reasoning-модели: Claude 4.7+, GPT-5/6).
-    - None — модель вне реестра, вызывающий использует legacy-поведение
-      (явный temperature уходит как есть).
-
-    Возвращается копия: мутация не задевает глобальный MODEL_PROFILES.
-    """
-    profile = MODEL_PROFILES.get(model_id)
-    return dict(profile) if profile is not None else None
+__all__ = ["MODEL_PROFILES", "get_profile"]

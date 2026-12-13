@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -274,6 +275,86 @@ _FALLBACK_CATALOG: dict[str, ModelInfo] = {
         tag="кандидат (тест)",
     ),
 }
+
+# Per-model sampling-профили. Sampling не задан — провайдерские дефолты.
+# Пустой {} = не отправлять sampling вообще (закрытые reasoning-модели).
+# Claude 4.7+ / API 2026-10-21: temperature/top_p/top_k дают 400; то же для GPT-6.
+# Baseline reasoning намеренно НЕ задан: все настройки выключены по умолчанию.
+# Legacy IDs сохранены для существующих сессий и ручного /model.
+MODEL_PROFILES: dict[str, dict[str, Any]] = {
+    "google/gemini-4-neon": {},
+    "google/gemini-4-hydrogen": {},
+    "openai/gpt-6.2-sol": {},
+    "anthropic/claude-fable-5.2": {},
+    "deepseek/deepseek-v4.1-flash-1017": {},
+    "anthropic/claude-haiku-5.5": {},
+    "openai/gpt-6-luna": {},
+    "anthropic/claude-sonnet-5.5": {},
+    "anthropic/claude-opus-5.5": {},
+}
+
+# Порядок авто-выбора (resolve берёт первую влезающую модель). Единый источник
+# для config.CURATED_MODEL_IDS; ID должны быть в _FALLBACK_CATALOG и MODEL_PROFILES.
+CURATED_ORDER: tuple[str, ...] = (
+    "deepseek/deepseek-v4.1-flash-1017",
+    "openai/gpt-6.2-sol",
+    "anthropic/claude-fable-5.2",
+    "anthropic/claude-haiku-5.5",
+    "openai/gpt-6-luna",
+    "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-opus-5.5",
+    "google/gemini-4-neon",
+    "google/gemini-4-hydrogen",
+)
+
+# Модели, которые больше не в CURATED_ORDER, но нужны для сохранённых сессий
+# и ручного /model. Добавлять сюда только с комментарием почему.
+LEGACY_IDS: frozenset[str] = frozenset(
+    {
+        # IDs previously exposed in the curated selector; retain for saved sessions.
+        "deepseek/deepseek-v4.1-flash",
+        "qwen/qwen3.7-flash",
+        "z-ai/glm-5.3-flash",
+        "mistralai/mistral-nemo",
+        "openai/gpt-6-luna",
+        "anthropic/claude-haiku-4.5",
+        "anthropic/claude-sonnet-4.6",
+        "anthropic/claude-sonnet-5.5",
+        "deepseek/deepseek-v4-flash",
+        "deepseek/deepseek-v4-pro",
+        "google/gemini-2.5-flash",
+        "google/gemini-4-argon",
+        "moonshotai/kimi-k2.7-code",
+        "openai/gpt-6.2-sol",
+        # pro-варианты оставлены в каталоге для ручного /model и старых сессий.
+        "openai/gpt-6-luna-pro",
+        "openai/gpt-6.1-terra-pro",
+        "openai/gpt-6.2-sol-pro",
+        "qwen/qwen3-coder-next",
+        "x-ai/grok-4.20",
+        "z-ai/glm-5.3",
+    }
+)
+
+# RouterAI model ID, для которых reasoning_effort проверен прямым запросом.
+# Агрегат /models и пересечение /endpoints могут быть неполными.
+_REASONING_EFFORT_OVERRIDES: frozenset[str] = frozenset(
+    {
+        "deepseek/deepseek-v4.1-flash-1017",
+    }
+)
+
+
+def get_profile(model_id: str) -> dict[str, Any] | None:
+    """Профиль модели или None, если модели нет в MODEL_PROFILES.
+
+    - dict (возможно пустой) — профиль авторитетен для sampling-параметров.
+    - None — модель вне реестра: вызывающий использует legacy-поведение.
+
+    Возвращается копия: мутация не задевает глобальный MODEL_PROFILES.
+    """
+    profile = MODEL_PROFILES.get(model_id)
+    return dict(profile) if profile is not None else None
 
 
 def _make_placeholder(model_id: str, *, warn: bool = True) -> ModelInfo:

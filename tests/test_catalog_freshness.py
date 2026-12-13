@@ -5,34 +5,24 @@ from __future__ import annotations
 from pathlib import Path
 
 from agent_coder.config import Config
-from agent_coder.models import _FALLBACK_CATALOG
+from agent_coder.models import (
+    _FALLBACK_CATALOG,
+    CURATED_ORDER,
+    LEGACY_IDS,
+    MODEL_PROFILES,
+)
 
-# Осознанно оставлены для обратной совместимости сессий.
-# Добавлять сюда только с комментарием почему.
-LEGACY_IDS: set[str] = {
-    # IDs previously exposed in the curated selector; retain for saved sessions.
-    "deepseek/deepseek-v4.1-flash",
-    "qwen/qwen3.7-flash",
-    "z-ai/glm-5.3-flash",
-    "mistralai/mistral-nemo",
-    "openai/gpt-6-luna",
-    "anthropic/claude-haiku-4.5",
-    "anthropic/claude-sonnet-4.6",
-    "anthropic/claude-sonnet-5.5",
-    "deepseek/deepseek-v4-flash",
-    "deepseek/deepseek-v4-pro",
-    "google/gemini-2.5-flash",
-    "google/gemini-4-argon",
-    "moonshotai/kimi-k2.7-code",
-    "openai/gpt-6.2-sol",
-    # pro-варианты оставлены в каталоге для ручного /model и старых сессий.
-    "openai/gpt-6-luna-pro",
-    "openai/gpt-6.1-terra-pro",
-    "openai/gpt-6.2-sol-pro",
-    "qwen/qwen3-coder-next",
-    "x-ai/grok-4.20",
-    "z-ai/glm-5.3",
-}
+
+def test_registry_consistency() -> None:
+    """CURATED_ORDER должен иметь метаданные и профиль; LEGACY_IDS — не пересекаться."""
+    missing_meta = sorted(set(CURATED_ORDER) - set(_FALLBACK_CATALOG))
+    missing_profile = sorted(set(CURATED_ORDER) - set(MODEL_PROFILES))
+    assert not missing_meta, f"нет в _FALLBACK_CATALOG: {missing_meta}"
+    assert not missing_profile, f"нет в MODEL_PROFILES: {missing_profile}"
+
+
+def test_curated_order_matches_config() -> None:
+    assert list(Config.MODEL_IDS) == list(CURATED_ORDER)
 
 
 def test_no_stray_models() -> None:

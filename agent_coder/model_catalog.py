@@ -35,6 +35,7 @@ import httpx
 from agent_coder.config import config
 from agent_coder.models import (
     _FALLBACK_CATALOG,
+    _REASONING_EFFORT_OVERRIDES,
     ModelInfo,
     _make_placeholder,
 )
@@ -45,14 +46,6 @@ logger = logging.getLogger(__name__)
 # чтобы старый кэш не подсовывал дефолты вместо новых полей.
 _CACHE_VERSION = 7
 _CACHE_FILENAME = "models.json"
-
-# Для этих RouterAI model ID reasoning_effort проверен прямым запросом.
-# Агрегат /models и пересечение /endpoints могут быть неполными.
-_REASONING_EFFORT_OVERRIDES = frozenset(
-    {
-        "deepseek/deepseek-v4.1-flash-1017",
-    }
-)
 
 
 def _default_cache_dir() -> Path:

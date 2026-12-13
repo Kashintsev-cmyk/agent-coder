@@ -7,6 +7,8 @@ from typing import ClassVar
 
 from dotenv import load_dotenv
 
+from agent_coder.models import CURATED_ORDER
+
 # Web adapter settings are consumed directly by agent_coder.web.
 WEB_HOST = os.getenv("WEB_HOST", "127.0.0.1")
 WEB_PORT = os.getenv("WEB_PORT", "8770")
@@ -151,17 +153,7 @@ class Config:
     _curated_raw: str = os.getenv("CURATED_MODEL_IDS", "")
     CURATED_MODEL_IDS: ClassVar[list[str]] = [
         mid.strip() for mid in _curated_raw.split(",") if mid.strip()
-    ] or [
-        "deepseek/deepseek-v4.1-flash-1017",
-        "openai/gpt-6.2-sol",
-        "anthropic/claude-fable-5.2",
-        "anthropic/claude-haiku-5.5",
-        "openai/gpt-6-luna",
-        "anthropic/claude-sonnet-5.5",
-        "anthropic/claude-opus-5.5",
-        "google/gemini-4-neon",
-        "google/gemini-4-hydrogen",
-    ]
+    ] or list(CURATED_ORDER)
 
     # Единый список моделей (B1): все модели, доступные в UI и роутере.
     # Порядок = приоритет авто-выбора (resolve берёт первую влезающую).
