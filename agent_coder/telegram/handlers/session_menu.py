@@ -100,6 +100,7 @@ async def cb_setmodel(query: CallbackQuery) -> None:
         return
     session.set_model(model_id)
     session.messages = []  # сбрасываем историю — модель поменялась
+    session.tool_result_meta.clear()
     session.save()
     await query.message.edit_text(
         f"✅ Модель: <b>{get_model_name(model_id)}</b>\n"

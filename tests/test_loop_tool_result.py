@@ -83,7 +83,7 @@ def test_read_result_is_kept_in_session_for_compression(monkeypatch) -> None:
     )
 
     assert "current file contents" in session.messages[-1]["content"]
-    assert "trust=untrusted" in session.messages[-1]["content"]
+    assert session.messages[-1]["content"].startswith("[untrusted]")
 
 
 def test_consumed_read_result_is_compacted_but_unconsumed_is_kept() -> None:
@@ -105,7 +105,9 @@ def test_consumed_read_result_is_compacted_but_unconsumed_is_kept() -> None:
         {
             "role": "tool",
             "tool_call_id": "read-1",
-            "content": "src/a.py (строки 12-18 из 40):\nFULL_FILE_CONTENT",
+            "content": (
+                "src/a.py (строки 12-18 из 40):\nFULL_FILE_CONTENT" + "\n" + "x" * 2000
+            ),
         },
     ]
 

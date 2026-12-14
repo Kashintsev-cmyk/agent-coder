@@ -103,6 +103,9 @@ async def test_chat_logs_correlated_safe_context_diagnostics(monkeypatch, caplog
                 trigger="verification_reminder",
                 context_estimate_tokens=1234,
                 compacted_reads=2,
+                compacted_results=5,
+                compacted_chars_saved=12000,
+                compacted_tokens_est=3100,
             )
     finally:
         current_run.reset(token)
@@ -131,6 +134,10 @@ async def test_chat_logs_correlated_safe_context_diagnostics(monkeypatch, caplog
     assert "context_est=1234" in response_line
     assert "compacted_reads=2" in request_line
     assert "compacted_reads=2" in response_line
+    for line in (request_line, response_line):
+        assert "compacted_results=5" in line
+        assert "compacted_chars_saved=12000" in line
+        assert "compacted_tokens_est=3100" in line
     assert "model=test/model" in response_line
     assert "provider=test-provider" in response_line
     for line in (request_line, response_line):

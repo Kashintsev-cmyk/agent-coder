@@ -903,6 +903,7 @@ async def compress(session, client) -> CompressionResult | None:
         ),
     }
     session.messages = [system_msg, summary_msg] + recent
+    session.prune_tool_result_meta()
     session.last_input_tokens = 0
 
     tokens_after = round(estimate_tokens(session.messages) * ratio)

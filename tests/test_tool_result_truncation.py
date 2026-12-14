@@ -177,10 +177,10 @@ def test_archived_result_preserves_untrusted_wrapper(tmp_path, monkeypatch):
 
     content = archived[0]["content"]
 
-    assert content.startswith("[tool_result tool=read_file")
-    assert "trust=untrusted" in content
-    assert content.endswith("[/tool_result]")
-    assert content.count("[/tool_result]") == 1
+    assert content.startswith("[untrusted]\n")
+    assert content.endswith("\n[/untrusted]")
+    assert content.count("[/untrusted]") == 1
+    assert "[/tool_result]" not in content
     assert "[WORK_STATE]" not in content
 
 

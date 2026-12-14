@@ -128,6 +128,8 @@ class Session:
     # {name: {"calls": int, "errors": int, "duration_ms_sum": float}}.
     # Источник для /stats и итоговой строки task_metrics в логе.
     tool_stats: dict[str, dict[str, float]] = field(default_factory=dict)
+    # Метаданные результатов активной истории, не часть LLM payload.
+    tool_result_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     # A12: объект собран из sidecar-индекса (from_meta) и НЕ содержит
@@ -447,6 +449,24 @@ class Session:
             self.updated_at = time.time()
         return added
 
+    def prune_tool_result_meta(self) -> None:
+        """Оставить метаданные только результатов активной истории."""
+        if not self.tool_result_meta:
+            return
+
+        from agent_coder.agent.history_search import message_id
+
+        active_ids = {
+            message_id(message)
+            for message in self.messages
+            if message.get("role") == "tool"
+        }
+        self.tool_result_meta = {
+            identifier: metadata
+            for identifier, metadata in self.tool_result_meta.items()
+            if identifier in active_ids
+        }
+
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         # A12: флаг происхождения объекта — не данные сессии. В файл не
@@ -459,6 +479,15 @@ class Session:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Session:
         data = dict(data)
+        metadata = data.get("tool_result_meta")
+        if not isinstance(metadata, dict):
+            data["tool_result_meta"] = {}
+        else:
+            data["tool_result_meta"] = {
+                key: value
+                for key, value in metadata.items()
+                if isinstance(key, str) and isinstance(value, dict)
+            }
         # Раньше сессия хранила вручную подключённые readonly_projects.
         # Теперь проекты обнаруживаются автоматически из bots_dir.
         data.pop("readonly_projects", None)

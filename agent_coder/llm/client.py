@@ -345,6 +345,9 @@ class LLMClient:
         trigger: str = "unknown",
         context_estimate_tokens: int | None = None,
         compacted_reads: int = 0,
+        compacted_results: int = 0,
+        compacted_chars_saved: int = 0,
+        compacted_tokens_est: int = 0,
     ) -> ChatResponse:
         """Один вызов LLM с retry.
 
@@ -406,7 +409,8 @@ class LLMClient:
         logger.info(
             "LLM → request_id=%s source=%s session_fp=%s task_id=%s run_id=%s trigger=%s iteration=%d model=%s "
             "summary_count=%s system_fp=%s msgs=%d tools=%d reasoning=%s "
-            "context_est=%s compacted_reads=%d",
+            "context_est=%s compacted_reads=%d compacted_results=%d "
+            "compacted_chars_saved=%d compacted_tokens_est=%d",
             request_id,
             source,
             session_fingerprint,
@@ -422,6 +426,9 @@ class LLMClient:
             reasoning_effort or "-",
             context_marker,
             compacted_reads,
+            compacted_results,
+            compacted_chars_saved,
+            compacted_tokens_est,
         )
 
         from agent_coder.llm.telemetry import record_attempt, record_call
@@ -521,7 +528,8 @@ class LLMClient:
             "summary_count=%s system_fp=%s id=%s tier=%s in=%d out=%d "
             "finish_reason=%s attempts=%d duration_ms=%d "
             "cache_read=%d cache_write=%d reasoning=%d cost=%.4f provider=%s "
-            "context_est=%s compacted_reads=%d",
+            "context_est=%s compacted_reads=%d compacted_results=%d "
+            "compacted_chars_saved=%d compacted_tokens_est=%d",
             request_id,
             source,
             session_fingerprint,
@@ -546,6 +554,9 @@ class LLMClient:
             provider or "-",
             context_marker,
             compacted_reads,
+            compacted_results,
+            compacted_chars_saved,
+            compacted_tokens_est,
         )
 
         choice = response.choices[0]

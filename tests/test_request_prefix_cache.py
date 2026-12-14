@@ -191,10 +191,17 @@ async def test_context_snapshot_is_not_rebuilt_each_iteration(tmp_path) -> None:
 
 
 async def test_history_is_prefix_of_request(tmp_path) -> None:
-    """Полное чтение видно следующему запросу, затем в истории остаётся маркер."""
+    """Длинное чтение видно целиком, затем сокращается в проекции."""
+
+    class _LongReadRegistry(_ReadRegistry):
+        class _Tool(_ReadRegistry._Tool):
+            async def executor(self, args, ctx):
+                content = await super().executor(args, ctx)
+                return content + "\n" + "    3│ value = 123\n" * 100
+
     client = _RecordingClient()
     session = _session(tmp_path)
-    loop = _loop(session, client)
+    loop = _loop(session, client, registry=_LongReadRegistry())
 
     await loop.run("прочитай a.py")
 
@@ -303,7 +310,11 @@ def test_compaction_applies_once_turn_is_sent() -> None:
                 }
             ],
         },
-        {"role": "tool", "tool_call_id": "c1", "content": "a.py\n1│ def foo():"},
+        {
+            "role": "tool",
+            "tool_call_id": "c1",
+            "content": "a.py\n1│ def foo():" + "\nvalue = 123" * 100,
+        },
         {"role": "assistant", "content": "готово", "tool_calls": []},
         {"role": "user", "content": "дальше"},
     ]
@@ -389,3 +400,73 @@ async def test_no_rebuild_when_state_unchanged(tmp_path) -> None:
     loop._refresh_system_prompt()
     second = session.messages[0]["content"]
     assert first == second
+
+
+async def test_tool_result_metadata_roundtrip(tmp_path) -> None:
+    from agent_coder.agent.history_search import message_id
+
+    client = _RecordingClient()
+    session = _session(tmp_path)
+    loop = _loop(session, client)
+
+    await loop.run("прочитай a.py")
+
+    results = [message for message in session.messages if message.get("role") == "tool"]
+    assert len(results) == 1
+
+    message = results[0]
+    identifier = message_id(message)
+
+    expected = {
+        "status": "success_no_change",
+        "exit_code": None,
+        "changed": False,
+        "possible_mutation": False,
+    }
+
+    assert session.tool_result_meta == {identifier: expected}
+
+    # Метаданные не попадают в сообщения провайдера.
+    assert set(message) == {"role", "tool_call_id", "content"}
+    for request in client.sent:
+        for item in request:
+            assert "tool_result_meta" not in item
+
+    session.save()
+    restored = Session.load(session.id)
+
+    assert restored is not None
+    assert restored.messages == session.messages
+    assert restored.tool_result_meta == session.tool_result_meta
+
+    # Старый формат JSON без нового поля остаётся совместимым.
+    legacy = session.to_dict()
+    legacy.pop("tool_result_meta")
+    assert Session.from_dict(legacy).tool_result_meta == {}
+
+    # Некорректное поле не мешает загрузке.
+    legacy["tool_result_meta"] = None
+    assert Session.from_dict(legacy).tool_result_meta == {}
+
+    # Дочерняя сессия не наследует метаданные старой истории.
+    child = Session.fork(session.id)
+    # Используем валидный ID для проверки fork.
+    if child is None:
+        session.id = "abcdef12"
+        session.save()
+        child = Session.fork(session.id)
+
+    assert child is not None
+    assert child.tool_result_meta == {}
+    assert child.messages == []
+
+    # Удаление сообщения очищает только его метаданные.
+    restored.tool_result_meta["orphan"] = expected.copy()
+    restored.prune_tool_result_meta()
+
+    assert restored.tool_result_meta == {identifier: expected}
+
+    restored.messages = []
+    restored.prune_tool_result_meta()
+
+    assert restored.tool_result_meta == {}

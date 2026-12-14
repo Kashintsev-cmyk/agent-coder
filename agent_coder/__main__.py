@@ -237,6 +237,7 @@ async def _handle_slash(line: str, session: Session) -> bool:
                 ui.print_success("🔒 YOLO выключен: подтверждения включены.")
     elif cmd == "clear":
         session.messages = []
+        session.tool_result_meta.clear()
         ui.print_success("История очищена (стоимость сохранена).")
     elif cmd == "history":
         _print_history(session)
@@ -307,6 +308,7 @@ def _model_picker(session: Session) -> None:
         return
     session.set_model(m.id)
     session.messages = []
+    session.tool_result_meta.clear()
     session.save()
     ui.print_success(f"Модель: {m.name} ({m.id}), история очищена")
 

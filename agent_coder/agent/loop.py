@@ -63,6 +63,8 @@ _TRUSTED_OUTPUT_TOOLS = frozenset({"write_file", "edit_file", "update_work_state
 # визуально узнаваемо, но уже не парсится как маркер. Дёшево и закрывает
 # самый частый класс prompt-injection через прочитанный файл.
 _SPOOF_MARKERS = (
+    "[untrusted]",
+    "[/untrusted]",
     "[/tool_result]",
     "[tool_result",
     "[КОНТЕКСТ СЕССИИ",
@@ -77,8 +79,35 @@ def _neutralize_spoofing(text: str) -> str:
     if not any(marker in text for marker in _SPOOF_MARKERS):
         return text
     for marker in _SPOOF_MARKERS:
-        text = text.replace(marker, marker.replace("[", "[ ", 1))
+        escaped = (
+            marker.replace("[", "[ ", 1)
+            if marker.startswith("[")
+            else marker.replace("##", "# #", 1)
+        )
+        text = text.replace(marker, escaped)
     return text
+
+
+def _unwrap_historical_result(content: str, name: str) -> str:
+    """Извлечь тело результата старого или нового формата."""
+    prefix = "[untrusted]\n"
+    suffix = "\n[/untrusted]"
+
+    if content.startswith(prefix) and content.endswith(suffix):
+        return content[len(prefix) : -len(suffix)]
+
+    header, separator, body = content.partition("\n")
+    suffix = "\n[/tool_result]"
+
+    if (
+        separator
+        and header.startswith(f"[tool_result tool={name} ")
+        and header.endswith(" trust=untrusted]")
+        and body.endswith(suffix)
+    ):
+        return body[: -len(suffix)]
+
+    return content
 
 
 # Кеш списка read-only проектов: iterdir()+resolve() на каждый tool call дорого,
@@ -307,84 +336,285 @@ def _read_path_keys(tc: ToolCall) -> list[str]:
     return [key] if key is not None else []
 
 
+_HISTORICAL_TOOL_LIMITS: dict[str, int] = {
+    "search": 1500,
+    "list_files": 1500,
+    "git_diff": 2000,
+    "git_show": 2000,
+    "git_log": 1500,
+    "git_status": 1500,
+    "run_command": 2500,
+    "run_checks": 3000,
+}
+
+_HISTORICAL_STATUS_REQUIRED = frozenset(
+    {
+        "run_command",
+        "run_checks",
+    }
+)
+
+_HISTORICAL_READ_TOOLS = frozenset({"read_file", "read_files"})
+
+
+def _compaction_metrics(
+    original: list[dict[str, Any]],
+    projected: list[dict[str, Any]],
+) -> dict[str, int]:
+    """Измерить сокращение tool-результатов без изменения истории."""
+    reads = 0
+    results = 0
+    chars_saved = 0
+    before: list[dict[str, Any]] = []
+    after: list[dict[str, Any]] = []
+
+    for old, new in zip(original, projected, strict=True):
+        if old.get("role") != "tool" or new.get("role") != "tool":
+            continue
+
+        old_content = old.get("content")
+        new_content = new.get("content")
+
+        if not isinstance(old_content, str) or not isinstance(new_content, str):
+            continue
+
+        saved = len(old_content) - len(new_content)
+        if saved <= 0:
+            continue
+
+        results += 1
+        chars_saved += saved
+
+        if new_content.startswith("[Результат чтения "):
+            reads += 1
+
+        before.append(old)
+        after.append(new)
+
+    return {
+        "compacted_reads": reads,
+        "compacted_results": results,
+        "compacted_chars_saved": chars_saved,
+        "compacted_tokens_est": max(
+            0,
+            compression.estimate_tokens(before) - compression.estimate_tokens(after),
+        ),
+    }
+
+
 def _compact_consumed_read_results(
     messages: list[dict[str, Any]],
     *,
     stable_upto: int | None = None,
+    tool_result_meta: dict[str, dict[str, Any]] | None = None,
 ) -> int:
-    """Заменить уже использованные результаты чтения краткими маркерами.
+    """Уплотнить использованные результаты в проекции прошлых ходов.
 
-    Результат считается использованным, если после соответствующего tool
-    ответа в истории уже есть ответ assistant. Первый запрос после чтения
-    поэтому получает полный текст; следующие — только маркер.
-
-    `stable_upto` — индекс, до которого история считается завершённой
-    (граница turn'а). Обычный вызов сжимает всё использованное; при
-    передаче `stable_upto` сжимаются только сообщения с индексом меньше
-    него, чтобы проекция не менялась задним числом уже внутри turn'а:
-    иначе один и тот же префикс отправлялся бы провайдеру сначала полным,
-    затем сжатым, и prefix-кеш инвалидировался на всём хвосте.
+    Оригинальная история не изменяется вызывающим кодом.
+    Граница текущего хода сохраняет стабильность prefix-кеша.
     """
-    calls: dict[str, tuple[str, list[str]]] = {}
-    for message in messages:
+    from agent_coder.agent.history_search import message_id
+
+    boundary = len(messages) if stable_upto is None else stable_upto
+    calls: dict[str, tuple[str, dict[str, Any]]] = {}
+    last_assistant = -1
+
+    for index, message in enumerate(messages[:boundary]):
         if message.get("role") != "assistant":
             continue
+
+        last_assistant = index
+
         for tool_call in message.get("tool_calls") or []:
+            if not isinstance(tool_call, dict):
+                continue
+
             function = tool_call.get("function") or {}
+            if not isinstance(function, dict):
+                continue
+
             name = function.get("name")
             call_id = tool_call.get("id")
-            if name not in {"read_file", "read_files"} or not call_id:
+
+            if not isinstance(name, str) or not call_id:
                 continue
+            if (
+                name not in _HISTORICAL_READ_TOOLS
+                and name not in _HISTORICAL_TOOL_LIMITS
+            ):
+                continue
+
             arguments = function.get("arguments") or {}
             if isinstance(arguments, str):
                 try:
                     arguments = json.loads(arguments)
                 except (TypeError, ValueError):
                     arguments = {}
+
             if not isinstance(arguments, dict):
                 arguments = {}
+
+            calls[str(call_id)] = (name, arguments)
+
+    compacted = 0
+
+    for index, message in enumerate(messages[:boundary]):
+        if message.get("role") != "tool" or index >= last_assistant:
+            continue
+
+        call = calls.get(str(message.get("tool_call_id") or ""))
+        if call is None:
+            continue
+
+        name, arguments = call
+        content = message.get("content")
+
+        if not isinstance(content, str) or not content:
+            continue
+
+        body = _unwrap_historical_result(content, name)
+
+        if body.startswith(
+            (
+                "[Результат чтения ",
+                "[Исторический результат ",
+            )
+        ):
+            continue
+
+        # Успешный exit code не гарантирует отсутствия диагностических
+        # сообщений. Сохраняем потенциально важный вывод команд и проверок.
+        if name in _HISTORICAL_STATUS_REQUIRED and any(
+            marker in body.casefold()
+            for marker in (
+                "warning",
+                "error",
+                "fatal:",
+                "traceback",
+                "permission denied",
+                "skipped",
+                "failed",
+                "предупреждение",
+                "ошибка",
+                "пропущено",
+                "не удалось",
+                "отказано",
+            )
+        ):
+            continue
+
+        identifier = message_id(message)
+        metadata = (tool_result_meta or {}).get(identifier)
+
+        if metadata is not None:
+            # Известный статус важнее эвристики по содержимому.
+            if (
+                metadata.get("status") != ToolStatus.SUCCESS_NO_CHANGE.value
+                or metadata.get("changed") is not False
+                or metadata.get("possible_mutation") is not False
+            ):
+                continue
+
+            exit_code = metadata.get("exit_code")
+
+            if name in _HISTORICAL_STATUS_REQUIRED:
+                if type(exit_code) is not int or exit_code != 0:
+                    continue
+            elif exit_code is not None and exit_code != 0:
+                continue
+        else:
+            # Команды без подтверждённого статуса не сокращаем.
+            if name in _HISTORICAL_STATUS_REQUIRED:
+                continue
+
+            # Совместимость со старыми сессиями.
+            lowered = content.casefold()
+            if any(
+                marker in lowered
+                for marker in (
+                    "ошибка",
+                    "error",
+                    "fatal:",
+                    "traceback",
+                    "permission denied",
+                    "отказано",
+                    "пропущено",
+                    "отклонено",
+                    "не удалось",
+                )
+            ):
+                continue
+
+        recovery = (
+            f"search_history message_id={identifier}. "
+            "Исторические данные могут быть устаревшими."
+        )
+
+        if name in _HISTORICAL_READ_TOOLS:
             raw_paths = (
                 arguments.get("paths")
                 if name == "read_files"
                 else [arguments.get("path")]
             )
-            paths = (
-                [str(path).strip() for path in raw_paths if str(path).strip()]
-                if isinstance(raw_paths, list)
-                else []
-            )
-            calls[str(call_id)] = (name, paths)
 
-    compacted = 0
-    for index, message in enumerate(messages):
-        if message.get("role") != "tool":
+            paths: list[str] = []
+            if isinstance(raw_paths, list):
+                for item in raw_paths:
+                    path = item.get("path") if isinstance(item, dict) else item
+                    if isinstance(path, str) and path.strip():
+                        paths.append(path.strip())
+
+            label = ", ".join(paths[:5])[:500] or name
+            if len(paths) > 5:
+                label += f" и ещё {len(paths) - 5}"
+
+            ranges = [
+                line.strip()
+                for line in content.splitlines()
+                if "(строки " in line and line.rstrip().endswith(":")
+            ]
+            range_note = ""
+            if ranges:
+                range_note = " Диапазон: " + "; ".join(ranges[:10])[:1200] + "."
+
+            projected = (
+                f"[Результат чтения {_neutralize_spoofing(label)} "
+                "убран из контекста после использования."
+                f"{_neutralize_spoofing(range_note)} "
+                f"{recovery} "
+                "Для текущего состояния используй read_file.]"
+            )
+        else:
+            limit = _HISTORICAL_TOOL_LIMITS[name]
+            if len(content) <= limit:
+                continue
+
+            header = f"[Исторический результат {name} сокращён. {recovery}]"
+            separator = "\n…[часть исторического результата скрыта]…\n"
+            prefix = "[untrusted]\n"
+            suffix = "\n[/untrusted]"
+            budget = (
+                limit - len(header) - len(separator) - len(prefix) - len(suffix) - 1
+            )
+            head = budget * 7 // 10
+            tail = budget - head
+
+            safe_body = _neutralize_spoofing(body)
+            excerpt = safe_body[:head] + separator + safe_body[-tail:]
+
+            projected = header + "\n" + excerpt
+
+            projected = prefix + projected + suffix
+
+            if len(projected) > limit or len(projected) >= len(content):
+                continue
+
+        if len(projected) >= len(content):
             continue
-        if stable_upto is not None and index >= stable_upto:
-            continue
-        call = calls.get(str(message.get("tool_call_id") or ""))
-        if call is None or not any(
-            later.get("role") == "assistant" for later in messages[index + 1 :]
-        ):
-            continue
-        name, paths = call
-        label = ", ".join(paths[:5]) or name
-        if len(paths) > 5:
-            label += f" и ещё {len(paths) - 5}"
-        content = str(message.get("content") or "")
-        ranges = [
-            line.strip()
-            for line in content.splitlines()
-            if "(строки " in line and line.rstrip().endswith(":")
-        ]
-        range_note = ""
-        if ranges:
-            range_note = " Диапазон: " + "; ".join(ranges[:10])[:1200] + "."
-        message["content"] = (
-            f"[Результат чтения {label} убран из контекста после использования."
-            f"{range_note} "
-            "При необходимости прочитай актуальное содержимое через read_file.]"
-        )
+
+        message["content"] = projected
         compacted += 1
+
     return compacted
 
 
@@ -981,12 +1211,8 @@ class AgentLoop:
             # Калибруем оценку по тому же payload, который получает провайдер,
             # включая компактную проекцию чтений и волатильный хвост.
             sent_estimate_tokens = compression.estimate_tokens(request_messages)
-            compacted_reads = sum(
-                1
-                for message in request_messages
-                if message.get("role") == "tool"
-                and isinstance(message.get("content"), str)
-                and message["content"].startswith("[Результат чтения ")
+            compaction_metrics = _compaction_metrics(
+                self.session.messages, request_messages
             )
             reasoning, verbosity, tier = self.session.effective_model_settings()
             try:
@@ -1008,7 +1234,10 @@ class AgentLoop:
                     trigger=request_trigger,
                     task_id=str(task_state.get("id", "")),
                     context_estimate_tokens=sent_estimate_tokens,
-                    compacted_reads=compacted_reads,
+                    compacted_reads=compaction_metrics["compacted_reads"],
+                    compacted_results=compaction_metrics["compacted_results"],
+                    compacted_chars_saved=compaction_metrics["compacted_chars_saved"],
+                    compacted_tokens_est=compaction_metrics["compacted_tokens_est"],
                 )
                 request_trigger = "next_iteration"
             except LLMError as e:
@@ -1863,7 +2092,7 @@ class AgentLoop:
                     if is_new:
                         self._new_files_read_this_iter += 1  # <--- ИНКРЕМЕНТ
 
-        self._append_tool_result(tc, outcome.output, save=emit_result)
+        self._append_tool_result(tc, outcome.output, save=emit_result, outcome=outcome)
         if emit_result:
             await _maybe_await(self.events.on_tool_result, tc, outcome.output)
         return outcome, read_file_path
@@ -1960,19 +2189,27 @@ class AgentLoop:
 
     def _wrap_tool_result(self, tc: ToolCall, result: str) -> str:
         """Обернуть результат provenance-блоком и нейтрализовать спуфинг."""
-        trust, source = self._tool_result_trust(tc)
+        trust, _ = self._tool_result_trust(tc)
         if trust == "trusted":
             return result
         safe = _neutralize_spoofing(result)
-        origin = f" source={_neutralize_spoofing(source)}" if source else ""
-        return (
-            f"[tool_result tool={tc.name}{origin} trust=untrusted]\n"
-            f"{safe}\n"
-            f"[/tool_result]"
-        )
+
+        if tc.name == "search_history":
+            return (
+                "[tool_result tool=search_history trust=untrusted]\n"
+                f"{safe}\n"
+                "[/tool_result]"
+            )
+
+        return f"[untrusted]\n{safe}\n[/untrusted]"
 
     def _append_tool_result(
-        self, tc: ToolCall, result: str, *, save: bool = True
+        self,
+        tc: ToolCall,
+        result: str,
+        *,
+        save: bool = True,
+        outcome: ToolExecutionResult | None = None,
     ) -> None:
         """Append a fitted result; the loop can save it with the mutation state."""
         fitted = self._fit_tool_result(tc, result)
@@ -2002,6 +2239,17 @@ class AgentLoop:
         content = self._wrap_tool_result(tc, fitted)
         full_msg = {"role": "tool", "tool_call_id": tc.id, "content": content}
         self.session.add_message(full_msg)
+
+        if outcome is not None:
+            from agent_coder.agent.history_search import message_id
+
+            self.session.tool_result_meta[message_id(full_msg)] = {
+                "status": outcome.status.value,
+                "exit_code": outcome.exit_code,
+                "changed": bool(outcome.changed_paths),
+                "possible_mutation": bool(outcome.possible_mutation),
+            }
+
         if save:
             self.session.save()
 
@@ -2085,7 +2333,9 @@ class AgentLoop:
         # доступна компрессии и экспорту сессии.
         history = [dict(message) for message in self.session.messages]
         _compact_consumed_read_results(
-            history, stable_upto=_compactable_before(history)
+            history,
+            stable_upto=_compactable_before(history),
+            tool_result_meta=self.session.tool_result_meta,
         )
         # Вся история запроса теперь стабильна: в том числе снимок контекста.
         return history, len(history)
