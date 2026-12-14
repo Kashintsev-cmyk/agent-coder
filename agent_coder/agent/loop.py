@@ -944,6 +944,31 @@ class AgentLoop:
             self.session.add_usage(response.usage)
             await _maybe_await(self.events.on_usage, response.usage)
 
+            if getattr(response, "finish_reason", "") == "length":
+                msg = (
+                    "LLM достигла лимита генерации. Ответ не завершён. "
+                    "Инструменты из этого ответа не выполнены. "
+                    "Сессия сохранена; задачу можно продолжить вручную."
+                )
+                logger.warning("LLM finish_reason=length")
+                self.session.save()
+                await _maybe_await(self.events.on_error, msg)
+                self._log_task_metrics(
+                    iterations=iteration,
+                    verifications=successful_checks,
+                    task_tokens=(
+                        self._usage_tokens(self.session.total_usage) - started_tokens
+                    ),
+                )
+                return LoopResult(
+                    iterations_used=iteration,
+                    consecutive_errors=consecutive_errors,
+                    provider_error=True,
+                    error_message=msg,
+                    task_cost=self.session.total_usage.cost - start_cost,
+                    work_state_updates=work_state_updates,
+                )
+
             # Наблюдаемость: кеш «работает», но читается только маленький
             # префикс, а история каждый раз пишется заново. Сессию не
             # останавливаем — только пишем warning, чтобы режим был заметен.

@@ -333,3 +333,44 @@ def test_web_search_available_in_plan_and_act():
     registry = build_registry()
     names = {t.name for t in registry.all()}
     assert "web_search" in names
+
+
+@pytest.mark.asyncio
+async def test_truncated_search_reports_usage(monkeypatch):
+    from agent_coder.llm.types import AssistantMessage, ChatResponse
+
+    monkeypatch.setattr(ws.config, "ROUTERAI_API_KEY", "test-key")
+    reported = []
+    calls = []
+
+    class Client:
+        async def start(self):
+            pass
+
+        async def close(self):
+            pass
+
+        async def chat(self, messages, **kwargs):
+            calls.append(kwargs)
+            return ChatResponse(
+                message=AssistantMessage(content="partial"),
+                usage=Usage(cost=0.02),
+                finish_reason="length",
+            )
+
+    async def on_usage(usage):
+        reported.append(usage)
+
+    monkeypatch.setattr(ws, "LLMClient", Client)
+    ctx = ws.ToolContext(
+        workspace="/tmp",
+        mode=None,
+        model="model",
+        on_usage=on_usage,
+    )
+
+    result = await ws.web_search_tool.executor({"query": "test"}, ctx)
+
+    assert result.status == ToolStatus.ERROR
+    assert reported == [Usage(cost=0.02)]
+    assert len(calls) == 1

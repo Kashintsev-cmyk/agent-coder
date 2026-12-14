@@ -805,6 +805,10 @@ async def compress(session, client) -> CompressionResult | None:
     # request_count). Учитываем ДО early-return ниже — деньги потрачены
     # и на пустой ответ.
     session.total_usage = session.total_usage + resp.usage
+    if getattr(resp, "finish_reason", "") == "length":
+        logger.warning("compress: finish_reason=length — история сохранена")
+        _register_failure(session.id)
+        return None
     if not text:
         logger.warning("compress: пустой ответ модели — пропускаю")
         _register_failure(session.id)

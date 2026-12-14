@@ -169,6 +169,12 @@ async def _execute_result(
     answer = response.message.content or ""
     if ctx.on_usage is not None:
         await ctx.on_usage(response.usage)
+    if getattr(response, "finish_reason", "") == "length":
+        logger.warning("web_search: finish_reason=length")
+        return ToolExecutionResult(
+            "Ошибка: результат поиска обрезан лимитом генерации.",
+            ToolStatus.ERROR,
+        )
     sources = _extract_annotations(response)
     return ToolExecutionResult(
         _format(query, answer, sources), ToolStatus.SUCCESS_NO_CHANGE

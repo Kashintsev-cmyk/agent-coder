@@ -223,15 +223,19 @@ async def test_flex_network_retry_preserves_tier(monkeypatch, error_type):
     assert all(call["service_tier"] == "flex" for call in calls)
 
 
-def test_minimal():
-    # max_tokens есть всегда: лимит выхода — страховка от «улетевшей»
-    # генерации, без него провайдер разрешает до 128K токенов.
+def test_minimal(monkeypatch):
+    monkeypatch.setattr(config, "MAX_OUTPUT_TOKENS", 0)
     kw = _build_request_kwargs("m", [{"role": "user", "content": "x"}])
     assert kw == {
         "model": "m",
         "messages": [{"role": "user", "content": "x"}],
-        "max_tokens": config.MAX_OUTPUT_TOKENS,
     }
+
+
+def test_positive_config_output_limit(monkeypatch):
+    monkeypatch.setattr(config, "MAX_OUTPUT_TOKENS", 32768)
+    kw = _build_request_kwargs("m", [])
+    assert kw["max_tokens"] == 32768
 
 
 def test_max_tokens_explicit_overrides_default():
@@ -567,3 +571,25 @@ def test_reasoning_xhigh_gpt6_passes_through():
 def test_claude_no_temperature():
     kw = _build_request_kwargs("anthropic/claude-haiku-5.5", [], temperature=0.0)
     assert "temperature" not in kw
+
+
+@pytest.mark.asyncio
+async def test_chat_preserves_finish_reason(monkeypatch):
+    message = SimpleNamespace(content="partial", tool_calls=[], model_extra={})
+
+    async def create(**kwargs):
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=message, finish_reason="length")],
+            usage=None,
+        )
+
+    client = LLMClient()
+    monkeypatch.setattr(
+        client,
+        "_client",
+        SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        ),
+    )
+    response = await client.chat(messages=[], model="test/model")
+    assert response.finish_reason == "length"

@@ -865,3 +865,31 @@ async def test_compress_calibration_taken_before_reset():
     raw_after = compression.estimate_tokens(s.messages)
     assert comp.tokens_after == pytest.approx(raw_after * 2, rel=0.01)
     assert comp.tokens_after < comp.tokens_before
+
+
+@pytest.mark.asyncio
+async def test_truncated_summary_preserves_history():
+    from copy import deepcopy
+
+    from agent_coder.llm.types import AssistantMessage, ChatResponse
+
+    class Client(_FakeClient):
+        async def chat(self, messages, **kwargs):
+            self.calls.append({"messages": messages, "kwargs": kwargs})
+            return ChatResponse(
+                message=AssistantMessage(content="partial summary"),
+                usage=Usage(cost=0.01),
+                finish_reason="length",
+            )
+
+    s = _session_for_compress()
+    before = deepcopy(s.messages)
+    cost_before = s.total_usage.cost
+    client = Client(reply="partial")
+
+    result = await compress(s, client)
+
+    assert result is None
+    assert s.messages == before
+    assert len(client.calls) == 1
+    assert s.total_usage.cost == pytest.approx(cost_before + 0.01)

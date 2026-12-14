@@ -516,7 +516,11 @@ class LLMClient:
             reasoning=_extract_reasoning(msg),
         )
         return ChatResponse(
-            message=assistant, usage=usage, raw=response, provider=provider
+            message=assistant,
+            usage=usage,
+            raw=response,
+            provider=provider,
+            finish_reason=getattr(choice, "finish_reason", None) or "",
         )
 
     async def _with_retry(self, factory, op_name: str, source: str = "unknown"):

@@ -139,3 +139,49 @@ async def test_429_stops_without_rotation(monkeypatch) -> None:
     assert "Ошибка запроса к LLM" in res.error_message
     assert "429 rate limit" in res.error_message
     assert client.calls == 1  # без ротации модели
+
+
+@pytest.mark.asyncio
+async def test_truncated_response_stops_without_retry(monkeypatch):
+    from agent_coder.llm.types import ToolCall
+
+    class Client:
+        calls = 0
+
+        async def chat(self, messages, **kwargs):
+            self.calls += 1
+            return ChatResponse(
+                message=AssistantMessage(
+                    content="partial",
+                    tool_calls=[
+                        ToolCall(
+                            id="call-1",
+                            name="write_file",
+                            arguments={"path": "test.py"},
+                        )
+                    ],
+                ),
+                usage=Usage(input_tokens=100, output_tokens=20, cost=0.5),
+                finish_reason="length",
+            )
+
+    class Registry(_EmptyRegistry):
+        def get(self, name):
+            pytest.fail("Truncated tool call must not execute")
+
+    s = _session()
+    client = Client()
+    loop = AgentLoop(
+        client=client,
+        registry=Registry(),
+        session=s,
+        events=_events(),
+    )
+
+    res = await loop.run("задача")
+    assert res.provider_error
+    assert client.calls == 1
+    assert res.task_cost == pytest.approx(0.5)
+    assert s.total_usage.cost == pytest.approx(0.5)
+    assert "лимита генерации" in res.error_message
+    assert not any(m.get("tool_calls") for m in s.messages)
