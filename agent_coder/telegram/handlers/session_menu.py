@@ -134,15 +134,12 @@ async def cb_menu_reasoning(query: CallbackQuery) -> None:
             "другой endpoint может его игнорировать.</i>"
         )
     elif session.model in REASONING_NO_NONE_MODELS:
-        note = (
-            "\n\n<i>Модель не принимает «none» (400). "
-            "Минимальный уровень — low; «выключено» = не отправлять параметр.</i>"
-        )
+        note = "\n\n<i>Модель не принимает «none» (400). Минимальный уровень — low.</i>"
     else:
         note = ""
     await query.message.edit_text(
         f"💭 <b>Уровень reasoning</b>\n\nТекущий: "
-        f"<b>{session.reasoning_effort or 'не задано'}</b>"
+        f"<b>{session.reasoning_effort or 'по умолчанию'}</b>"
         f"{note}",
         reply_markup=keyboards.reasoning_keyboard(
             session.reasoning_effort, levels=levels
@@ -163,13 +160,13 @@ async def cb_setreason(query: CallbackQuery) -> None:
     from agent_coder.models import reasoning_levels_for
 
     levels = reasoning_levels_for(session.model, bool(m and m.reasoning_effort))
-    if not levels or (level != "unset" and level not in levels):
+    if not levels or level not in levels:
         await query.answer("Этот уровень недоступен для модели", show_alert=True)
         return
-    session.set_reasoning("" if level == "unset" else level)
+    session.set_reasoning(level)
     session.save()
     await query.message.edit_text(
-        f"✅ Reasoning: <b>{session.reasoning_effort or 'не задано'}</b>",
+        f"✅ Reasoning: <b>{session.reasoning_effort or 'по умолчанию'}</b>",
         reply_markup=keyboards.session_menu_keyboard(session),
         parse_mode="HTML",
     )
@@ -195,7 +192,7 @@ async def cb_menu_verbosity(query: CallbackQuery) -> None:
         return
     cur = session.verbosity or ""
     await query.message.edit_text(
-        f"📏 <b>Verbosity</b>\n\nТекущий: <b>{session.verbosity or 'не задано'}</b>",
+        f"📏 <b>Verbosity</b>\n\nТекущий: <b>{session.verbosity or 'по умолчанию'}</b>",
         reply_markup=keyboards.verbosity_keyboard(cur, levels=levels),
         parse_mode="HTML",
     )
@@ -217,15 +214,15 @@ async def cb_setverbosity(query: CallbackQuery) -> None:
         for level in verbosity_levels_for(session.model, bool(m and m.verbosity))
         if level in VERBOSITY_SETTINGS_LEVELS
     ]
-    if level != "unset" and level not in levels:
+    if level not in levels:
         await query.answer(
             "Этот уровень verbosity недоступен для модели", show_alert=True
         )
         return
-    session.set_verbosity("" if level == "unset" else level)
+    session.set_verbosity(level)
     session.save()
     await query.message.edit_text(
-        f"✅ Verbosity: <b>{session.verbosity or 'не задано'}</b>",
+        f"✅ Verbosity: <b>{session.verbosity or 'по умолчанию'}</b>",
         reply_markup=keyboards.session_menu_keyboard(session),
         parse_mode="HTML",
     )

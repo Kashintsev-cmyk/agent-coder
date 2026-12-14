@@ -36,7 +36,7 @@ def test_active_prompt_describes_workflow_without_removed_modes():
     assert "Определяй характер работы по запросу пользователя" in text
     assert "не разрешает изменение файлов проекта" in text
     assert "PLAN — единственный рабочий режим" not in text
-    assert "push через `run_command` требует" in text
+    assert "`git_push`" in text
     assert "При этом соблюдай подтверждения инструментов" in text
     assert "в AUDIT —" not in text
     assert "вердиктов в VERIFY" not in text

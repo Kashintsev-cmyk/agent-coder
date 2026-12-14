@@ -459,3 +459,86 @@ git_show_tool = Tool(
     executor=_show_result,
     read_only=True,
 )
+
+
+# ---------- git_push ----------
+
+
+async def _push_result(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResult:
+    code, out, err = await _run_git(ctx, "status", "--porcelain=v1")
+    if code != 0:
+        return _error(f"git status упал (код {code}): {err.strip()}")
+    if out.strip():
+        return _error(
+            "Рабочее дерево не чистое. "
+            "Публикация требует отдельного решения пользователя."
+        )
+
+    code, out, err = await _run_git(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+    branch = out.strip()
+    if code != 0 or not branch:
+        return _error("Не удалось определить текущую ветку")
+
+    code, out, err = await _run_git(
+        ctx,
+        "for-each-ref",
+        "--format=%(upstream:remotename)%09%(upstream:remoteref)",
+        f"refs/heads/{branch}",
+    )
+    parts = out.strip().split("\t")
+    if code != 0 or len(parts) != 2:
+        return _error("Для текущей ветки не настроен upstream")
+
+    remote, remote_ref = parts
+    if (
+        not remote
+        or remote == "."
+        or remote.startswith("-")
+        or not remote_ref.startswith("refs/heads/")
+    ):
+        return _error("Некорректный upstream для публикации")
+
+    code, out, err = await _run_git(
+        ctx,
+        "push",
+        "--porcelain",
+        "--no-force",
+        "--no-follow-tags",
+        "--recurse-submodules=no",
+        "--",
+        remote,
+        f"refs/heads/{branch}:{remote_ref}",
+        timeout=120,
+    )
+    details = _truncate("\n".join(part.strip() for part in (out, err) if part.strip()))
+    if code != 0:
+        return ToolExecutionResult(
+            f"git push упал (код {code}): {details}",
+            ToolStatus.ERROR,
+            exit_code=code,
+        )
+    return ToolExecutionResult(
+        f"Git push выполнен: {branch} → {remote}/{remote_ref[11:]}.\n{details}",
+        ToolStatus.SUCCESS_EFFECT_UNKNOWN,
+        exit_code=0,
+    )
+
+
+git_push_tool = Tool(
+    name="git_push",
+    description=(
+        "Опубликовать текущую ветку в настроенный upstream. "
+        "Самостоятельно проверяет состояние рабочего дерева и ветку. "
+        "Только по явной просьбе пользователя о push, "
+        "с соблюдением политики публикации. "
+        "Не создаёт коммиты, не использует force-push."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {},
+        "additionalProperties": False,
+    },
+    executor=_push_result,
+    requires_approval=True,
+    read_only=False,
+)

@@ -1177,3 +1177,127 @@ async def test_local_report_after_previous_edits(tmp_path, scenario, expected_ca
     }:
         assert not result.completed
         assert not result.verification_passed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario, expected_calls",
+    [
+        ("success", 1),
+        ("error", 2),
+        ("denied", 2),
+        ("mutation", 2),
+        ("unknown_mutation", 2),
+        ("compound", 2),
+        ("no_marker", 2),
+        ("nonzero_exit", 2),
+    ],
+)
+async def test_local_push_report(tmp_path, scenario, expected_calls):
+    from dataclasses import replace
+
+    from agent_coder.tools.git import git_push_tool
+
+    session = _session(str(tmp_path))
+    received = []
+    approved = []
+    executed = []
+    texts = []
+
+    async def execute(args, ctx):
+        executed.append(args)
+
+        if scenario == "error":
+            return ToolExecutionResult("push failed", ToolStatus.ERROR, exit_code=1)
+
+        if scenario == "mutation":
+            (tmp_path / "hook_generated.py").write_text("x = 1")
+
+        return ToolExecutionResult(
+            "push result",
+            ToolStatus.SUCCESS_EFFECT_UNKNOWN,
+            exit_code=1 if scenario == "nonzero_exit" else 0,
+            possible_mutation=scenario == "unknown_mutation",
+        )
+
+    class Registry(_Registry):
+        def get(self, name):
+            if name == "git_push":
+                return replace(git_push_tool, executor=execute)
+            return super().get(name)
+
+    class Client:
+        async def chat(self, messages, **kwargs):
+            received.append(list(messages))
+            if len(received) == 1:
+                content = "" if scenario == "no_marker" else "[LOCAL_VERIFIED_REPORT]"
+                calls = [ToolCall(id="push", name="git_push", arguments={})]
+            else:
+                content, calls = "Ответ модели", []
+
+            return ChatResponse(
+                message=AssistantMessage(content=content, tool_calls=calls),
+                usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
+            )
+
+    async def approve(call):
+        approved.append(call.name)
+        return scenario != "denied"
+
+    events = _events()
+    events.request_approval = approve
+    events.on_assistant_text = texts.append
+
+    task = "Сделай пуш и объясни изменения" if scenario == "compound" else "Сделай пуш"
+
+    result = await AgentLoop(
+        client=Client(),
+        registry=Registry(),
+        session=session,
+        events=events,
+    ).run(task)
+
+    assert len(received) >= expected_calls
+    assert approved == ["git_push"]
+    assert len(executed) == (0 if scenario == "denied" else 1)
+
+    if scenario == "success":
+        assert len(received) == 1
+        assert result.completed
+        assert not result.verification_required
+        assert "Git push завершился с кодом 0" in result.final_text
+        assert texts == [result.final_text]
+        assert session.messages[-1]["content"] == result.final_text
+    else:
+        assert not any("Git push завершился с кодом 0" in text for text in texts)
+        if scenario not in {"mutation", "unknown_mutation"}:
+            assert len(received) == expected_calls
+
+    if scenario in {"mutation", "unknown_mutation"}:
+        assert result.verification_required
+        assert not result.completed
+
+
+@pytest.mark.asyncio
+async def test_git_push_snapshot_detects_hook_mutation(tmp_path):
+    from dataclasses import replace
+
+    from agent_coder.agent.tool_execution import execute_tool
+    from agent_coder.llm.types import ToolCall
+    from agent_coder.tools.git import git_push_tool
+    from agent_coder.tools.registry import ToolContext
+
+    async def fake_push(args, ctx):
+        (tmp_path / "hook_generated.py").write_text("x = 1")
+        return ToolExecutionResult(
+            "push result",
+            ToolStatus.SUCCESS_EFFECT_UNKNOWN,
+            exit_code=0,
+        )
+
+    tool = replace(git_push_tool, executor=fake_push)
+    call = ToolCall(id="push", name="git_push", arguments={})
+    result = await execute_tool(call, tool, ToolContext(workspace=str(tmp_path)))
+
+    assert result.changed_paths == ("hook_generated.py",)
+    assert not result.possible_mutation

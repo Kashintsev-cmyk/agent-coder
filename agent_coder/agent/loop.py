@@ -956,6 +956,27 @@ class AgentLoop:
                 bool(calls)
                 and (assistant_msg.content or "").strip() == LOCAL_REPORT_MARKER
             )
+            simple_push_requests = {
+                "push",
+                "git push",
+                "пуш",
+                "сделай пуш",
+                "сделай push",
+                "выполни пуш",
+                "выполни push",
+            }
+            local_push = (
+                local_marker
+                and len(calls) == 1
+                and calls[0].name == "git_push"
+                and not calls[0].arguments
+                and str(task_state.get("request", task)).strip().lower().rstrip(".!")
+                in simple_push_requests
+                and not verification.changed_paths
+                and not verification.possible_mutation
+                and not verification_required
+            )
+            local_push_passed = False
             local_check = ""
             if (
                 local_marker
@@ -1027,6 +1048,9 @@ class AgentLoop:
                             error_message=msg,
                             task_cost=self.session.total_usage.cost - start_cost,
                             work_state_updates=work_state_updates,
+                            changed_paths=tuple(sorted(verification.changed_paths)),
+                            verification_required=True,
+                            verification_passed=False,
                         )
                     task_state["possible_mutation"] = verification.possible_mutation
                     self.session.add_message(
@@ -1076,6 +1100,13 @@ class AgentLoop:
                     )
                     continue
                 tool_outcome, _ = await self._handle_tool_call(tc, emit_result=False)
+                if local_push:
+                    local_push_passed = (
+                        tool_outcome.status == ToolStatus.SUCCESS_EFFECT_UNKNOWN
+                        and tool_outcome.exit_code == 0
+                        and not tool_outcome.changed_paths
+                        and not tool_outcome.possible_mutation
+                    )
                 if local_check and tc is not calls[-1]:
                     local_edits_ok = (
                         tool_outcome.status == ToolStatus.SUCCESS_CHANGED
@@ -1205,6 +1236,20 @@ class AgentLoop:
                 persist_watchdog()
                 self.session.save()
                 await _maybe_await(self.events.on_tool_result, tc, tool_outcome.output)
+
+            if (
+                local_push_passed
+                and not verification.changed_paths
+                and not verification.possible_mutation
+                and not verification_required
+            ):
+                final_text = (
+                    "Готово: текущая ветка отправлена "
+                    "в настроенный upstream. Git push завершился с кодом 0."
+                )
+                self.session.add_message({"role": "assistant", "content": final_text})
+                await _maybe_await(self.events.on_assistant_text, final_text)
+                break
 
             if (
                 local_check_passed

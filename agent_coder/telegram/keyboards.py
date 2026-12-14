@@ -239,14 +239,6 @@ def reasoning_keyboard(
                 )
             ]
         )
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="▫️ Не задано",
-                callback_data="setreason:unset",
-            )
-        ]
-    )
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="session_back")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -275,14 +267,6 @@ def verbosity_keyboard(
                 )
             ]
         )
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text="▫️ Не задано",
-                callback_data="setverbosity:unset",
-            )
-        ]
-    )
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="session_back")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -343,7 +327,7 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     if reasoning_levels_for(session.model, bool(m and m.reasoning_effort)):
         quick.append(
             InlineKeyboardButton(
-                text=f"💭 reasoning: {reasoning or 'не задано'}",
+                text=f"💭 reasoning: {reasoning or 'по умолчанию'}",
                 callback_data="menu_reasoning",
             )
         )
@@ -356,7 +340,7 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     from agent_coder.models import verbosity_levels_for
 
     if verbosity_levels_for(session.model, bool(m and m.verbosity)):
-        v = verbosity or "не задано"
+        v = verbosity or "по умолчанию"
         quick.append(
             InlineKeyboardButton(
                 text=f"📏 {v}",

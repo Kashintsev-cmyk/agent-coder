@@ -7,6 +7,7 @@ from agent_coder.tools.git import (
     git_commit_tool,
     git_diff_tool,
     git_log_tool,
+    git_push_tool,
     git_show_tool,
     git_snapshot_tool,
     git_status_tool,
@@ -53,6 +54,7 @@ def build_registry(*, include_web_search: bool = True) -> ToolRegistry:
     registry.register(git_add_tool)
     registry.register(git_unstage_tool)
     registry.register(git_commit_tool)
+    registry.register(git_push_tool)
     # Рабочая память (structured memory, переживает compress)
     registry.register(update_work_state_tool)
     return registry

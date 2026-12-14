@@ -106,7 +106,7 @@ async def execute_tool(
                 # Ошибка классификатора — сохраняем осторожный snapshot.
                 safe_read_only_command = False
 
-    observe_workspace = tc.name in _INDEX_ONLY_TOOLS or (
+    observe_workspace = tc.name in (_INDEX_ONLY_TOOLS | {"git_push"}) or (
         tc.name == "run_command" and not safe_read_only_command
     )
     before = _workspace_snapshot(ctx.workspace) if observe_workspace else None
