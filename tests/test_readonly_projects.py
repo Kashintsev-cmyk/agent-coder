@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from agent_coder.agent import loop as loop_module
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.tools.list_files import _execute_result as list_files
 from agent_coder.tools.read_file import _execute_result as read_file
@@ -48,7 +47,6 @@ def ctx(projects):
     main, peer = projects
     return ToolContext(
         workspace=str(main),
-        mode=Mode.ACT,
         project_aliases={"peer": str(peer)},
     )
 
@@ -98,7 +96,6 @@ def test_legacy_session_readonly_projects_are_ignored(projects):
     session = Session.new(
         workspace=str(main),
         model="test",
-        mode=Mode.ACT,
     )
     legacy_data = session.to_dict()
     legacy_data["readonly_projects"] = {"manual": "/manual/project"}

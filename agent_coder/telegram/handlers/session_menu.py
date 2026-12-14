@@ -265,7 +265,7 @@ async def cb_session_back(query: CallbackQuery) -> None:
         return
     await query.message.edit_text(
         f"Сессия: <b>{session.title}</b>\n"
-        f"<code>{session.id}</code> · {session.mode.value}\n"
+        f"<code>{session.id}</code>\n"
         f"Стоимость: {_fmt_cost(session.total_usage.cost)}",
         reply_markup=keyboards.session_menu_keyboard(session),
         parse_mode="HTML",

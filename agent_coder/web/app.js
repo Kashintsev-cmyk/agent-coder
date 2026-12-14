@@ -433,7 +433,7 @@ function renderSessions(sessions) {
     button.textContent = session.title || session.preview || "Новая сессия";
 
     const detail = document.createElement("span");
-    detail.textContent = `${session.project || "проект"} · ${session.mode} · ${session.model}`;
+    detail.textContent = `${session.project || "проект"} · ${session.model}`;
     button.append(detail);
 
     const more = document.createElement("button");

@@ -33,7 +33,7 @@ _COMMON_KEYS = frozenset(
         "default_verbosity",
         "reasoning_sets",
         "default_model",
-        "recommended_by_mode",
+        "recommended_model",
         "summary",
     }
 )
@@ -160,8 +160,7 @@ def _check_refs(common: dict[str, Any], reg: Registry) -> None:
                 f"common.json: summary.by_model[{source!r}]={summarizer!r} нет в каталоге"
             )
     refs: dict[str, str] = {"default_model": common["default_model"]}
-    for mode, mid in common["recommended_by_mode"].items():
-        refs[f"recommended_by_mode[{mode!r}]"] = mid
+    refs["recommended_model"] = common["recommended_model"]
     for where, mid in refs.items():
         if mid not in reg.catalog:
             raise ValueError(f"common.json: {where}={mid!r} нет в каталоге моделей")
@@ -177,7 +176,7 @@ _check_refs(_COMMON, _REG)
 
 CURATED_ORDER: tuple[str, ...] = tuple(_COMMON["curated_order"])
 DEFAULT_MODEL_ID: str = _COMMON["default_model"]
-RECOMMENDED_MODEL_BY_MODE: dict[str, str] = dict(_COMMON["recommended_by_mode"])
+RECOMMENDED_MODEL_ID: str = _COMMON["recommended_model"]
 SUMMARY_MODELS: dict[str, str] = dict(_COMMON["summary"]["by_model"])
 MODEL_MODE_FIT: dict[str, list[str]] = _REG.mode_fit
 MODEL_HISTORY_TOKEN_LIMIT_DEFAULTS: dict[str, int] = _REG.history_limits

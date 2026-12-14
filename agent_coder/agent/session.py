@@ -14,7 +14,6 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.config import config
 from agent_coder.llm.types import Usage, format_cost
 
@@ -66,7 +65,6 @@ class Session:
     id: str
     workspace: str
     model: str
-    mode: Mode
     # B2 provenance: логическое имя проекта (na_shtile, weather-bot,
     # agent_coder). Пусто = неизвестно (старые сессии / CLI без --project).
     project: str = ""
@@ -228,7 +226,6 @@ class Session:
         cls,
         workspace: str,
         model: str,
-        mode: Mode,
         title: str = "",
         web_search: bool = False,
         model_manual: bool = False,
@@ -241,7 +238,6 @@ class Session:
             id=uuid.uuid4().hex[:8],
             workspace=workspace,
             model=model,
-            mode=mode,
             project=project,
             chat_id=chat_id,
             title=title,
@@ -286,7 +282,6 @@ class Session:
             workspace=str(workspace),
             model=model or source.model,
             model_manual=model is not None or source.model_manual,
-            mode=Mode.PLAN,
             project=source.project,
             chat_id=source.chat_id,
             title=f"Продолжение: {source.title or source.id}"[:120],
@@ -479,7 +474,6 @@ class Session:
         # A12: флаг происхождения объекта — не данные сессии. В файл не
         # пишем, иначе from_dict(**data) получит неожидаемый kwargs.
         d.pop("_light", None)
-        d["mode"] = self.mode.value
         d["total_usage"] = asdict(self.total_usage)
         return d
 
@@ -526,11 +520,10 @@ class Session:
         data.setdefault("reasoning_user_set", False)
         data.setdefault("verbosity_user_set", False)
         data["explicit_settings_version"] = 3
-        # Все сессии используют единый рабочий режим PLAN.
-        _raw_mode = data.get("mode", "act")
-        if _raw_mode in ("chat", "audit", "act"):
-            _raw_mode = "plan"
-        data["mode"] = Mode(_raw_mode)
+        # Legacy metadata: validate old values, then discard.
+        raw_mode = data.pop("mode", "plan")
+        if raw_mode not in ("plan", "act", "chat", "audit"):
+            raise ValueError(f"Unknown legacy mode: {raw_mode!r}")
         data["total_usage"] = Usage(**data["total_usage"])
         if "title" not in data or not data["title"]:
             data["title"] = _make_default_title(data.get("messages", []))
@@ -590,18 +583,11 @@ class Session:
         Используется в list_all()/latest() — для UI-списков, где messages
         не нужны. Для полноценной работы нужен Session.load(id).
         """
-        # Облегчённая загрузка использует ту же миграцию без чтения истории.
-        raw_mode = "plan" if meta.mode in ("chat", "audit", "act") else meta.mode
-        try:
-            mode = Mode(raw_mode)
-        except ValueError:
-            mode = Mode.PLAN
         usage = Usage(cost=float(meta.cost))
         session = cls(
             id=meta.id,
             workspace=meta.workspace,
             model=meta.model,
-            mode=mode,
             title=meta.title,
             request_count=meta.request_count,
             created_at=meta.created_at,

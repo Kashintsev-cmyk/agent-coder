@@ -4,7 +4,6 @@ import importlib
 
 import pytest
 
-from agent_coder.agent.modes import Mode
 from agent_coder.shell_runner import ShellResult
 from agent_coder.tools.registry import ToolContext, ToolStatus
 
@@ -24,7 +23,7 @@ async def test_run_command_passes_clean_env(monkeypatch, tmp_path):
     monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
     await run_command._execute(
         {"command": "echo ok"},
-        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+        ToolContext(workspace=str(tmp_path)),
     )
 
     assert captured["env"].get("PATH") == "/trusted/bin:/usr/bin"
@@ -38,7 +37,7 @@ async def test_run_command_passes_clean_env(monkeypatch, tmp_path):
 )
 async def test_run_command_pipeline_status(tmp_path, command, expected):
     result = await run_command._execute(
-        {"command": command}, ToolContext(workspace=str(tmp_path), mode=Mode.PLAN)
+        {"command": command}, ToolContext(workspace=str(tmp_path))
     )
     assert result.exit_code == expected
     assert result.status == (
@@ -57,7 +56,7 @@ async def test_run_command_keeps_sibling_project_readable(monkeypatch, tmp_path)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     result = await run_command._execute(
         {"command": "cat ../neighbor/README.md"},
-        ToolContext(workspace=str(workspace), mode=Mode.ACT),
+        ToolContext(workspace=str(workspace)),
     )
 
     assert result.status == ToolStatus.SUCCESS_NO_CHANGE
@@ -72,7 +71,7 @@ async def test_nonzero_exit_code_is_error(monkeypatch, tmp_path):
     monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
     result = await run_command._execute(
         {"command": "false"},
-        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+        ToolContext(workspace=str(tmp_path)),
     )
 
     assert result.status == ToolStatus.ERROR
@@ -88,7 +87,7 @@ async def test_successful_read_only_command_has_no_change(monkeypatch, tmp_path)
     monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
     result = await run_command._execute(
         {"command": "ls"},
-        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+        ToolContext(workspace=str(tmp_path)),
     )
 
     assert result.status == ToolStatus.SUCCESS_NO_CHANGE
@@ -104,7 +103,7 @@ async def test_successful_mutating_command_effect_is_unverified(monkeypatch, tmp
     monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
     result = await run_command._execute(
         {"command": "python script.py"},
-        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+        ToolContext(workspace=str(tmp_path)),
     )
 
     assert result.status == ToolStatus.SUCCESS_EFFECT_UNKNOWN
@@ -125,7 +124,7 @@ async def test_timeout_preserves_partial_stdout_and_stderr(monkeypatch, tmp_path
     monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
     result = await run_command._execute(
         {"command": "long-running-command"},
-        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+        ToolContext(workspace=str(tmp_path)),
     )
 
     assert result.status == ToolStatus.ERROR
@@ -150,7 +149,7 @@ async def test_truncated_output_is_explicit_and_discourages_identical_rerun(
     monkeypatch.setattr(run_command, "run_shell", fake_run_shell)
     result = await run_command._execute(
         {"command": "large-command"},
-        ToolContext(workspace=str(tmp_path), mode=Mode.ACT),
+        ToolContext(workspace=str(tmp_path)),
     )
 
     assert "captured output" in result.output

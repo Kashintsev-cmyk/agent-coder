@@ -1,4 +1,4 @@
-"""Роутер моделей: дефолт по режиму сессии и проверка размера контекста.
+"""Роутер моделей: рекомендованная модель и проверка размера контекста.
 
 Логика (вариант «б» — ручной выбор приоритетен):
 
@@ -6,7 +6,7 @@
   роутер её НЕ трогает.
 - Если модель не выбрана вручную (``model_manual=False``) и включён
   ``MODEL_ROUTER_ENABLED`` — при старте задачи подставляется
-  ``RECOMMENDED_MODEL_BY_MODE[mode]``, если она влезает по контексту;
+  ``RECOMMENDED_MODEL_ID``, если она влезает по контексту;
   иначе — первая ВЛЕЗАЮЩАЯ из единого ``MODEL_IDS`` (порядок = приоритет).
 
 Проверка размера контекста: перед выбором/переключением модели роутер
@@ -46,7 +46,7 @@ class RouterState:
 
 
 class ModelRouter:
-    """Выбор модели по режиму и проверка контекста. Ротации нет (см. DECISIONS)."""
+    """Выбор модели и проверка контекста. Ротации нет (см. DECISIONS)."""
 
     def __init__(self) -> None:
         self._models: list[str] = list(config.MODEL_IDS)
@@ -117,13 +117,12 @@ class ModelRouter:
 
     def resolve(
         self,
-        mode: str,
         manual_model: str | None = None,
         input_tokens: int = 0,
     ) -> str | None:
         """Какую модель использовать для задачи.
 
-        Приоритет: ручной выбор > recommended для режима (если влезает) >
+        Приоритет: ручной выбор > recommended (если влезает) >
         первая влезающая из ``MODEL_IDS`` > первая ``MODEL_IDS``.
         Ручной выбор не переопределяется даже при превышении контекста
         (пользователь мог сознательно выбрать конкретную модель).
@@ -134,7 +133,7 @@ class ModelRouter:
             return None
         # 1) recommendation при создании/смене режима — часть выбора
         #    модели, поэтому живёт в ядре (AGENTS.md). Не влезает — пропускаем.
-        recommended = config.RECOMMENDED_MODEL_BY_MODE.get(mode)
+        recommended = config.RECOMMENDED_MODEL_ID
         if recommended and self.fits_context(recommended, input_tokens):
             return recommended
         # 2) первая влезающая из MODEL_IDS (порядок = приоритет).
@@ -148,7 +147,6 @@ class ModelRouter:
     def chain_for(
         self,
         model_id: str,
-        mode: str,
         input_tokens: int = 0,
     ) -> list[str]:
         """Fallback-цепочка для модели: ``MODEL_IDS`` (порядок = приоритет).

@@ -12,7 +12,8 @@ import pytest
 
 from agent_coder.agent import loop as loop_mod
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode, system_prompt, volatile_block
+from agent_coder.agent.progress import _read_path_keys
+from agent_coder.agent.prompts import build_system_prompt, volatile_block
 from agent_coder.agent.session import Session
 from agent_coder.agent.work_state import make_read_digest, render_read_paths
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
@@ -78,7 +79,7 @@ def test_render_hidden_counter() -> None:
     assert "файлов скрыто" in out
 
 
-# ---------- system_prompt ----------
+# ---------- build_system_prompt ----------
 
 
 def test_prompt_includes_read_paths() -> None:
@@ -86,13 +87,13 @@ def test_prompt_includes_read_paths() -> None:
     tail = volatile_block(None, {"x.py": "x.py (5): def foo"})
     assert "[ПРОЧИТАННЫЕ ФАЙЛЫ]" in tail
     assert "x.py" in tail
-    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал" not in system_prompt(Mode.PLAN, "/tmp")
+    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал" not in build_system_prompt("/tmp")
 
 
 def test_prompt_without_read_paths_no_block() -> None:
     """Без read_paths блока нет (правило в общем системном промпте упоминает
     название — проверяем специфичную строку блока, не подстроку)."""
-    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал" not in system_prompt(Mode.PLAN, "/tmp")
+    assert "[ПРОЧИТАННЫЕ ФАЙЛЫ] — уже читал" not in build_system_prompt("/tmp")
     assert volatile_block(None, None) == ""
 
 
@@ -100,7 +101,7 @@ def test_prompt_without_read_paths_no_block() -> None:
 
 
 def test_read_paths_roundtrip() -> None:
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.read_paths = {"x.py": "x.py (5): def foo"}
     s2 = Session.from_dict(s.to_dict())
     assert s2.read_paths == {"x.py": "x.py (5): def foo"}
@@ -198,14 +199,14 @@ def test_read_paths_keys_for_read_files() -> None:
         ),
         ToolCall(id="c2", name="read_files", arguments={"paths": "a.py"}),
     ]
-    assert loop_mod._read_path_keys(calls[0]) == ["read_file:a.py", "read_file:b.py"]
-    assert loop_mod._read_path_keys(calls[1]) == []
+    assert _read_path_keys(calls[0]) == ["read_file:a.py", "read_file:b.py"]
+    assert _read_path_keys(calls[1]) == []
 
 
 @pytest.mark.asyncio
 async def test_loop_records_read_paths() -> None:
     """После read_file в session.read_paths появляется digest."""
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     loop = AgentLoop(
         client=_ReadOnceClient(), registry=_Registry(), session=s, events=_events()
@@ -302,7 +303,6 @@ async def test_compress_resets_seen_paths(monkeypatch) -> None:
     s = Session.new(
         workspace="/tmp",
         model="m",
-        mode=Mode.PLAN,
         model_manual=True,
     )
     s.messages = [{"role": "system", "content": "S"}]

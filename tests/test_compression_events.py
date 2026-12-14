@@ -10,7 +10,6 @@ import pytest
 
 from agent_coder.agent.compression import CompressionResult
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import AssistantMessage, ChatResponse, Usage
 
@@ -24,7 +23,7 @@ class _EmptyRegistry:
 
 
 def _mk_session(**kw) -> Session:
-    s = Session.new(workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="openai/gpt-6-luna")
     s.model_manual = True
     s.messages = [{"role": "system", "content": "SYS"}]
     for i in range(14):

@@ -16,7 +16,6 @@ from __future__ import annotations
 import pytest
 
 from agent_coder.agent.compression import _is_summary, compress
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import Usage
 
@@ -47,7 +46,7 @@ class _FakeClient:
 
 
 def _mk_session() -> Session:
-    s = Session.new(workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="openai/gpt-6-luna")
     s.messages = [{"role": "system", "content": "SYSTEM"}]
     for i in range(14):
         s.messages.append({"role": "user", "content": f"задача {i}"})

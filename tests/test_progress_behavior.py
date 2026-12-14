@@ -9,7 +9,6 @@ import pytest
 
 from agent_coder.agent import loop as loop_mod
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
 from agent_coder.tools.registry import ToolExecutionResult, ToolStatus
@@ -43,9 +42,6 @@ class _Registry:
 
     def get(self, name: str) -> _Tool | None:
         return self.tools.get(name)
-
-    def is_call_allowed(self, mode: Mode, tool: _Tool, args: dict[str, Any]) -> bool:
-        return True
 
 
 class _ScriptedClient:
@@ -95,12 +91,11 @@ async def _run(
     monkeypatch.setattr(
         loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", no_progress_limit
     )
-    monkeypatch.setattr(loop_mod.config, "MAX_READ_ONLY_ITERATIONS", no_progress_limit)
     monkeypatch.setattr(loop_mod.config, "MAX_IDENTICAL_CALLS", 10)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
 
-    session = Session.new(workspace=str(tmp_path), model="m", mode=Mode.ACT)
+    session = Session.new(workspace=str(tmp_path), model="m")
     session.messages = [{"role": "system", "content": "S"}]
     client = _ScriptedClient(calls)
     agent_loop = AgentLoop(
@@ -114,11 +109,9 @@ async def _run(
 
 
 @pytest.mark.asyncio
-async def test_distinct_read_paths_hit_act_read_only_limit(
-    monkeypatch, tmp_path
-) -> None:
-    async def read_file(args: dict[str, Any], ctx: Any) -> str:
-        return "file contents"
+async def test_distinct_read_paths_are_progress(monkeypatch, tmp_path) -> None:
+    async def read_file(args: dict[str, Any], ctx: Any) -> Any:
+        return _structured_read(args)
 
     result, client, _ = await _run(
         monkeypatch,
@@ -133,16 +126,17 @@ async def test_distinct_read_paths_hit_act_read_only_limit(
         no_progress_limit=2,
     )
 
-    assert result.no_progress
-    assert client.chat_calls == 3
+    assert not result.no_progress
+    assert client.chat_calls == 4
+    assert result.completed
 
 
 @pytest.mark.asyncio
 async def test_repeated_read_path_does_not_count_as_progress(
     monkeypatch, tmp_path
 ) -> None:
-    async def read_file(args: dict[str, Any], ctx: Any) -> str:
-        return "file contents"
+    async def read_file(args: dict[str, Any], ctx: Any) -> Any:
+        return _structured_read(args)
 
     result, client, _ = await _run(
         monkeypatch,
@@ -267,8 +261,8 @@ async def test_limit_result_reports_progress_from_current_wave(
 async def test_read_only_limit_resets_after_change_and_work_state_update(
     monkeypatch, tmp_path
 ) -> None:
-    async def read_file(args: dict[str, Any], ctx: Any) -> str:
-        return "file contents"
+    async def read_file(args: dict[str, Any], ctx: Any) -> Any:
+        return _structured_read(args)
 
     async def write_file(args: dict[str, Any], ctx: Any) -> ToolExecutionResult:
         return ToolExecutionResult("changed", ToolStatus.SUCCESS_CHANGED)
@@ -303,11 +297,11 @@ async def test_read_only_limit_resets_after_change_and_work_state_update(
 
 
 @pytest.mark.asyncio
-async def test_actual_file_change_resets_act_read_only_limit(
+async def test_productive_reads_continue_after_file_change(
     monkeypatch, tmp_path
 ) -> None:
-    async def read_file(args: dict[str, Any], ctx: Any) -> str:
-        return "file contents"
+    async def read_file(args: dict[str, Any], ctx: Any) -> Any:
+        return _structured_read(args)
 
     async def write_file(args: dict[str, Any], ctx: Any) -> ToolExecutionResult:
         return ToolExecutionResult("changed", ToolStatus.SUCCESS_CHANGED)
@@ -322,6 +316,7 @@ async def test_actual_file_change_resets_act_read_only_limit(
             _tool_call("read_file", {"path": "src/three.py"}, "read-3"),
             _tool_call("read_file", {"path": "src/four.py"}, "read-4"),
             _tool_call("read_file", {"path": "src/five.py"}, "read-5"),
+            None,
         ],
         _Registry(
             _Tool("read_file", read_file, read_only=True),
@@ -330,8 +325,9 @@ async def test_actual_file_change_resets_act_read_only_limit(
         no_progress_limit=2,
     )
 
-    assert result.no_progress
-    assert client.chat_calls == 6
+    assert not result.no_progress
+    assert client.chat_calls == 7
+    assert result.completed
 
 
 @pytest.mark.asyncio
@@ -422,3 +418,156 @@ async def test_failed_read_does_not_mark_path_as_seen(monkeypatch, tmp_path) -> 
 
     assert not result.no_progress
     assert client.chat_calls == 3
+
+
+def _structured_read(args):
+    from agent_coder.tools.registry import (
+        ReadFragment,
+        ToolExecutionResult,
+        ToolStatus,
+    )
+
+    return ToolExecutionResult(
+        "file contents",
+        ToolStatus.SUCCESS_NO_CHANGE,
+        read_fragments=(ReadFragment(str(args["path"]), 0, 1, "test-content"),),
+    )
+
+
+async def test_large_productive_audit_is_not_interrupted(monkeypatch, tmp_path) -> None:
+    async def read_file(args: dict[str, Any], ctx: Any) -> Any:
+        return _structured_read(args)
+
+    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS", 150)
+
+    calls = [
+        _tool_call(
+            "read_file",
+            {"path": f"src/module_{i}.py"},
+            f"read-{i}",
+        )
+        for i in range(100)
+    ]
+
+    result, client, _ = await _run(
+        monkeypatch,
+        tmp_path,
+        [*calls, None],
+        _Registry(_Tool("read_file", read_file, read_only=True)),
+        no_progress_limit=2,
+    )
+
+    assert result.completed
+    assert not result.no_progress
+    assert not result.limit_reached
+    assert client.chat_calls == 101
+
+
+@pytest.mark.parametrize("pattern", ["A", "AB", "ABC"])
+async def test_agent_loop_detects_repeated_read_cycles(
+    monkeypatch, tmp_path, pattern
+) -> None:
+    async def read_file(args: dict[str, Any], ctx: Any) -> Any:
+        return _structured_read(args)
+
+    # _run normally sets the threshold to 10.
+    # Supply ten repetitions to exercise the actual loop detector.
+    sequence = pattern * 10
+
+    calls = [
+        _tool_call(
+            "read_file",
+            {"path": f"src/{name}.py"},
+            f"unique-call-{i}",
+        )
+        for i, name in enumerate(sequence)
+    ]
+
+    result, client, _ = await _run(
+        monkeypatch,
+        tmp_path,
+        [*calls, None],
+        _Registry(_Tool("read_file", read_file, read_only=True)),
+        no_progress_limit=100,
+    )
+
+    assert result.no_progress
+    assert not result.completed
+    assert client.chat_calls == len(sequence)
+    assert f"цикл длиной {len(pattern)}" in result.error_message
+
+
+@pytest.mark.parametrize(
+    "scenario,expected_progress",
+    [
+        ("empty_search", False),
+        ("repeated_fact", False),
+        ("new_facts", True),
+        ("list_archive_failed", False),
+        ("list_archived", True),
+    ],
+)
+async def test_discovery_requires_available_new_information(
+    monkeypatch, tmp_path, scenario, expected_progress
+) -> None:
+    from agent_coder.agent import history_archive
+
+    is_list = scenario.startswith("list_")
+    tool_name = "list_files" if is_list else "search"
+
+    if is_list:
+        monkeypatch.setattr(loop_mod.config, "TOOL_RESULT_MAX_CHARS", 500)
+        monkeypatch.setattr(
+            history_archive,
+            "append_messages",
+            lambda *_args, **_kwargs: int(scenario == "list_archived"),
+        )
+
+    async def discover(args, ctx):
+        path = args["path"]
+
+        if is_list:
+            return ToolExecutionResult(
+                path + ":" + "x" * 2000,
+                ToolStatus.SUCCESS_NO_CHANGE,
+            )
+
+        if scenario == "empty_search":
+            facts = ()
+        elif scenario == "repeated_fact":
+            facts = ("same.py:1:match",)
+        else:
+            facts = (f"{path}:1:match",)
+
+        return ToolExecutionResult(
+            "\\n".join(facts) or "No matches",
+            ToolStatus.SUCCESS_NO_CHANGE,
+            discovery_facts=facts,
+        )
+
+    calls = [
+        _tool_call(
+            tool_name,
+            {"path": f"src/dir_{i}", "query": "match"},
+            f"discovery-{i}",
+        )
+        for i in range(4)
+    ]
+
+    result, client, _ = await _run(
+        monkeypatch,
+        tmp_path,
+        [*calls, None],
+        _Registry(_Tool(tool_name, discover, read_only=True)),
+        no_progress_limit=2,
+    )
+
+    assert result.completed is expected_progress
+    assert result.no_progress is not expected_progress
+
+    if expected_progress:
+        assert client.chat_calls == 5
+    elif scenario == "repeated_fact":
+        assert client.chat_calls == 3
+    else:
+        assert client.chat_calls == 2

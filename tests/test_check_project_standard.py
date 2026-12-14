@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools import build_registry
 from agent_coder.tools.check_project_standard import check_project_standard_tool
 from agent_coder.tools.registry import ToolContext, ToolExecutionResult, ToolStatus
@@ -58,7 +57,7 @@ def _write_complete_skeleton(root: Path) -> None:
 
 
 def _ctx(workspace: Path) -> ToolContext:
-    return ToolContext(workspace=str(workspace), mode=Mode.PLAN)
+    return ToolContext(workspace=str(workspace))
 
 
 async def _run(workspace: Path, path: str = ".") -> dict:

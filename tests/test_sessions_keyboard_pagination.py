@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from agent_coder.agent.session import Mode, Session
+from agent_coder.agent.session import Session
 from agent_coder.telegram import keyboards
 
 
 def _session(i: int) -> Session:
-    s = Session.new(workspace="/tmp", model="test/model", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="test/model")
     s.id = f"s{i:07d}"
     s.title = f"session {i}"
     return s

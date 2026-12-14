@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 from typing import Any
 
 from agent_coder.tools._read_target import resolve_read_target
 from agent_coder.tools.registry import (
+    ReadFragment,
     Tool,
     ToolContext,
     ToolExecutionResult,
@@ -58,7 +60,7 @@ def _render(
     chunk: list[str],
     offset: int,
     total: int | None,
-) -> str | None:
+) -> tuple[str, int, str] | None:
     """Нумерация + байтовый кап + футер с подсказкой про offset.
 
     Возвращает None, если в чанк не влезло ни строки.
@@ -95,9 +97,16 @@ def _render(
         )
     elif total is not None and last < total:
         notes.append(f"… далее offset={last}")
+    output = f"{head}\n{body}"
     if notes:
-        return f"{head}\n{body}\n\n" + "\n".join(notes)
-    return f"{head}\n{body}"
+        output += "\n\n" + "\n".join(notes)
+    hasher = hashlib.sha256()
+    for raw in chunk[:shown]:
+        encoded = raw.encode("utf-8", errors="replace")
+        hasher.update(len(encoded).to_bytes(8, "big"))
+        hasher.update(encoded)
+    digest = hasher.hexdigest()
+    return output, shown, digest
 
 
 def _read_error(output: str) -> ToolExecutionResult:
@@ -108,8 +117,15 @@ def _read_rejected(output: str) -> ToolExecutionResult:
     return ToolExecutionResult(output, ToolStatus.REJECTED)
 
 
-def _read_success(output: str) -> ToolExecutionResult:
-    return ToolExecutionResult(output, ToolStatus.SUCCESS_NO_CHANGE)
+def _read_success(
+    output: str,
+    fragment: ReadFragment | None = None,
+) -> ToolExecutionResult:
+    return ToolExecutionResult(
+        output,
+        ToolStatus.SUCCESS_NO_CHANGE,
+        read_fragments=(fragment,) if fragment is not None else (),
+    )
 
 
 async def _execute_result(
@@ -124,6 +140,7 @@ async def _execute_result(
         return _read_error(f"Ошибка: {error}")
 
     full = route.path
+    canonical_path = f"{route.label}:{full}" if route.external else str(full)
     try:
         full.relative_to(route.root)
     except ValueError:
@@ -173,6 +190,8 @@ async def _execute_result(
     if has_slice:
         chunk: list[str] = []
         total = 0
+        retained_bytes = 0
+        render_limit_reached = False
         end = None if limit is None else offset + limit
         try:
             with full.open("r", encoding="utf-8", errors="replace") as f:
@@ -180,8 +199,17 @@ async def _execute_result(
                     total += 1
                     if end is not None and i >= end:
                         continue
-                    if i >= offset:
-                        chunk.append(raw_line.rstrip("\r\n"))
+                    if i >= offset and not render_limit_reached:
+                        line = raw_line.rstrip("\r\n")
+                        piece = f"{i + 1:5d}│ {_clip_line(line)}"
+                        retained_bytes += (
+                            len(piece.encode("utf-8", errors="replace")) + 1
+                        )
+                        # Keep the first overflowing line so _render preserves
+                        # its existing byte-limit diagnostics.
+                        chunk.append(line)
+                        if retained_bytes > MAX_BYTES:
+                            render_limit_reached = True
         except Exception as e:
             return _read_error(f"Ошибка чтения: {e}")
 
@@ -191,14 +219,21 @@ async def _execute_result(
                     f"{rel}: offset={offset} за пределами файла "
                     f"({total} строк). Используй offset не больше {total}."
                 )
-            return _read_success(f"{rel}: пусто (offset={offset}, limit={limit})")
+            return _read_success(
+                f"{rel}: пусто (offset={offset}, limit={limit})",
+                ReadFragment(canonical_path, 0, 0, "empty") if total == 0 else None,
+            )
         out = _render(rel, chunk, offset, total)
         if out is None:
             return _read_error(
                 f"{rel}: первой строке не хватает места в {MAX_BYTES} байт "
                 f"(строка длиннее лимита). Уменьши offset или читай search."
             )
-        return _read_success(out)
+        output, shown, digest = out
+        return _read_success(
+            output,
+            ReadFragment(canonical_path, offset, offset + shown, digest),
+        )
 
     try:
         text = full.read_text(encoding="utf-8", errors="replace")
@@ -208,8 +243,15 @@ async def _execute_result(
     lines = text.splitlines()
     out = _render(rel, lines, 0, len(lines))
     if out is None:
-        return _read_success(f"{rel}: пусто")
-    return _read_success(out)
+        return _read_success(
+            f"{rel}: пусто",
+            ReadFragment(canonical_path, 0, 0, "empty") if not lines else None,
+        )
+    output, shown, digest = out
+    return _read_success(
+        output,
+        ReadFragment(canonical_path, 0, shown, digest),
+    )
 
 
 async def _execute(args: dict[str, Any], ctx: ToolContext) -> str:

@@ -154,8 +154,7 @@ class Config:
     DEFAULT_MODEL_ID: str = os.getenv("DEFAULT_MODEL_ID", _models.DEFAULT_MODEL_ID)
 
     # B1: соответствие «модель → режимы, для которых подходит».
-    # Один источник истины для UI-пометок 🎯 и для
-    # RECOMMENDED_MODEL_BY_MODE (ниже выводится автоматически).
+    # Один источник истины для UI-пометок 🎯.
     # Пустой список = «универсальная, режим не указан» (разрешено,
     # не блокирует добавление новых моделей).
     # Порядок MODEL_IDS = приоритет авто-выбора (не порядок этого dict).
@@ -164,11 +163,9 @@ class Config:
         mid: list(modes) for mid, modes in _models.MODEL_MODE_FIT.items()
     }
 
-    # Рекомендованная модель по режиму — из agent_coder/models/common.json
-    # (`recommended_by_mode`). Задаётся явно, не выводится из MODEL_MODE_FIT.
-    RECOMMENDED_MODEL_BY_MODE: ClassVar[dict[str, str]] = dict(
-        _models.RECOMMENDED_MODEL_BY_MODE
-    )
+    # Единая рекомендованная модель из models/common.json.
+    # Не зависит от меток специализации моделей.
+    RECOMMENDED_MODEL_ID: str = _models.RECOMMENDED_MODEL_ID
 
     # Model catalog (кэш метаданных моделей из RouterAI)
     # TTL дискового кэша каталога моделей, часы (минимум 1)
@@ -274,15 +271,7 @@ class Config:
     # Watchdog прогресса: сколько итераций подряд без изменения work_state
     # и без успешной мутации (write_file/edit_file/git_commit) считать «залип».
     MAX_ITERATIONS_NO_PROGRESS: int = int(os.getenv("MAX_ITERATIONS_NO_PROGRESS", "10"))
-    # Ограничивает последовательные read-only итерации рабочего режима:
-    # новые пути не должны маскировать отсутствие выполнения.
-    MAX_READ_ONLY_ITERATIONS: int = int(
-        os.getenv(
-            "MAX_READ_ONLY_ITERATIONS",
-            os.getenv("MAX_READ_ONLY_ITERATIONS_ACT", "20"),
-        )
-    )
-    # Детектор повторов: столько одинаковых подряд ответов tool_calls останавливают цикл.
+    # Детектор повторяющихся циклов длиной 1–3 итерации.
     MAX_IDENTICAL_CALLS: int = int(os.getenv("MAX_IDENTICAL_CALLS", "3"))
 
     # Защита кеша провайдера: если на большом промпте cache_read упал ниже
@@ -368,22 +357,11 @@ class Config:
 
             # Recommended-модели должны входить в CURATED (иначе дефолт
             # режима поставит модель, которой нет в UI/каталоге).
-            for mode_name, mid in cls.RECOMMENDED_MODEL_BY_MODE.items():
-                if mid not in seen:
-                    errors.append(
-                        f"RECOMMENDED_MODEL_BY_MODE[{mode_name!r}]={mid!r} "
-                        f"не входит в MODEL_IDS"
-                    )
-            # RECOMMENDED[mode] должен подходить для mode по MODEL_MODE_FIT
-            # (иначе 🎯 в UI противоречит FIT — источнику истины).
-            for mode_name, mid in cls.RECOMMENDED_MODEL_BY_MODE.items():
-                if mode_name == "verify":
-                    continue
-                if mode_name not in cls.MODEL_MODE_FIT.get(mid, []):
-                    errors.append(
-                        f"RECOMMENDED_MODEL_BY_MODE[{mode_name!r}]={mid!r} "
-                        f"не подходит для режима (нет в MODEL_MODE_FIT[{mid!r}])"
-                    )
+            if cls.RECOMMENDED_MODEL_ID not in seen:
+                errors.append(
+                    f"RECOMMENDED_MODEL_ID={cls.RECOMMENDED_MODEL_ID!r} "
+                    "не входит в MODEL_IDS"
+                )
             # MODEL_MODE_FIT: ключи ∈ MODEL_IDS, режимы — непустые строки.
             for mid, modes in cls.MODEL_MODE_FIT.items():
                 if mid not in seen:

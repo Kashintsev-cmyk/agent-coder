@@ -6,18 +6,18 @@
 
 from __future__ import annotations
 
-from agent_coder.agent.loop import _compactable_before
+from agent_coder.agent.history_projection import _compactable_before
 
 
 def _is_turn_start(msg):
-    from agent_coder.agent.loop import _is_turn_start as f
+    from agent_coder.agent.history_projection import _is_turn_start as f
 
     return f(msg)
 
 
 def test_verification_reminder_not_turn_start():
     """Служебный user (verification_reminder) не двигает границу хода."""
-    from agent_coder.agent.loop import _VERIFICATION_REMINDER_PREFIX
+    from agent_coder.agent.history_projection import _VERIFICATION_REMINDER_PREFIX
 
     msg = {"role": "user", "content": _VERIFICATION_REMINDER_PREFIX + "..."}
     assert not _is_turn_start(msg)
@@ -29,7 +29,7 @@ def test_plain_user_is_turn_start():
 
 def test_compact_boundary_does_not_move_within_turn():
     """Внутри хода добавление tool results не сдвигает границу."""
-    from agent_coder.agent.loop import _VERIFICATION_REMINDER_PREFIX
+    from agent_coder.agent.history_projection import _VERIFICATION_REMINDER_PREFIX
 
     history = [
         {"role": "user", "content": "задача 1"},

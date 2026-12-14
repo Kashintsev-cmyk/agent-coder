@@ -6,7 +6,6 @@ import pytest
 
 from agent_coder.agent import loop as loop_mod
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
 
@@ -34,7 +33,7 @@ def _events() -> LoopEvents:
 
 
 def _session() -> Session:
-    return Session(id="test-ws", workspace="/tmp", model="m", mode=Mode.ACT)
+    return Session(id="test-ws", workspace="/tmp", model="m")
 
 
 def _loop(session: Session) -> AgentLoop:
@@ -220,13 +219,13 @@ class _ScriptedClient:
 
 
 def _audit_session() -> Session:
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     return s
 
 
 def _act_session() -> Session:
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     return s
 
@@ -266,7 +265,7 @@ async def test_plan_guard_not_triggered(monkeypatch) -> None:
     ]
     client = _ScriptedClient(responses, fallback=_update({"todo+": ["bug"]}))
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     loop = AgentLoop(client=client, registry=_WsRegistry(), session=s, events=_events())
     res = await loop.run("план")

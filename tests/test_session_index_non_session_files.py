@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 
 from agent_coder.agent import session_index as _si
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.session_index import (
     INDEX_FILENAME,
@@ -40,7 +39,7 @@ def test_is_session_file():
 def test_telegram_state_does_not_trigger_rebuild(tmp_path, monkeypatch):
     """С telegram_state.json в каталоге индекс стабилен: rebuild один раз."""
     idx = _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp/p", model="m")
     s.messages = [{"role": "user", "content": "hi"}]
     s.save()
 
@@ -68,7 +67,7 @@ def test_telegram_state_does_not_trigger_rebuild(tmp_path, monkeypatch):
 def test_index_count_matches_disk_sessions(tmp_path, monkeypatch):
     idx = _isolate(monkeypatch, tmp_path)
     for _ in range(3):
-        s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+        s = Session.new(workspace="/tmp/p", model="m")
         s.save()
     (tmp_path / "telegram_state.json").write_text("{}", encoding="utf-8")
 

@@ -12,10 +12,9 @@ from agent_coder.config import config
 
 
 def _mk_session(model="openai/gpt-6-luna"):
-    from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
 
-    return Session.new(workspace="/tmp", model=model, mode=Mode.ACT)
+    return Session.new(workspace="/tmp", model=model)
 
 
 # --- soft_limit ---

@@ -17,7 +17,6 @@ from agent_coder.agent.loop import (
     _is_verification_call,
     summarize_result,
 )
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.verification import needs_verification
 from agent_coder.config import config
@@ -148,7 +147,7 @@ def _events() -> LoopEvents:
 
 
 def _session(workspace: str = "/tmp") -> Session:
-    session = Session.new(workspace=workspace, model="test", mode=Mode.ACT)
+    session = Session.new(workspace=workspace, model="test")
     session.messages = [{"role": "system", "content": "system"}]
     return session
 
@@ -902,7 +901,7 @@ async def test_safe_run_command_skips_workspace_snapshots(
         return {}
 
     monkeypatch.setattr(
-        "agent_coder.agent.loop._workspace_snapshot",
+        "agent_coder.agent.tool_execution._workspace_snapshot",
         record_snapshot,
     )
 
@@ -952,7 +951,7 @@ async def test_untrusted_run_command_keeps_workspace_snapshots(
         return {}
 
     monkeypatch.setattr(
-        "agent_coder.agent.loop._workspace_snapshot",
+        "agent_coder.agent.tool_execution._workspace_snapshot",
         record_snapshot,
     )
 
@@ -1077,3 +1076,104 @@ async def test_tool_call_log_contains_safe_repeat_diagnostics(caplog, tmp_path) 
     assert "duration_ms=" in caplog.text
     assert secret not in caplog.text
     assert secret_output not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario, expected_calls",
+    [
+        ("success", 2),
+        ("without_marker", 3),
+        ("failed_check", 4),
+        ("without_edits", 2),
+        ("wrong_criterion", 4),
+        ("mutating_check", 4),
+    ],
+)
+async def test_local_report_after_previous_edits(tmp_path, scenario, expected_calls):
+    session = _session(str(tmp_path))
+    received = []
+    texts = []
+
+    class Client:
+        async def chat(self, messages, **kwargs):
+            received.append(list(messages))
+            index = len(received)
+            content = ""
+            calls = []
+
+            if index == 1 and scenario != "without_edits":
+                calls = [
+                    ToolCall(
+                        id="edit",
+                        name="edit_file",
+                        arguments={"path": "src/example.py"},
+                    )
+                ]
+            elif index == (1 if scenario == "without_edits" else 2):
+                if scenario != "without_marker":
+                    content = "[LOCAL_VERIFIED_REPORT]"
+                calls = [
+                    ToolCall(
+                        id="check",
+                        name="run_command",
+                        arguments={"command": "pytest tests/t.py"},
+                    )
+                ]
+            else:
+                content = "Ответ модели"
+
+            return ChatResponse(
+                message=AssistantMessage(
+                    content=content,
+                    tool_calls=calls,
+                ),
+                usage=Usage(
+                    input_tokens=10,
+                    output_tokens=5,
+                    cost=0.0,
+                ),
+            )
+
+    events = _events()
+    events.on_assistant_text = texts.append
+
+    registry = _Registry(
+        command_status=(
+            ToolStatus.ERROR
+            if scenario == "failed_check"
+            else ToolStatus.SUCCESS_NO_CHANGE
+        ),
+        command_exit_code=(1 if scenario == "failed_check" else 0),
+        command_mutates=scenario == "mutating_check",
+    )
+
+    task = "исправь код"
+    if scenario == "wrong_criterion":
+        task += "\nКритерий проверки: `pytest tests/other.py`"
+
+    result = await AgentLoop(
+        client=Client(),
+        registry=registry,
+        session=session,
+        events=events,
+    ).run(task)
+
+    assert len(received) == expected_calls
+
+    if scenario == "success":
+        assert result.completed
+        assert result.verification_required
+        assert result.verification_passed
+        assert "pytest tests/t.py (код 0)" in result.final_text
+        assert session.messages[-1]["content"] == result.final_text
+    else:
+        assert not any("Проверка прошла:" in text for text in texts)
+
+    if scenario in {
+        "failed_check",
+        "wrong_criterion",
+        "mutating_check",
+    }:
+        assert not result.completed
+        assert not result.verification_passed

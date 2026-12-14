@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.work_state import WorkStateHandle
 from agent_coder.tools.registry import ToolContext, ToolStatus
 from agent_coder.tools.work_state import _execute, update_work_state_tool
@@ -13,7 +12,6 @@ from agent_coder.tools.work_state import _execute, update_work_state_tool
 def _ctx(handle: WorkStateHandle | None = None) -> ToolContext:
     return ToolContext(
         workspace="/tmp",
-        mode=Mode.ACT,
         work_state=handle,
     )
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
@@ -18,7 +17,17 @@ class _ReadRegistry:
             return False
 
         async def executor(self, args, ctx):
-            return "file content"
+            from agent_coder.tools.registry import (
+                ReadFragment,
+                ToolExecutionResult,
+                ToolStatus,
+            )
+
+            return ToolExecutionResult(
+                "file content",
+                ToolStatus.SUCCESS_NO_CHANGE,
+                read_fragments=(ReadFragment(args["path"], 0, 1, "content"),),
+            )
 
     def openai_schemas(self):
         return []
@@ -82,7 +91,7 @@ async def test_task_budget_survives_continuation_and_new_request_resets_it(
     monkeypatch.setattr(config, "MAX_ITERATIONS", 1)
     monkeypatch.setattr(config, "MAX_COST_PER_TASK", 10.0)
     monkeypatch.setattr(config, "MAX_COST_PER_SESSION", 1000.0)
-    session = Session.new(workspace=str(tmp_path), model="m", mode=Mode.ACT)
+    session = Session.new(workspace=str(tmp_path), model="m")
     session.messages = [{"role": "system", "content": "system"}]
     client = _Client(cost=6.0)
 
@@ -116,11 +125,10 @@ async def test_no_progress_watchdog_survives_continuation(
     monkeypatch.setattr(config, "MAX_ITERATIONS_NO_PROGRESS", 1)
     # Первое чтение нового пути — прогресс; продолжение повторяет его и
     # останавливается при первом чтении без нового охвата.
-    monkeypatch.setattr(config, "MAX_READ_ONLY_ITERATIONS", 1)
     monkeypatch.setattr(config, "MAX_IDENTICAL_CALLS", 100)
     monkeypatch.setattr(config, "MAX_COST_PER_TASK", 100.0)
     monkeypatch.setattr(config, "MAX_COST_PER_SESSION", 1000.0)
-    session = Session.new(workspace=str(tmp_path), model="m", mode=Mode.ACT)
+    session = Session.new(workspace=str(tmp_path), model="m")
     session.messages = [{"role": "system", "content": "system"}]
     client = _Client(cost=0.0)
 

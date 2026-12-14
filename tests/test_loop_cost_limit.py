@@ -6,7 +6,6 @@ import pytest
 
 from agent_coder.agent import loop as loop_mod
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import (
     AssistantMessage,
@@ -38,8 +37,8 @@ def _events() -> LoopEvents:
     )
 
 
-def _session(mode: Mode = Mode.ACT) -> Session:
-    s = Session.new(workspace="/tmp", model="m", mode=mode)
+def _session() -> Session:
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     return s
 

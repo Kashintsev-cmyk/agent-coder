@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools import read_files as rf
 from agent_coder.tools.registry import ToolContext
 
@@ -12,7 +11,6 @@ from agent_coder.tools.registry import ToolContext
 def _ctx(tmp_path, read_paths=None) -> ToolContext:
     return ToolContext(
         workspace=str(tmp_path),
-        mode=Mode.PLAN,
         read_paths=read_paths,
     )
 
@@ -187,3 +185,57 @@ async def test_cap_excludes_digest_for_unreturned_file(tmp_path, monkeypatch) ->
     result = await rf._execute_result({"paths": ["a"]}, _ctx(tmp_path, paths))
     assert "не включены в ответ" in result.output
     assert not paths
+
+
+@pytest.mark.asyncio
+async def test_single_and_batch_fragment_identity(tmp_path) -> None:
+    from agent_coder.tools.read_file import _execute_result
+
+    (tmp_path / "long.py").write_text(
+        "x" * 5000 + "\nsecond line\n",
+        encoding="utf-8",
+    )
+
+    single = await _execute_result({"path": "long.py"}, _ctx(tmp_path))
+    batch = await rf._execute_result({"paths": ["long.py"]}, _ctx(tmp_path))
+
+    assert single.read_fragments
+    assert single.read_fragments == batch.read_fragments
+
+
+@pytest.mark.asyncio
+async def test_empty_file_has_structured_metadata(tmp_path) -> None:
+    from agent_coder.tools.read_file import _execute_result
+
+    (tmp_path / "empty.py").write_text("", encoding="utf-8")
+
+    result = await _execute_result({"path": "empty.py"}, _ctx(tmp_path))
+
+    assert len(result.read_fragments) == 1
+    fragment = result.read_fragments[0]
+    assert fragment.start == fragment.end == 0
+    assert fragment.digest == "empty"
+
+
+@pytest.mark.asyncio
+async def test_partial_batch_preserves_successful_fragments(tmp_path) -> None:
+    (tmp_path / "existing.py").write_text("value = 1\n", encoding="utf-8")
+
+    result = await rf._execute_result(
+        {"paths": ["existing.py", "missing.py"]},
+        _ctx(tmp_path),
+    )
+
+    assert result.status.name == "ERROR"
+    assert len(result.read_fragments) == 1
+    assert result.read_fragments[0].path.endswith("existing.py")
+
+
+@pytest.mark.asyncio
+async def test_omitted_batch_file_has_no_fragment(tmp_path, monkeypatch) -> None:
+    (tmp_path / "existing.py").write_text("value = 1\n", encoding="utf-8")
+    monkeypatch.setattr(rf, "MAX_TOTAL_BYTES", 1)
+
+    result = await rf._execute_result({"paths": ["existing.py"]}, _ctx(tmp_path))
+
+    assert not result.read_fragments

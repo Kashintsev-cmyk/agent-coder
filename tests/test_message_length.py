@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import pytest
 
 from agent_coder.agent.loop import AgentLoop
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import AssistantMessage, ChatResponse, Usage
 from agent_coder.telegram import handlers
@@ -49,7 +48,6 @@ def _stub_session(monkeypatch):
     session = Session.new(
         workspace="/tmp/proj",
         model="test/model",
-        mode=Mode.ACT,
     )
     monkeypatch.setattr(_task, "_get_active_session", lambda chat_id: session)
     return session

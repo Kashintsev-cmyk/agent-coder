@@ -99,7 +99,6 @@ def test_pytest_command_has_noconftest() -> None:
 async def test_failed_check_returns_error_status(monkeypatch, tmp_path) -> None:
     from types import SimpleNamespace
 
-    from agent_coder.agent.prompts import Mode
     from agent_coder.tools import run_checks
     from agent_coder.tools.registry import ToolContext, ToolStatus
 
@@ -117,9 +116,7 @@ async def test_failed_check_returns_error_status(monkeypatch, tmp_path) -> None:
         )
 
     monkeypatch.setattr(run_checks, "run_shell", failed_command)
-    result = await run_checks._execute_result(
-        {}, ToolContext(workspace=str(tmp_path), mode=Mode.ACT)
-    )
+    result = await run_checks._execute_result({}, ToolContext(workspace=str(tmp_path)))
 
     assert result.status == ToolStatus.ERROR
     assert result.exit_code == 1
@@ -127,7 +124,6 @@ async def test_failed_check_returns_error_status(monkeypatch, tmp_path) -> None:
 
 
 async def test_missing_project_venv_fails_without_running_checks(monkeypatch, tmp_path):
-    from agent_coder.agent.prompts import Mode
     from agent_coder.tools import run_checks
     from agent_coder.tools.registry import ToolContext, ToolStatus
 
@@ -135,9 +131,7 @@ async def test_missing_project_venv_fails_without_running_checks(monkeypatch, tm
         raise AssertionError("проверки не должны запускаться без .venv проекта")
 
     monkeypatch.setattr(run_checks, "run_shell", must_not_run)
-    result = await run_checks._execute_result(
-        {}, ToolContext(workspace=str(tmp_path), mode=Mode.ACT)
-    )
+    result = await run_checks._execute_result({}, ToolContext(workspace=str(tmp_path)))
 
     assert result.status == ToolStatus.ERROR
     assert result.exit_code == 1

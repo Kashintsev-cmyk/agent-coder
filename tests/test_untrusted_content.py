@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import ToolCall
 
@@ -21,7 +20,7 @@ async def _approve(tc) -> bool:
 
 
 def _session(tmp_path) -> Session:
-    return Session(id="trust", workspace=str(tmp_path), model="m", mode=Mode.ACT)
+    return Session(id="trust", workspace=str(tmp_path), model="m")
 
 
 def _loop(session: Session, monkeypatch) -> AgentLoop:

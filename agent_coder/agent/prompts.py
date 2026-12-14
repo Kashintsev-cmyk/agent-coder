@@ -1,19 +1,23 @@
-"""Системные промпты и режимы."""
+"""Единый системный промпт агента."""
 
 from __future__ import annotations
 
 import logging
 
-from agent_coder.agent.modes import Mode  # реэкспорт для старых импортов
 from agent_coder.agent.verification import VERIFICATION_POLICY_PROMPT
 
 logger = logging.getLogger(__name__)
 
 
-SYSTEM_PLAN = """\
-Ты — AI-ассистент для работы с кодом в режиме PLAN.
+SYSTEM_PROMPT = """\
+Ты — AI-ассистент для работы с кодом.
 
-PLAN — единственный рабочий режим. Выполняй явные задачи по изменению кода
+Определяй характер работы по запросу пользователя.
+Запрос на анализ, аудит, диагностику или составление плана сам по себе
+не разрешает изменение файлов проекта. При явном запросе на реализацию
+или исправление выполняй необходимые изменения и проверки.
+
+Выполняй явные задачи по изменению кода
 непосредственно в workspace; обычная просьба о правке разрешает необходимые
 файловые изменения без отдельного подтверждения каждой записи.
 Перед правкой читай целевой файл и ограничивайся минимальным scope. Не перезаписывай,
@@ -74,16 +78,14 @@ PLAN — единственный рабочий режим. Выполняй я
 Лимиты инструментов (строк/символов в ответе) — в `docs/TOOLS.md` пакета agent-coder; они не влияют на выбор инструмента. Это документ агента, не целевого проекта.
 """
 
-SYSTEM_PLAN = SYSTEM_PLAN + "\n\n" + VERIFICATION_POLICY_PROMPT
-
-SYSTEM_ACT = SYSTEM_PLAN
+SYSTEM_PROMPT = SYSTEM_PROMPT + "\n\n" + VERIFICATION_POLICY_PROMPT
 
 
 # Общее правило structured memory. Это правило —
 # инвариант: факты должны переживать сжатие истории, иначе модель
 # ищет заново (подтверждено на реальных сессиях, A5/A7).
 _WORK_STATE_RULE = """\
-## Structured memory (правило для всех режимов)
+## Structured memory
 
 Сохраняй в `findings`/`done` существенные причины, изменения и результаты
 проверок, если они нужны для продолжения работы после сжатия истории. Для
@@ -135,25 +137,9 @@ def _with_rules(base: str, workspace: str) -> str:
         return base
 
 
-def system_prompt(
-    mode: Mode,
-    workspace: str,
-) -> str:
-    """Собрать СТАБИЛЬНЫЙ system prompt для главного агента.
-
-    PLAN использует правило structured memory.
-
-    Каждый режим получает проектный контекст и общий workflow.
-
-    Внутрь НЕ входят волатильные блоки [WORK_STATE] и [ПРОЧИТАННЫЕ ФАЙЛЫ]:
-    они меняются почти каждую итерацию, а system — это начало запроса.
-    Любая правка в нём сбивает OpenAI prefix-кэш на всём контексте.
-    Их отдаёт volatile_block() и loop добавляет в хвост запроса.
-
-    """
-    # ACT оставлен как legacy-символ; фактически все сессии используют PLAN.
-    template = SYSTEM_PLAN
-    base = template.format(workspace=workspace)
+def build_system_prompt(workspace: str) -> str:
+    """Стабильный промпт без зависимости от режима."""
+    base = SYSTEM_PROMPT.format(workspace=workspace)
 
     base = base + "\n\n" + _WORK_STATE_RULE
     return _with_rules(base, workspace)
@@ -162,9 +148,8 @@ def system_prompt(
 def volatile_block(
     work_state: object | None = None,
     read_paths: dict[str, str] | None = None,
-    mode: Mode | str | None = None,
 ) -> str:
-    """Build the bounded, mode-aware volatile tail for one LLM request.
+    """Build the bounded session context snapshot.
 
     Session state stays complete; this renderer applies the centralized
     projection and character budget in work_state.py.
@@ -172,4 +157,4 @@ def volatile_block(
     from agent_coder.agent.work_state import render_prompt_context
 
     state = getattr(work_state, "_state", None) if work_state is not None else None
-    return render_prompt_context(state, read_paths, mode=mode)
+    return render_prompt_context(state, read_paths)

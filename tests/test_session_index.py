@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.session_index import (
     INDEX_FILENAME,
@@ -18,7 +17,6 @@ def _mk_session(sid: str = "aaaa1111", **kw) -> Session:
     s = Session.new(
         workspace=kw.pop("workspace", "/tmp/proj"),
         model=kw.pop("model", "test/model"),
-        mode=kw.pop("mode", Mode.ACT),
     )
     s.id = sid
     s.title = kw.pop("title", "test title")
@@ -51,7 +49,7 @@ def test_save_then_load_roundtrip(tmp_path):
     assert m is not None
     assert m.id == s.id
     assert m.title == "test title"
-    assert m.mode == "plan"
+    assert not hasattr(m, "mode")
 
 
 def test_load_bad_json_returns_false(tmp_path):
@@ -181,7 +179,7 @@ def test_session_meta_from_session():
     s = _mk_session()
     m = SessionMeta.from_session(s)
     assert m.id == s.id
-    assert m.mode == "plan"
+    assert not hasattr(m, "mode")
     assert isinstance(m.cost, float)
     assert m.cost == 0.0
 
@@ -203,7 +201,6 @@ def test_load_oserror_resets_state(tmp_path):
         title="",
         workspace="",
         model="",
-        mode="act",
         cost=0.0,
         request_count=0,
         created_at=0.0,
@@ -219,11 +216,10 @@ def test_load_oserror_resets_state(tmp_path):
 
 def test_meta_cost_nonfinite_is_zero():
     """SessionMeta.from_session: NaN/inf cost -> 0.0, конечное — как есть."""
-    from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
     from agent_coder.agent.session_index import SessionMeta
 
-    s = Session.new(workspace="/tmp", model="openai/gpt-5.6-luna", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="openai/gpt-5.6-luna")
     s.total_usage.cost = float("nan")
     assert SessionMeta.from_session(s).cost == 0.0
     s.total_usage.cost = float("inf")

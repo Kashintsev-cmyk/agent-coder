@@ -2,46 +2,42 @@
 
 from __future__ import annotations
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.telegram.handlers.commands import _apply_recommended_model
 
 
-def _session(mode: Mode = Mode.PLAN, model: str | None = None) -> Session:
+def _session(model: str | None = None) -> Session:
     return Session.new(
         workspace="/tmp",
         model=model or config.MODEL_MAIN,
-        mode=mode,
     )
 
 
 def test_recommended_map_covers_all_modes() -> None:
     """Каждый режим имеет рекомендацию, и она в CURATED."""
-    assert set(config.RECOMMENDED_MODEL_BY_MODE) == {"plan"}
-    for mode in (Mode.PLAN,):
-        assert config.RECOMMENDED_MODEL_BY_MODE[mode.value] in config.CURATED_MODEL_IDS
+    assert config.RECOMMENDED_MODEL_ID in config.MODEL_IDS
+    assert config.RECOMMENDED_MODEL_ID in config.CURATED_MODEL_IDS
 
 
 def test_manual_choice_not_overridden(monkeypatch) -> None:
     """model_manual=True — рекомендация НЕ перекрывает ручной выбор."""
     monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", True)
-    s = _session(Mode.PLAN, model="anthropic/claude-sonnet-5.5")
+    s = _session(model="anthropic/claude-sonnet-5.5")
     s.model_manual = True
-    s.mode = Mode.PLAN
     _apply_recommended_model(s)
     assert s.model == "anthropic/claude-sonnet-5.5"  # выбор пользователя
 
 
 def test_disabled_router_preserves_session_model(monkeypatch):
     monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", False)
-    monkeypatch.setitem(
-        config.RECOMMENDED_MODEL_BY_MODE,
-        "plan",
+    monkeypatch.setattr(
+        config,
+        "RECOMMENDED_MODEL_ID",
         "vendor/recommended",
     )
 
-    s = _session(Mode.PLAN, model="vendor/existing")
+    s = _session(model="vendor/existing")
     s.model_manual = False
     s.last_input_tokens = 80_000
     s.last_estimate_tokens = 40_000
@@ -56,13 +52,13 @@ def test_disabled_router_preserves_session_model(monkeypatch):
 
 def test_enabled_router_applies_recommendation(monkeypatch):
     monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", True)
-    monkeypatch.setitem(
-        config.RECOMMENDED_MODEL_BY_MODE,
-        "plan",
+    monkeypatch.setattr(
+        config,
+        "RECOMMENDED_MODEL_ID",
         "vendor/recommended",
     )
 
-    s = _session(Mode.PLAN, model="vendor/existing")
+    s = _session(model="vendor/existing")
     s.model_manual = False
 
     _apply_recommended_model(s)
@@ -108,7 +104,6 @@ def test_session_new_model_manual_kwarg() -> None:
     s = Session.new(
         workspace="/tmp",
         model="vendor/custom",
-        mode=Mode.PLAN,
         model_manual=True,
     )
     assert s.model == "vendor/custom"
@@ -117,6 +112,5 @@ def test_session_new_model_manual_kwarg() -> None:
     default = Session.new(
         workspace="/tmp",
         model=config.DEFAULT_MODEL_ID,
-        mode=Mode.PLAN,
     )
     assert default.model_manual is False

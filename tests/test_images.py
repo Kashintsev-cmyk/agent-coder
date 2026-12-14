@@ -59,12 +59,11 @@ def test_build_user_content_missing_file_skipped(tmp_path):
 
 
 def test_save_media_creates_file(tmp_path, monkeypatch):
-    from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
     from agent_coder.config import config
 
     monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path)
-    s = Session.new(workspace="/tmp", model="openai/gpt-5.6-luna", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="openai/gpt-5.6-luna")
     p = s.save_media(_JPEG_BYTES, ext="jpg")
     assert p.exists()
     assert p.parent == tmp_path / "media" / s.id
@@ -72,22 +71,20 @@ def test_save_media_creates_file(tmp_path, monkeypatch):
 
 
 def test_save_media_strips_dot(tmp_path, monkeypatch):
-    from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
     from agent_coder.config import config
 
     monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path)
-    s = Session.new(workspace="/tmp", model="x", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="x")
     p = s.save_media(b"x", ext=".PNG")
     assert p.suffix == ".png"
 
 
 def test_save_media_empty_ext(tmp_path, monkeypatch):
-    from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
     from agent_coder.config import config
 
     monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path)
-    s = Session.new(workspace="/tmp", model="x", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="x")
     p = s.save_media(b"x", ext="")
     assert p.suffix == ".bin"

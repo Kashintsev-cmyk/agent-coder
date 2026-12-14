@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session, _make_default_title
 from agent_coder.llm.types import Usage
 
@@ -11,7 +10,6 @@ def _mk_session(**kw) -> Session:
     return Session.new(
         workspace="/tmp/proj",
         model="test/model",
-        mode=kw.pop("mode", Mode.ACT),
         **kw,
     )
 
@@ -48,15 +46,15 @@ class TestRoundtrip:
 
         assert restored.id == s.id
         assert restored.workspace == s.workspace
-        assert restored.mode == s.mode
+        assert "mode" not in restored.to_dict()
         assert restored.title == s.title
         assert restored.messages == s.messages
         assert restored.total_usage.cost == 0.25
         assert restored.request_count == 1
 
     def test_mode_serialized_as_value(self):
-        s = _mk_session(mode=Mode.PLAN)
-        assert s.to_dict()["mode"] == "plan"
+        s = _mk_session()
+        assert "mode" not in s.to_dict()
 
     def test_old_session_without_reasoning(self):
         # Совместимость: старый JSON без reasoning_effort
@@ -82,7 +80,7 @@ class TestRoundtrip:
             "anthropic/claude-sonnet-5.5",
             "anthropic/claude-opus-5.5",
         ):
-            session = Session.new(workspace="/tmp", model=model, mode=Mode.PLAN)
+            session = Session.new(workspace="/tmp", model=model)
             assert session.verbosity == ""
 
             data = session.to_dict()
@@ -91,14 +89,14 @@ class TestRoundtrip:
             assert restored.verbosity == ""
 
     def test_other_model_keeps_empty_verbosity_default(self):
-        session = Session.new(workspace="/tmp", model="test/model", mode=Mode.PLAN)
+        session = Session.new(workspace="/tmp", model="test/model")
         assert session.verbosity == ""
 
 
 class TestReasoningMigration:
     def test_new_deepseek_flash_session_defaults_to_high_and_roundtrips(self):
         model = "deepseek/deepseek-v4.1-flash-1017"
-        session = Session.new(workspace="/tmp", model=model, mode=Mode.PLAN)
+        session = Session.new(workspace="/tmp", model=model)
         assert session.reasoning_effort == "high"
         restored = Session.from_dict(session.to_dict())
         assert restored.reasoning_effort == "high"
@@ -113,7 +111,6 @@ class TestReasoningMigration:
             session = Session.new(
                 workspace="/tmp",
                 model="deepseek/deepseek-v4.1-flash-1017",
-                mode=Mode.PLAN,
             )
             data = session.to_dict()
             data["deepseek_thinking"] = legacy_value
@@ -378,10 +375,9 @@ def test_sanitize_tool_calls_neutral_prefix() -> None:
     префиксом «Ошибка» ошибками. После аварийного рестарта с 3
     dangling tool_calls consecutive_errors = 3/5 → ложный стоп.
     """
-    from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [
         {"role": "system", "content": "S"},
         {
@@ -408,50 +404,42 @@ class TestProjectField:
     """B2 provenance: project — логическое имя проекта (na_shtile, weather-bot...)."""
 
     def test_default_empty(self):
-        s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+        s = Session.new(workspace="/tmp", model="m")
         assert s.project == ""
 
     def test_new_with_project(self):
-        s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT, project="na_shtile")
+        s = Session.new(workspace="/tmp", model="m", project="na_shtile")
         assert s.project == "na_shtile"
 
     def test_roundtrip(self):
-        s = Session.new(
-            workspace="/tmp", model="m", mode=Mode.ACT, project="weather-bot"
-        )
+        s = Session.new(workspace="/tmp", model="m", project="weather-bot")
         s2 = Session.from_dict(s.to_dict())
         assert s2.project == "weather-bot"
 
     def test_backward_compat_old_session_without_project(self):
-        s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT, project="x")
+        s = Session.new(workspace="/tmp", model="m", project="x")
         d = s.to_dict()
         d.pop("project", None)
         s2 = Session.from_dict(d)
         assert s2.project == ""
 
     def test_to_dict_includes_project(self):
-        s = Session.new(
-            workspace="/tmp", model="m", mode=Mode.ACT, project="agent_coder"
-        )
+        s = Session.new(workspace="/tmp", model="m", project="agent_coder")
         assert s.to_dict()["project"] == "agent_coder"
 
 
 class TestModelAndSettingsCoreMethods:
     def test_new_session_gets_model_reasoning_and_verbosity_defaults(self):
-        sol = Session.new(workspace="/tmp", model="openai/gpt-6.2-sol", mode=Mode.PLAN)
+        sol = Session.new(workspace="/tmp", model="openai/gpt-6.2-sol")
         assert sol.reasoning_effort == "medium"
         assert sol.verbosity == "low"
 
-        sonnet = Session.new(
-            workspace="/tmp", model="anthropic/claude-sonnet-5.5", mode=Mode.PLAN
-        )
+        sonnet = Session.new(workspace="/tmp", model="anthropic/claude-sonnet-5.5")
         assert sonnet.reasoning_effort == "high"
         assert sonnet.verbosity == ""
 
     def test_switch_model_updates_automatic_defaults(self):
-        session = Session.new(
-            workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.PLAN
-        )
+        session = Session.new(workspace="/tmp", model="openai/gpt-6-luna")
         assert session.reasoning_effort == "medium"
         assert session.verbosity == "low"
 
@@ -463,9 +451,7 @@ class TestModelAndSettingsCoreMethods:
         assert session.model_manual is True
 
     def test_switch_model_preserves_manual_settings_and_explicit_unset(self):
-        session = Session.new(
-            workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.PLAN
-        )
+        session = Session.new(workspace="/tmp", model="openai/gpt-6-luna")
         session.set_reasoning("high")
         session.set_verbosity("")
         session.set_model("anthropic/claude-opus-5.5")
@@ -476,9 +462,7 @@ class TestModelAndSettingsCoreMethods:
         assert session.verbosity_user_set is True
 
     def test_automatic_router_model_change_does_not_mark_manual(self):
-        session = Session.new(
-            workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.PLAN
-        )
+        session = Session.new(workspace="/tmp", model="openai/gpt-6-luna")
         session.set_model("anthropic/claude-haiku-5.5", user_selected=False)
 
         assert session.model == "anthropic/claude-haiku-5.5"

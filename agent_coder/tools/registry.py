@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.llm.types import Usage
 
 
@@ -22,6 +21,16 @@ class ToolStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class ReadFragment:
+    """Фактически возвращённый инструментом фрагмент файла."""
+
+    path: str
+    start: int
+    end: int
+    digest: str
+
+
+@dataclass(frozen=True)
 class ToolExecutionResult:
     """Структурированный результат инструмента и прежний текст для модели."""
 
@@ -30,6 +39,9 @@ class ToolExecutionResult:
     exit_code: int | None = None
     changed_paths: tuple[str, ...] = ()
     possible_mutation: bool = False
+    read_fragments: tuple[ReadFragment, ...] = ()
+    discovery_facts: tuple[str, ...] = ()
+    full_result_available: bool = True
 
 
 def normalize_tool_result(
@@ -75,7 +87,6 @@ class ToolContext:
     """
 
     workspace: str
-    mode: Mode
     yolo: bool = False
     session_id: str = ""  # для search_history (архив сжатой истории)
     work_state: Any | None = None  # WorkStateHandle; Any — без цикла импортов

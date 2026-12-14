@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pytest
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools.read_file import MAX_BYTES, _execute
 from agent_coder.tools.registry import ToolContext
 
@@ -15,7 +14,6 @@ from agent_coder.tools.registry import ToolContext
 def _ctx(tmp_path, read_paths=None) -> ToolContext:
     return ToolContext(
         workspace=str(tmp_path),
-        mode=Mode.PLAN,
         read_paths=read_paths,
     )
 

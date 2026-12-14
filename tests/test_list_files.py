@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools.list_files import _execute
 from agent_coder.tools.registry import ToolContext
 
 
 def _run(workspace: Path, path: str = ".") -> str:
-    ctx = ToolContext(workspace=str(workspace), mode=Mode.ACT, yolo=True)
+    ctx = ToolContext(workspace=str(workspace), yolo=True)
     return asyncio.run(_execute({"path": path}, ctx))
 
 
@@ -69,7 +68,7 @@ def test_list_files_keeps_normal_dirs(tmp_path: Path) -> None:
 
 def test_list_files_nonrecursive(tmp_path: Path) -> None:
     _mk_tree(tmp_path)
-    ctx = ToolContext(workspace=str(tmp_path), mode=Mode.PLAN)
+    ctx = ToolContext(workspace=str(tmp_path))
     out = asyncio.run(_execute({"recursive": False}, ctx))
     assert "app/" in out
     assert "app/main.py" not in out

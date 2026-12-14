@@ -6,14 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools.registry import ToolContext
 from agent_coder.tools.search import _execute
 
 
 @pytest.fixture
 def ctx(tmp_path: Path) -> ToolContext:
-    return ToolContext(workspace=str(tmp_path), mode=Mode.PLAN)
+    return ToolContext(workspace=str(tmp_path))
 
 
 @pytest.mark.asyncio

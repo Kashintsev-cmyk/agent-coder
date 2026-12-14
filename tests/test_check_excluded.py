@@ -7,13 +7,12 @@ import json
 
 import pytest
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools.check_project_standard import _execute
 from agent_coder.tools.registry import ToolContext
 
 
 def _ctx(workspace: str) -> ToolContext:
-    return ToolContext(workspace=workspace, mode=Mode.PLAN)
+    return ToolContext(workspace=workspace)
 
 
 @pytest.mark.parametrize(

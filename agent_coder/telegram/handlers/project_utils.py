@@ -12,7 +12,6 @@ from pathlib import Path
 
 from aiogram.types import Message
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.scaffold import scaffold_project
@@ -87,12 +86,10 @@ async def _create_session(
     message: Message,
     path_str: str,
     *,
-    mode: Mode = Mode.PLAN,
     title: str | None = None,
 ) -> None:
     """Создать сессию в указанной директории.
 
-    mode — legacy-параметр; новые сессии всегда используют PLAN.
     title — заголовок (по умолчанию "Новая сессия в <dir>").
     """
     workspace = Path(path_str).resolve()
@@ -103,16 +100,13 @@ async def _create_session(
         return
 
     # По умолчанию используем DEFAULT_MODEL_ID.
-    # Рекомендации по режимам действуют только при включённом роутере.
+    # Рекомендация действует только при включённом роутере.
     initial_model = config.DEFAULT_MODEL_ID
     if config.MODEL_ROUTER_ENABLED:
-        initial_model = config.RECOMMENDED_MODEL_BY_MODE.get(
-            mode.value, config.DEFAULT_MODEL_ID
-        )
+        initial_model = config.RECOMMENDED_MODEL_ID
     session = Session.new(
         workspace=str(workspace),
         model=initial_model,
-        mode=mode,
         project=workspace.name,
         chat_id=chat_id,
     )
@@ -122,7 +116,7 @@ async def _create_session(
 
     await message.answer(
         f"✅ Сессия создана: <b>{session.title}</b>\n"
-        f"   <code>{session.id}</code> · режим: {mode.value} · модель: {session.model}\n\n"
+        f"   <code>{session.id}</code> · модель: {session.model}\n\n"
         f"Отправь задачу текстом.",
         reply_markup=keyboards.session_menu_keyboard(session),
         parse_mode="HTML",

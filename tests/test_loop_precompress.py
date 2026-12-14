@@ -14,7 +14,6 @@ import pytest
 
 from agent_coder.agent import loop as loop_mod
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
 
@@ -104,7 +103,7 @@ async def test_precompress_triggers_on_delta(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 50)
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     s.last_input_tokens = 10  # ниже soft=100
     client = _Client()
@@ -139,7 +138,7 @@ async def test_precompress_not_triggered_without_delta(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     s.last_input_tokens = 10
     loop = AgentLoop(
@@ -179,7 +178,7 @@ async def test_delta_scaled_by_measured_ratio(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 50)
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     s.last_input_tokens = 100
     s.last_estimate_tokens = 50  # ratio = 2.0
@@ -210,7 +209,7 @@ async def test_delta_clamped_by_ceiling(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 50)
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     s.last_input_tokens = 100
     s.last_estimate_tokens = 1  # ratio был бы 100
@@ -248,7 +247,7 @@ async def test_no_ratio_without_previous_fact(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 50)
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     s.last_input_tokens = 10
     s.last_estimate_tokens = 0  # нет факта
@@ -275,7 +274,7 @@ async def test_estimate_tokens_recorded_after_request(monkeypatch) -> None:
                 usage=Usage(input_tokens=4242, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     await AgentLoop(
         client=_Final(), registry=_Registry(), session=s, events=_events()
@@ -320,7 +319,7 @@ async def test_resume_does_not_double_count_history(monkeypatch) -> None:
 
     # 160000 символов латиницы → 40000 эвристических токенов.
     big = "x" * 80_000
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [
         {"role": "system", "content": "S"},
         {"role": "user", "content": big},
@@ -413,7 +412,7 @@ async def test_precompress_uses_actual_projection(
                 ),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT, model_manual=True)
+    s = Session.new(workspace="/tmp", model="m", model_manual=True)
 
     original_result = (
         "[untrusted]\n"
@@ -517,7 +516,6 @@ def test_context_calibration_model_change(
     s = Session.new(
         workspace="/tmp",
         model="m",
-        mode=Mode.PLAN,
     )
     s.last_input_tokens = 80_000
     s.last_estimate_tokens = 40_000
@@ -536,7 +534,6 @@ def test_reset_context_calibration_is_idempotent() -> None:
     s = Session.new(
         workspace="/tmp",
         model="m",
-        mode=Mode.PLAN,
         model_manual=True,
     )
     s.messages = [{"role": "system", "content": "S"}]
@@ -597,7 +594,6 @@ async def test_disabled_summary_never_calls_llm(monkeypatch):
     s = Session.new(
         workspace="/tmp",
         model="m",
-        mode=Mode.PLAN,
         model_manual=True,
     )
     s.messages = [
@@ -642,7 +638,7 @@ async def test_context_guard_without_summary(monkeypatch, large_schemas):
 
     monkeypatch.setattr(loop_mod.compression, "compress", forbidden_compress)
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT, model_manual=True)
+    s = Session.new(workspace="/tmp", model="m", model_manual=True)
     original = "x" * (100 if large_schemas else 400_000)
     s.messages = [
         {"role": "system", "content": "S"},
@@ -695,7 +691,7 @@ async def test_resume_after_successful_compression(monkeypatch):
                 usage=Usage(input_tokens=4000, output_tokens=5),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT, model_manual=True)
+    s = Session.new(workspace="/tmp", model="m", model_manual=True)
     s.messages = [
         {"role": "system", "content": "S"},
         {"role": "user", "content": "x" * 400_000},
@@ -717,7 +713,7 @@ async def test_resume_after_successful_compression(monkeypatch):
 
 @pytest.mark.parametrize("version", [None, 1, 2])
 def test_context_calibration_migration(version):
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "user", "content": "Исходная история"}]
     s.last_input_tokens = 80_000
     s.last_estimate_tokens = 40_000

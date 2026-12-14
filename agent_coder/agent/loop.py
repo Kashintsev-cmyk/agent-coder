@@ -9,12 +9,11 @@ import inspect
 import json
 import logging
 import mimetypes
-import os
 import re
-import stat
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from dataclasses import replace as _replace_tool_outcome
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +21,33 @@ from openai import APIConnectionError, APITimeoutError, RateLimitError
 
 from agent_coder.agent import compression
 from agent_coder.agent.cache_guard import CacheGuard
+from agent_coder.agent.history_projection import project_history
 from agent_coder.agent.prefetch import build_prefetch_context
-from agent_coder.agent.prompts import system_prompt, volatile_block
+from agent_coder.agent.progress import (
+    _READ_PATH_TOOLS,
+    ProgressState,
+    result_fingerprint,
+)
+from agent_coder.agent.prompts import build_system_prompt, volatile_block
 from agent_coder.agent.session import Session
+from agent_coder.agent.task_metrics import (
+    _usage_tokens,
+    log_task_metrics,
+)
+from agent_coder.agent.tool_execution import (
+    _INDEX_ONLY_TOOLS,
+    execute_tool,
+)
+from agent_coder.agent.tool_result_safety import _neutralize_spoofing
+from agent_coder.agent.tool_results import (
+    append_tool_result,
+    fit_tool_result,
+    tool_result_trust,
+    wrap_tool_result,
+)
 from agent_coder.agent.verification import (
     LOCAL_REPORT_MARKER,
+    VerificationState,
     is_verification_command,
     requested_verification_command,
     requires_verification,
@@ -48,66 +69,11 @@ from agent_coder.tools.registry import (
     ToolExecutionResult,
     ToolRegistry,
     ToolStatus,
-    normalize_tool_result,
 )
 
 logger = logging.getLogger(__name__)
 
 _PROJECT_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
-
-# Только служебные ответы этих инструментов не содержат прочитанных данных.
-_TRUSTED_OUTPUT_TOOLS = frozenset({"write_file", "edit_file", "update_work_state"})
-
-# Последовательности, которыми содержимое файла или stdout может притвориться
-# системным блоком или служебной обёрткой. Нейтрализуем вставкой пробела:
-# визуально узнаваемо, но уже не парсится как маркер. Дёшево и закрывает
-# самый частый класс prompt-injection через прочитанный файл.
-_SPOOF_MARKERS = (
-    "[untrusted]",
-    "[/untrusted]",
-    "[/tool_result]",
-    "[tool_result",
-    "[КОНТЕКСТ СЕССИИ",
-    "[WORK_STATE]",
-    "[ПРОВЕРКА ИЗМЕНЕНИЙ]",
-    "## Дополнительные проекты",
-)
-
-
-def _neutralize_spoofing(text: str) -> str:
-    """Не дать содержимому притвориться системным маркером."""
-    if not any(marker in text for marker in _SPOOF_MARKERS):
-        return text
-    for marker in _SPOOF_MARKERS:
-        escaped = (
-            marker.replace("[", "[ ", 1)
-            if marker.startswith("[")
-            else marker.replace("##", "# #", 1)
-        )
-        text = text.replace(marker, escaped)
-    return text
-
-
-def _unwrap_historical_result(content: str, name: str) -> str:
-    """Извлечь тело результата старого или нового формата."""
-    prefix = "[untrusted]\n"
-    suffix = "\n[/untrusted]"
-
-    if content.startswith(prefix) and content.endswith(suffix):
-        return content[len(prefix) : -len(suffix)]
-
-    header, separator, body = content.partition("\n")
-    suffix = "\n[/tool_result]"
-
-    if (
-        separator
-        and header.startswith(f"[tool_result tool={name} ")
-        and header.endswith(" trust=untrusted]")
-        and body.endswith(suffix)
-    ):
-        return body[: -len(suffix)]
-
-    return content
 
 
 # Кеш списка read-only проектов: iterdir()+resolve() на каждый tool call дорого,
@@ -284,71 +250,6 @@ async def _maybe_await(fn, *args) -> None:
 # tools, у которых args содержат путь: новый путь = прогресс охвата,
 # повтор = loop на перечитывании. Только read-only (мутации трекаются
 # отдельно в ACT).
-_READ_PATH_TOOLS: dict[str, str] = {
-    "read_file": "path",
-    # list_files читает args["path"] (см. tools/list_files.py: sub = args.get("path")),
-    # а не "sub" — иначе ключ всегда list_files:. и прогресс не засчитывался
-    # (loop в сессии 75f25748: 3x list_files sub=None → ложный watchdog).
-    "list_files": "path",
-    "search": "path",
-}
-
-
-def _read_path_key(tc: ToolCall) -> str | None:
-    """Ключ «прочитанного пути» для read-only tool или None.
-
-    Нормализуем: list_files без sub == list_files('.') — один и тот же
-    корень, не новый прогресс (в сессии a1b0a44b было 3x agent/agent +
-    3x '.' подряд — микро-loop, watchdog его пропускал).
-    """
-    arg_name = _READ_PATH_TOOLS.get(tc.name)
-    if arg_name is None:
-        return None
-    raw = tc.arguments.get(arg_name)
-    path = str(raw).strip() if raw else "."
-    return f"{tc.name}:{path}"
-
-
-def _read_path_keys(tc: ToolCall) -> list[str]:
-    """Ключи прочитанных путей для вызова (read_files — по каждому пути).
-
-    Ключ совпадает с read_file:<path>, поэтому повтор того же файла через
-    read_file и read_files не считается новым прогрессом.
-    """
-    if tc.name == "read_files":
-        raw = tc.arguments.get("paths")
-        if not isinstance(raw, list):
-            return []
-        keys: list[str] = []
-        for item in raw:
-            path = item.get("path", "") if isinstance(item, dict) else item
-            path = str(path).strip()
-            if path:
-                keys.append(f"read_file:{path}")
-        return keys
-    key = _read_path_key(tc)
-    return [key] if key is not None else []
-
-
-_HISTORICAL_TOOL_LIMITS: dict[str, int] = {
-    "search": 1500,
-    "list_files": 1500,
-    "git_diff": 2000,
-    "git_show": 2000,
-    "git_log": 1500,
-    "git_status": 1500,
-    "run_command": 2500,
-    "run_checks": 3000,
-}
-
-_HISTORICAL_STATUS_REQUIRED = frozenset(
-    {
-        "run_command",
-        "run_checks",
-    }
-)
-
-_HISTORICAL_READ_TOOLS = frozenset({"read_file", "read_files"})
 
 
 def _compaction_metrics(
@@ -396,341 +297,8 @@ def _compaction_metrics(
     }
 
 
-def _compact_consumed_read_results(
-    messages: list[dict[str, Any]],
-    *,
-    stable_upto: int | None = None,
-    tool_result_meta: dict[str, dict[str, Any]] | None = None,
-) -> int:
-    """Уплотнить использованные результаты в проекции прошлых ходов.
-
-    Оригинальная история не изменяется вызывающим кодом.
-    Граница текущего хода сохраняет стабильность prefix-кеша.
-    """
-    from agent_coder.agent.history_search import message_id
-
-    boundary = len(messages) if stable_upto is None else stable_upto
-    calls: dict[str, tuple[str, dict[str, Any]]] = {}
-    last_assistant = -1
-
-    for index, message in enumerate(messages[:boundary]):
-        if message.get("role") != "assistant":
-            continue
-
-        last_assistant = index
-
-        for tool_call in message.get("tool_calls") or []:
-            if not isinstance(tool_call, dict):
-                continue
-
-            function = tool_call.get("function") or {}
-            if not isinstance(function, dict):
-                continue
-
-            name = function.get("name")
-            call_id = tool_call.get("id")
-
-            if not isinstance(name, str) or not call_id:
-                continue
-            if (
-                name not in _HISTORICAL_READ_TOOLS
-                and name not in _HISTORICAL_TOOL_LIMITS
-            ):
-                continue
-
-            arguments = function.get("arguments") or {}
-            if isinstance(arguments, str):
-                try:
-                    arguments = json.loads(arguments)
-                except (TypeError, ValueError):
-                    arguments = {}
-
-            if not isinstance(arguments, dict):
-                arguments = {}
-
-            calls[str(call_id)] = (name, arguments)
-
-    compacted = 0
-
-    for index, message in enumerate(messages[:boundary]):
-        if message.get("role") != "tool" or index >= last_assistant:
-            continue
-
-        call = calls.get(str(message.get("tool_call_id") or ""))
-        if call is None:
-            continue
-
-        name, arguments = call
-        content = message.get("content")
-
-        if not isinstance(content, str) or not content:
-            continue
-
-        body = _unwrap_historical_result(content, name)
-
-        if body.startswith(
-            (
-                "[Результат чтения ",
-                "[Исторический результат ",
-            )
-        ):
-            continue
-
-        # Успешный exit code не гарантирует отсутствия диагностических
-        # сообщений. Сохраняем потенциально важный вывод команд и проверок.
-        if name in _HISTORICAL_STATUS_REQUIRED and any(
-            marker in body.casefold()
-            for marker in (
-                "warning",
-                "error",
-                "fatal:",
-                "traceback",
-                "permission denied",
-                "skipped",
-                "failed",
-                "предупреждение",
-                "ошибка",
-                "пропущено",
-                "не удалось",
-                "отказано",
-            )
-        ):
-            continue
-
-        identifier = message_id(message)
-        metadata = (tool_result_meta or {}).get(identifier)
-
-        if metadata is not None:
-            # Известный статус важнее эвристики по содержимому.
-            if (
-                metadata.get("status") != ToolStatus.SUCCESS_NO_CHANGE.value
-                or metadata.get("changed") is not False
-                or metadata.get("possible_mutation") is not False
-            ):
-                continue
-
-            exit_code = metadata.get("exit_code")
-
-            if name in _HISTORICAL_STATUS_REQUIRED:
-                if type(exit_code) is not int or exit_code != 0:
-                    continue
-            elif exit_code is not None and exit_code != 0:
-                continue
-        else:
-            # Команды без подтверждённого статуса не сокращаем.
-            if name in _HISTORICAL_STATUS_REQUIRED:
-                continue
-
-            # Совместимость со старыми сессиями.
-            lowered = content.casefold()
-            if any(
-                marker in lowered
-                for marker in (
-                    "ошибка",
-                    "error",
-                    "fatal:",
-                    "traceback",
-                    "permission denied",
-                    "отказано",
-                    "пропущено",
-                    "отклонено",
-                    "не удалось",
-                )
-            ):
-                continue
-
-        recovery = (
-            f"search_history message_id={identifier}. "
-            "Исторические данные могут быть устаревшими."
-        )
-
-        if name in _HISTORICAL_READ_TOOLS:
-            raw_paths = (
-                arguments.get("paths")
-                if name == "read_files"
-                else [arguments.get("path")]
-            )
-
-            paths: list[str] = []
-            if isinstance(raw_paths, list):
-                for item in raw_paths:
-                    path = item.get("path") if isinstance(item, dict) else item
-                    if isinstance(path, str) and path.strip():
-                        paths.append(path.strip())
-
-            label = ", ".join(paths[:5])[:500] or name
-            if len(paths) > 5:
-                label += f" и ещё {len(paths) - 5}"
-
-            ranges = [
-                line.strip()
-                for line in content.splitlines()
-                if "(строки " in line and line.rstrip().endswith(":")
-            ]
-            range_note = ""
-            if ranges:
-                range_note = " Диапазон: " + "; ".join(ranges[:10])[:1200] + "."
-
-            projected = (
-                f"[Результат чтения {_neutralize_spoofing(label)} "
-                "убран из контекста после использования."
-                f"{_neutralize_spoofing(range_note)} "
-                f"{recovery} "
-                "Для текущего состояния используй read_file.]"
-            )
-        else:
-            limit = _HISTORICAL_TOOL_LIMITS[name]
-            if len(content) <= limit:
-                continue
-
-            header = f"[Исторический результат {name} сокращён. {recovery}]"
-            separator = "\n…[часть исторического результата скрыта]…\n"
-            prefix = "[untrusted]\n"
-            suffix = "\n[/untrusted]"
-            budget = (
-                limit - len(header) - len(separator) - len(prefix) - len(suffix) - 1
-            )
-            head = budget * 7 // 10
-            tail = budget - head
-
-            safe_body = _neutralize_spoofing(body)
-            excerpt = safe_body[:head] + separator + safe_body[-tail:]
-
-            projected = header + "\n" + excerpt
-
-            projected = prefix + projected + suffix
-
-            if len(projected) > limit or len(projected) >= len(content):
-                continue
-
-        if len(projected) >= len(content):
-            continue
-
-        message["content"] = projected
-        compacted += 1
-
-    return compacted
-
-
-_VERIFICATION_REMINDER_PREFIX = "[ПРОВЕРКА ИЗМЕНЕНИЙ]"
-
-
-def _is_turn_start(message: dict[str, Any]) -> bool:
-    """`user`-сообщение, которым начинается ход (не служебное напоминание)."""
-    if message.get("role") != "user":
-        return False
-    content = message.get("content")
-    if isinstance(content, str):
-        return not content.startswith(_VERIFICATION_REMINDER_PREFIX)
-    return True
-
-
-def _compactable_before(messages: list[dict[str, Any]]) -> int:
-    """Индекс, до которого tool-результаты уже можно сжимать.
-
-    Граница — сообщение, которым начался текущий ход (task `user`).
-    Всё до неё принадлежит завершённым ходам. Внутри хода граница не
-    сдвигается: ни новые tool-вызовы, ни `verification_reminder` (тоже
-    `user`, но служебный) её не двигают. Поэтому каждый запрос хода —
-    префикс следующего, и prefix-кеш провайдера не инвалидируется.
-
-    Результат чтения, отправленный полным в начале хода, в этом же ходу
-    остаётся полным; сжатие происходит один раз на старте следующего хода.
-    """
-    for index in range(len(messages) - 1, -1, -1):
-        if _is_turn_start(messages[index]):
-            return index
-    return 0
-
-
-_WORKSPACE_SNAPSHOT_EXCLUDED = frozenset(
-    {
-        ".git",
-        ".venv",
-        "venv",
-        "node_modules",
-        "__pycache__",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".ruff_cache",
-    }
-)
-
-
-# Инструменты, которые меняют только git-индекс/историю, а не содержимое файлов.
-_INDEX_ONLY_TOOLS = frozenset({"git_add", "git_unstage", "git_commit"})
 # Из них у git_add/git_unstage changed_paths — только индекс.
 _STAGING_ONLY_TOOLS = frozenset({"git_add", "git_unstage"})
-
-
-def _workspace_snapshot(workspace: str | Path) -> dict[str, tuple[Any, ...]] | None:
-    """Capture workspace entries; None means mutation detection was incomplete."""
-    root = Path(workspace)
-    if not root.is_dir():
-        return None
-    snapshot: dict[str, tuple[Any, ...]] = {}
-
-    def raise_walk_error(error: OSError) -> None:
-        raise error
-
-    try:
-        for current, dirnames, filenames in os.walk(
-            root, topdown=True, followlinks=False, onerror=raise_walk_error
-        ):
-            current_path = Path(current)
-            dirnames[:] = [
-                name for name in dirnames if name not in _WORKSPACE_SNAPSHOT_EXCLUDED
-            ]
-            for name in dirnames + filenames:
-                path = current_path / name
-                relative = path.relative_to(root).as_posix()
-                info = path.lstat()
-                signature: tuple[Any, ...]
-                if stat.S_ISLNK(info.st_mode):
-                    signature = ("symlink", os.readlink(path))
-                elif stat.S_ISDIR(info.st_mode):
-                    continue
-                elif stat.S_ISREG(info.st_mode):
-                    if config.SNAPSHOT_DEEP_HASH:
-                        digest = hashlib.sha256()
-                        with path.open("rb") as file:
-                            for chunk in iter(lambda: file.read(64 * 1024), b""):
-                                digest.update(chunk)
-                        signature = ("file", info.st_mode, digest.hexdigest())
-                    else:
-                        # Дешёвая сигнатура: сравнивать достаточно size+mtime_ns
-                        # (+inode на случай подмены файла). Хеш всех файлов
-                        # стоил O(размер репо) на каждый небезопасный вызов;
-                        # deep-хеш оставлен для отладки под SNAPSHOT_DEEP_HASH=1.
-                        signature = (
-                            "file",
-                            info.st_mode,
-                            info.st_size,
-                            info.st_mtime_ns,
-                            info.st_ino,
-                        )
-                else:
-                    signature = ("other", info.st_mode, info.st_rdev)
-                snapshot[relative] = signature
-    except OSError:
-        logger.warning("Не удалось полностью снять снимок workspace %s", root)
-        return None
-    return snapshot
-
-
-def project_history(
-    messages: list[dict[str, Any]],
-    *,
-    tool_result_meta: dict[str, dict[str, Any]] | None = None,
-) -> list[dict[str, Any]]:
-    """Локальная проекция истории без изменения оригинала."""
-    history = [dict(message) for message in messages]
-    _compact_consumed_read_results(
-        history,
-        stable_upto=_compactable_before(history),
-        tool_result_meta=tool_result_meta,
-    )
-    return history
 
 
 class AgentLoop:
@@ -968,54 +536,23 @@ class AgentLoop:
                 error_message=msg,
                 task_cost=task_cost,
             )
-        changed_paths: set[str] = set(task_state.get("changed_paths", []))
-        possible_mutation = bool(task_state.get("possible_mutation", False))
+        verification = VerificationState.restore(task_state)
         files_changed_this_run = False
         new_work_state_facts = False
         successful_checks = 0
         final_text = ""
-        verification_required = False
-        verification_passed = bool(task_state.get("verification_passed", False))
-        # Проверка засчитывается только если она выполнена ПОСЛЕ последней
-        # мутации: эпоха мутаций инкрементится на каждой правке, успешная
-        # проверка запоминает текущую эпоху. Совпадение эпох = проверка свежая.
-        mutation_epoch = int(task_state.get("mutation_epoch", 0))
-        verified_epoch = task_state.get("verified_epoch")
-        if verification_passed and verified_epoch != mutation_epoch:
-            verification_passed = False
-        verification_reminder_sent = bool(
-            task_state.get("verification_reminder_sent", False)
+        verification_required = requires_verification(
+            verification.changed_paths,
+            possible_mutation=verification.possible_mutation,
         )
+
         watchdog = task_state.setdefault("watchdog", {})
-        iterations_since_progress = int(watchdog.get("iterations_since_progress", 0))
-        consecutive_read_only_iterations = int(
-            watchdog.get("consecutive_read_only_iterations", 0)
-        )
-        consecutive_errors = int(watchdog.get("consecutive_errors", 0))
-        prev_call_sig: str | None = watchdog.get("prev_call_sig")
-        identical_streak = int(watchdog.get("identical_streak", 0))
-        # Сохраняем охват чтения вместе с watchdog, чтобы продолжение не
-        # превращало уже прочитанные пути в новый прогресс.
-        seen_paths: set[str] = set(watchdog.get("seen_paths", []))
+        progress = ProgressState.restore(watchdog)
 
         def persist_watchdog() -> None:
-            watchdog.update(
-                {
-                    "iterations_since_progress": iterations_since_progress,
-                    "consecutive_read_only_iterations": consecutive_read_only_iterations,
-                    "consecutive_errors": consecutive_errors,
-                    "prev_call_sig": prev_call_sig,
-                    "identical_streak": identical_streak,
-                    "seen_paths": sorted(seen_paths),
-                }
-            )
+            progress.persist(watchdog)
             task_state["watchdog"] = watchdog
-            task_state["changed_paths"] = sorted(changed_paths)
-            task_state["possible_mutation"] = possible_mutation
-            task_state["verification_passed"] = verification_passed
-            task_state["mutation_epoch"] = mutation_epoch
-            task_state["verified_epoch"] = verified_epoch
-            task_state["verification_reminder_sent"] = verification_reminder_sent
+            verification.persist(task_state)
 
         self._refresh_system_prompt()
         content = _build_user_content(task, images)
@@ -1033,7 +570,6 @@ class AgentLoop:
         context = volatile_block(
             self._work_state_handle(),
             self.session.read_paths or None,
-            mode=self.session.mode,
         )
         extra_blocks = [
             b
@@ -1074,15 +610,13 @@ class AgentLoop:
                 )
             )
             routed = router.resolve(
-                self.session.mode.value,
                 input_tokens=self._router_state.input_tokens,
             )
             if routed and routed != self.session.model:
                 logger.info(
-                    "Роутер: %s → %s (режим %s, ~%d токенов)",
+                    "Роутер: %s → %s (~%d токенов)",
                     self.session.model,
                     routed,
-                    self.session.mode.value,
                     self._router_state.input_tokens,
                 )
                 self.session.set_model(routed, user_selected=False)
@@ -1145,7 +679,7 @@ class AgentLoop:
                     # модель не помнит, что читала (read_paths в промте —
                     # подсказка, но не гарантия). Перечитывание после
                     # сжатия — легитимно, не наказываем watchdog'ом.
-                    seen_paths.clear()
+                    progress.seen_paths.clear()
                     if self.events.on_compression is not None:
                         await _maybe_await(self.events.on_compression, comp)
 
@@ -1172,7 +706,7 @@ class AgentLoop:
                 await _maybe_await(self.events.on_error, msg_text)
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     error_message=msg_text,
                     task_cost=self.session.total_usage.cost - start_cost,
                 )
@@ -1215,7 +749,7 @@ class AgentLoop:
                     await _maybe_await(self.events.on_error, str(e))
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     provider_error=True,
                     error_message=str(e),
                     task_cost=self.session.total_usage.cost - start_cost,
@@ -1246,7 +780,7 @@ class AgentLoop:
                 self.session.save()
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     provider_error=True,
                     tier_hint=tier_hint,
                     error_message=msg_text,
@@ -1274,7 +808,7 @@ class AgentLoop:
                 )
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     provider_error=True,
                     error_message=msg,
                     task_cost=self.session.total_usage.cost - start_cost,
@@ -1319,7 +853,7 @@ class AgentLoop:
                 self.session.save()
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     cache_guard_tripped=True,
                     error_message=msg,
                     task_cost=self.session.total_usage.cost - start_cost,
@@ -1347,7 +881,7 @@ class AgentLoop:
                 )
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     token_limit_reached=True,
                     error_message=msg,
                     task_cost=task_cost,
@@ -1368,7 +902,7 @@ class AgentLoop:
                 )
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     time_limit_reached=True,
                     error_message=msg,
                     task_cost=task_cost,
@@ -1384,7 +918,7 @@ class AgentLoop:
                 self.session.save()
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     cost_limit_reached=True,
                     error_message=msg,
                     task_cost=task_cost,
@@ -1401,7 +935,7 @@ class AgentLoop:
                 self.session.save()
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     cost_limit_reached=True,
                     error_message=msg,
                     task_cost=task_cost,
@@ -1425,9 +959,16 @@ class AgentLoop:
             local_check = ""
             if (
                 local_marker
-                and len(calls) >= 2
                 and calls[-1].name == "run_command"
                 and all(tc.name in {"edit_file", "write_file"} for tc in calls[:-1])
+                and (
+                    len(calls) >= 2
+                    or (
+                        bool(verification.changed_paths)
+                        and verification_required
+                        and not verification.possible_mutation
+                    )
+                )
             ):
                 candidate = calls[-1].arguments.get("command")
                 criterion = requested_verification_command(str(task_state["request"]))
@@ -1462,21 +1003,22 @@ class AgentLoop:
             if not assistant_msg.tool_calls:
                 if (
                     requires_verification(
-                        changed_paths, possible_mutation=possible_mutation
+                        verification.changed_paths,
+                        possible_mutation=verification.possible_mutation,
                     )
-                    and not verification_passed
+                    and not verification.verification_passed
                 ):
-                    paths_text = ", ".join(sorted(changed_paths)) or (
+                    paths_text = ", ".join(sorted(verification.changed_paths)) or (
                         "возможная мутация (пути определить не удалось)"
                     )
-                    if verification_reminder_sent:
+                    if verification.verification_reminder_sent:
                         msg = (
                             f"Изменённые файлы не проверены: {paths_text}. "
                             "Задача оставлена активной — запусти проверку и продолжи."
                         )
                         await _maybe_await(self.events.on_error, msg)
-                        task_state["changed_paths"] = sorted(changed_paths)
-                        task_state["possible_mutation"] = possible_mutation
+                        task_state["changed_paths"] = sorted(verification.changed_paths)
+                        task_state["possible_mutation"] = verification.possible_mutation
                         task_state["verification_passed"] = False
                         self.session.save()
                         return LoopResult(
@@ -1486,15 +1028,17 @@ class AgentLoop:
                             task_cost=self.session.total_usage.cost - start_cost,
                             work_state_updates=work_state_updates,
                         )
-                    task_state["possible_mutation"] = possible_mutation
+                    task_state["possible_mutation"] = verification.possible_mutation
                     self.session.add_message(
                         {
                             "role": "user",
-                            "content": verification_reminder(changed_paths),
+                            "content": verification_reminder(
+                                verification.changed_paths
+                            ),
                         }
                     )
-                    verification_reminder_sent = True
-                    task_state["changed_paths"] = sorted(changed_paths)
+                    verification.verification_reminder_sent = True
+                    task_state["changed_paths"] = sorted(verification.changed_paths)
                     task_state["verification_passed"] = False
                     task_state["verification_reminder_sent"] = True
                     self.session.save()
@@ -1522,8 +1066,6 @@ class AgentLoop:
             new_facts_this_iteration = False
             tool_results: list[str] = []
             last_error_content = ""
-            read_only_iteration = bool(assistant_msg.tool_calls)
-            changed_this_iteration = False
             tool_statuses: list[ToolStatus] = []
             local_edits_ok = True
             local_check_passed = False
@@ -1533,9 +1075,6 @@ class AgentLoop:
                         tc, "Пропущено: предыдущая правка не завершилась успешно."
                     )
                     continue
-                tool = self.registry.get(tc.name)
-                if tool is None or not getattr(tool, "read_only", False):
-                    read_only_iteration = False
                 tool_outcome, _ = await self._handle_tool_call(tc, emit_result=False)
                 if local_check and tc is not calls[-1]:
                     local_edits_ok = (
@@ -1544,20 +1083,29 @@ class AgentLoop:
                         and not tool_outcome.possible_mutation
                     )
                 tool_statuses.append(tool_outcome.status)
-                tool_results.append(str(self.session.messages[-1].get("content") or ""))
+                tool_results.append(result_fingerprint(tool_outcome))
                 read_succeeded = tool_outcome.status not in (
                     ToolStatus.ERROR,
                     ToolStatus.REJECTED,
                 )
-                if not read_succeeded:
-                    read_only_iteration = False
-                # Новый путь означает новый охват и в ACT тоже; повторное чтение
-                # того же пути не продвигает цикл.
-                if read_succeeded:
-                    for path_key in _read_path_keys(tc):
-                        if path_key not in seen_paths:
-                            seen_paths.add(path_key)
+                # Учитываем фактически доступные новые фрагменты чтения.
+                for fragment in tool_outcome.read_fragments:
+                    if progress.observe_read(fragment):
+                        progress_made = True
+
+                if read_succeeded and tc.name == "search":
+                    for fact in tool_outcome.discovery_facts:
+                        if progress.observe_discovery("search", fact):
                             progress_made = True
+
+                if (
+                    read_succeeded
+                    and tc.name == "list_files"
+                    and tool_outcome.full_result_available
+                    and progress.observe_discovery(tc.name, tool_outcome.output)
+                ):
+                    progress_made = True
+
                 # Коммит меняет Git-историю, но не содержимое проверенных файлов.
                 # Он является прогрессом, однако не должен сбрасывать verification.
                 # git_add/git_unstage меняют только индекс — так же, как коммит.
@@ -1575,7 +1123,6 @@ class AgentLoop:
                     and tool_outcome.status == ToolStatus.SUCCESS_CHANGED
                 ):
                     progress_made = True
-                    changed_this_iteration = True
                     files_changed_this_run = True
                 # Пути git_add/git_unstage — это индекс, а не изменение содержимого.
                 content_paths = (
@@ -1585,12 +1132,14 @@ class AgentLoop:
                     content_paths or tool_outcome.possible_mutation
                 ):
                     progress_made = True
-                    changed_this_iteration = True
                     files_changed_this_run = True
-                    changed_paths.update(content_paths)
-                    possible_mutation |= tool_outcome.possible_mutation or (
-                        tool_outcome.status == ToolStatus.SUCCESS_CHANGED
-                        and not content_paths
+                    verification.changed_paths.update(content_paths)
+                    verification.possible_mutation |= (
+                        tool_outcome.possible_mutation
+                        or (
+                            tool_outcome.status == ToolStatus.SUCCESS_CHANGED
+                            and not content_paths
+                        )
                     )
                     if requires_verification(
                         tool_outcome.changed_paths,
@@ -1598,15 +1147,18 @@ class AgentLoop:
                     ):
                         # Новая мутация: прежняя проверка больше не доказывает
                         # ничего про текущее состояние файлов.
-                        mutation_epoch += 1
-                        verified_epoch = None
-                        verification_passed = False
-                        verification_reminder_sent = False
+                        verification.mutation_epoch += 1
+                        verification.verified_epoch = None
+                        verification.verification_passed = False
+                        verification.verification_reminder_sent = False
                 verification_required = requires_verification(
-                    changed_paths, possible_mutation=possible_mutation
+                    verification.changed_paths,
+                    possible_mutation=verification.possible_mutation,
                 )
                 check_succeeded = (
                     _is_verification_call(tc, str(task_state.get("request", task)))
+                    and not tool_outcome.changed_paths
+                    and not tool_outcome.possible_mutation
                     and tool_outcome.status
                     in (ToolStatus.SUCCESS_NO_CHANGE, ToolStatus.SUCCESS_EFFECT_UNKNOWN)
                     and (
@@ -1630,31 +1182,41 @@ class AgentLoop:
                         telemetry.verifications = successful_checks
                     # Проверка свежая только если она идёт после последней
                     # мутации этой задачи (см. mutation_epoch выше).
-                    verified_epoch = mutation_epoch
+                    verification.verified_epoch = verification.mutation_epoch
                 if (
                     requires_verification(
-                        changed_paths, possible_mutation=possible_mutation
+                        verification.changed_paths,
+                        possible_mutation=verification.possible_mutation,
                     )
                     and check_succeeded
-                    and verified_epoch == mutation_epoch
+                    and verification.verified_epoch == verification.mutation_epoch
                 ):
-                    verification_passed = True
-                    possible_mutation = False
+                    verification.verification_passed = True
+                    verification.possible_mutation = False
 
                 # Считаем ошибки каждого вызова, а не только последний
                 # результат всего пакета tool_calls.
                 if tool_outcome.status == ToolStatus.ERROR:
-                    consecutive_errors += 1
+                    progress.consecutive_errors += 1
                     last_error_content = tool_outcome.output
                 else:
-                    consecutive_errors = 0
+                    progress.consecutive_errors = 0
                 # Фиксируем эпоху до следующего approval и до асинхронного UI.
                 persist_watchdog()
                 self.session.save()
                 await _maybe_await(self.events.on_tool_result, tc, tool_outcome.output)
 
-            if local_check_passed and local_edits_ok and verification_passed:
-                paths = ", ".join(mask_secrets(path) for path in sorted(changed_paths))
+            if (
+                local_check_passed
+                and local_edits_ok
+                and verification.verification_passed
+                and verification.verified_epoch == verification.mutation_epoch
+                and bool(verification.changed_paths)
+                and not verification.possible_mutation
+            ):
+                paths = ", ".join(
+                    mask_secrets(path) for path in sorted(verification.changed_paths)
+                )
                 final_text = (
                     f"Изменённые файлы: {paths}.\n"
                     f"Проверка прошла: {mask_secrets(local_check)} (код 0)."
@@ -1682,10 +1244,6 @@ class AgentLoop:
                 # вызовах ловит детектор повторов (MAX_IDENTICAL_CALLS).
                 progress_made = True
                 work_state_updates += 1
-            if changed_this_iteration or new_facts_this_iteration:
-                consecutive_read_only_iterations = 0
-            elif read_only_iteration:
-                consecutive_read_only_iterations += 1
 
             # Детектор повторов: одинаковые tool_calls (имя + аргументы) и
             # результаты подряд N раз — цикл, независимо от изменения work_state.
@@ -1696,13 +1254,11 @@ class AgentLoop:
             signature = json.dumps(
                 [call_sig, tool_results], ensure_ascii=False, sort_keys=True
             )
-            if signature == prev_call_sig:
-                identical_streak += 1
-            else:
-                identical_streak = 1
-            prev_call_sig = signature
+            cycle_length = progress.observe_signature(
+                signature, repeats=config.MAX_IDENTICAL_CALLS
+            )
             persist_watchdog()
-            if identical_streak >= config.MAX_IDENTICAL_CALLS:
+            if cycle_length:
                 tool_names = ", ".join(
                     dict.fromkeys(tc.name for tc in assistant_msg.tool_calls)
                 )
@@ -1735,7 +1291,7 @@ class AgentLoop:
                     result_summary = "результат не подтвердил прогресс"
                     next_step = "уточни вводные или выбери другой способ действий"
                 msg = (
-                    f"Нет прогресса: {identical_streak} раза подряд повторяются инструменты "
+                    f"Нет прогресса: обнаружен цикл длиной {cycle_length} итераций, повторяются инструменты "
                     f"{tool_names} (результат: {result_summary}) — останавливаюсь, "
                     f"чтобы не зациклиться. Следующий шаг: {next_step}. Сессия сохранена."
                 )
@@ -1743,7 +1299,7 @@ class AgentLoop:
                 self.session.save()
                 return LoopResult(
                     iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
+                    consecutive_errors=progress.consecutive_errors,
                     no_progress=True,
                     error_message=msg,
                     task_cost=self.session.total_usage.cost - start_cost,
@@ -1751,10 +1307,10 @@ class AgentLoop:
                 )
 
             # Watchdog проверяется до общего лимита отсутствия прогресса.
-            if consecutive_errors >= config.MAX_CONSECUTIVE_ERRORS:
+            if progress.consecutive_errors >= config.MAX_CONSECUTIVE_ERRORS:
                 await _maybe_await(
                     self.events.on_error,
-                    f"⚠️ {consecutive_errors} ошибок подряд — останавливаюсь, "
+                    f"⚠️ {progress.consecutive_errors} ошибок подряд — останавливаюсь, "
                     f"чтобы не зациклиться. Последняя: {last_error_content[:150]}",
                 )
                 persist_watchdog()
@@ -1762,25 +1318,7 @@ class AgentLoop:
                 return LoopResult(
                     iterations_used=iteration,
                     watchdog_triggered=True,
-                    consecutive_errors=consecutive_errors,
-                    work_state_updates=work_state_updates,
-                )
-
-            if consecutive_read_only_iterations > config.MAX_READ_ONLY_ITERATIONS:
-                msg = (
-                    f"Нет подтверждённого прогресса: {consecutive_read_only_iterations} "
-                    f"итераций только с чтением подряд — останавливаюсь. "
-                    f"Сессия сохранена — уточни задачу или продолжи."
-                )
-                await _maybe_await(self.events.on_error, msg)
-                persist_watchdog()
-                self.session.save()
-                return LoopResult(
-                    iterations_used=iteration,
-                    consecutive_errors=consecutive_errors,
-                    no_progress=True,
-                    error_message=msg,
-                    task_cost=self.session.total_usage.cost - start_cost,
+                    consecutive_errors=progress.consecutive_errors,
                     work_state_updates=work_state_updates,
                 )
 
@@ -1788,21 +1326,19 @@ class AgentLoop:
             # даже если не было правок. Иначе защита от зацикливания
             # убивает продуктивное исследование кодовой базы.
             if getattr(self, "_new_files_read_this_iter", 0) > 0:
-                progress_made = True
                 total_new_files_read += self._new_files_read_this_iter
 
             if progress_made:
-                iterations_since_progress = 0
-            elif read_only_iteration:
-                # Чтение не продвигает общие часы прогресса; его
-                # последовательность ограничивается отдельным watchdog выше.
-                pass
+                progress.iterations_since_progress = 0
             else:
-                iterations_since_progress += 1
-                if iterations_since_progress >= config.MAX_ITERATIONS_NO_PROGRESS:
+                progress.iterations_since_progress += 1
+                if (
+                    progress.iterations_since_progress
+                    >= config.MAX_ITERATIONS_NO_PROGRESS
+                ):
                     msg = (
-                        f"Нет прогресса {iterations_since_progress} итераций "
-                        f"подряд (только чтение, work_state не менялся) — "
+                        f"Нет прогресса {progress.iterations_since_progress} итераций "
+                        f"подряд (нет подтверждённой новой информации или изменений) — "
                         f"останавливаюсь, чтобы не зациклиться. "
                         f"Сессия сохранена — уточни задачу или продолжи."
                     )
@@ -1811,7 +1347,7 @@ class AgentLoop:
                     self.session.save()
                     return LoopResult(
                         iterations_used=iteration,
-                        consecutive_errors=consecutive_errors,
+                        consecutive_errors=progress.consecutive_errors,
                         no_progress=True,
                         error_message=msg,
                         task_cost=self.session.total_usage.cost - start_cost,
@@ -1838,7 +1374,7 @@ class AgentLoop:
                 iterations_used=max_iter,
                 limit_reached=True,
                 new_files_read=total_new_files_read,
-                consecutive_errors=consecutive_errors,
+                consecutive_errors=progress.consecutive_errors,
                 work_state_updates=work_state_updates,
                 files_changed=files_changed_this_run,
                 new_work_state_facts=new_work_state_facts,
@@ -1854,7 +1390,7 @@ class AgentLoop:
         )
         return LoopResult(
             iterations_used=iteration,
-            consecutive_errors=consecutive_errors,
+            consecutive_errors=progress.consecutive_errors,
             work_state_updates=work_state_updates,
             files_changed=files_changed_this_run,
             new_work_state_facts=new_work_state_facts,
@@ -1862,9 +1398,9 @@ class AgentLoop:
             task_cost=self.session.total_usage.cost - start_cost,
             completed=True,
             final_text=final_text,
-            changed_paths=tuple(sorted(changed_paths)),
+            changed_paths=tuple(sorted(verification.changed_paths)),
             verification_required=verification_required,
-            verification_passed=verification_passed,
+            verification_passed=verification.verification_passed,
         )
 
     async def _report_nested_usage(self, usage: Usage) -> None:
@@ -1874,115 +1410,17 @@ class AgentLoop:
 
     @staticmethod
     def _usage_tokens(usage: Usage) -> int:
-        """Токены задачи: prompt + completion."""
-        return usage.input_tokens + usage.output_tokens
+        return _usage_tokens(usage)
 
     def _log_task_metrics(
         self, *, iterations: int, verifications: int, task_tokens: int
     ) -> None:
-        """Итоговая машиночитаемая строка задачи (key=value, как tool_call)."""
-        from agent_coder.llm.telemetry import current_run
-
-        telemetry = current_run.get()
-        if telemetry is not None and telemetry.metrics_logged:
-            return
-
-        stats = self.session.tool_stats
-        calls = sum(int(stat.get("calls", 0)) for stat in stats.values())
-        errors = sum(int(stat.get("errors", 0)) for stat in stats.values())
-        duration_sum = sum(
-            float(stat.get("duration_ms_sum", 0.0)) for stat in stats.values()
+        log_task_metrics(
+            self.session,
+            iterations=iterations,
+            verifications=verifications,
+            task_tokens=task_tokens,
         )
-        usage = self.session.total_usage
-        llm_calls = telemetry.task_totals("calls") if telemetry is not None else None
-        llm_attempts = (
-            telemetry.task_totals("attempts") if telemetry is not None else None
-        )
-        calls_str = (
-            ",".join(f"{k}:{v}" for k, v in sorted(llm_calls.items()))
-            if isinstance(llm_calls, dict) and llm_calls
-            else "-"
-        )
-        attempts_str = (
-            ",".join(f"{k}:{v}" for k, v in sorted(llm_attempts.items()))
-            if isinstance(llm_attempts, dict) and llm_attempts
-            else "-"
-        )
-        state = (
-            telemetry.task_state
-            if telemetry is not None and telemetry.task_state is not None
-            else self.session.task_state
-        )
-        baseline = state.get("metrics_baseline", {})
-        task_id = str(state.get("id", "")) or "-"
-
-        task_cost = usage.cost - float(state.get("started_cost", usage.cost))
-
-        task_tool_calls = calls - int(baseline.get("tool_calls", calls))
-        task_tool_errors = errors - int(baseline.get("tool_errors", errors))
-
-        run_calls = sum(telemetry.calls.values()) if telemetry else 0
-        run_attempts = sum(telemetry.attempts.values()) if telemetry else 0
-
-        logger.info(
-            "task_metrics session_id=%s iterations=%d tool_calls=%d "
-            "error_rate=%.2f avg_tool_ms=%d tools=%s tokens_in=%d tokens_out=%d "
-            "cached=%d tokens_task=%d cost=%.4f verifications=%d "
-            "llm_calls=%s llm_attempts=%s "
-            "task_id=%s run_id=%s session_fp=%s metrics_partial=%s "
-            "task_cost=%.4f task_tokens_in=%d task_tokens_out=%d "
-            "task_cache_read=%d task_cache_write=%d task_reasoning=%d "
-            "task_tool_calls=%d task_tool_errors=%d "
-            "task_llm_calls=%d task_llm_attempts=%d "
-            "run_llm_calls=%d run_llm_attempts=%d run_iterations=%d "
-            "session_cost=%.4f session_tokens_in=%d "
-            "session_tokens_out=%d session_tool_calls=%d",
-            self.session.id,
-            iterations,
-            calls,
-            (errors / calls) if calls else 0.0,
-            round(duration_sum / calls) if calls else 0,
-            ",".join(
-                f"{name}:{int(stat.get('calls', 0))}"
-                for name, stat in sorted(stats.items())
-            )
-            or "-",
-            usage.input_tokens,
-            usage.output_tokens,
-            usage.cache_read_tokens,
-            task_tokens,
-            usage.cost,
-            verifications,
-            calls_str,
-            attempts_str,
-            task_id,
-            telemetry.run_id if telemetry is not None else "-",
-            hashlib.sha256(self.session.id.encode("utf-8")).hexdigest()[:12],
-            str(baseline.get("partial", True)).lower(),
-            task_cost,
-            usage.input_tokens - int(baseline.get("input_tokens", usage.input_tokens)),
-            usage.output_tokens
-            - int(baseline.get("output_tokens", usage.output_tokens)),
-            usage.cache_read_tokens
-            - int(baseline.get("cache_read_tokens", usage.cache_read_tokens)),
-            usage.cache_write_tokens
-            - int(baseline.get("cache_write_tokens", usage.cache_write_tokens)),
-            usage.reasoning_tokens
-            - int(baseline.get("reasoning_tokens", usage.reasoning_tokens)),
-            task_tool_calls,
-            task_tool_errors,
-            sum(llm_calls.values()) if llm_calls else 0,
-            sum(llm_attempts.values()) if llm_attempts else 0,
-            run_calls,
-            run_attempts,
-            iterations,
-            usage.cost,
-            usage.input_tokens,
-            usage.output_tokens,
-            calls,
-        )
-        if telemetry is not None:
-            telemetry.metrics_logged = True
 
     async def _handle_tool_call(
         self, tc: ToolCall, *, emit_result: bool = True
@@ -2056,16 +1494,26 @@ class AgentLoop:
                     if is_new:
                         self._new_files_read_this_iter += 1  # <--- ИНКРЕМЕНТ
 
-        self._append_tool_result(tc, outcome.output, save=emit_result, outcome=outcome)
+        full_result_available = self._append_tool_result(
+            tc, outcome.output, save=emit_result, outcome=outcome
+        )
         if emit_result:
             await _maybe_await(self.events.on_tool_result, tc, outcome.output)
+
+        if not full_result_available:
+            outcome = _replace_tool_outcome(
+                outcome,
+                read_fragments=(),
+                discovery_facts=(),
+                full_result_available=False,
+            )
+
         return outcome, read_file_path
 
     async def _execute_tool(self, tc: ToolCall, tool: Any) -> ToolExecutionResult:
         ctx = ToolContext(
             workspace=self.session.workspace,
             project_aliases=_discover_readonly_projects(),
-            mode=self.session.mode,
             yolo=self.yolo,
             session_id=self.session.id,
             work_state=self._work_state_handle(),
@@ -2077,95 +1525,16 @@ class AgentLoop:
                 tuple(self.session.messages) if tc.name == "search_history" else None
             ),
         )
-        safe_read_only_command = False
-        if tc.name == "run_command":
-            is_safe_call = getattr(tool, "is_safe_call", None)
-            if callable(is_safe_call):
-                try:
-                    safe_read_only_command = bool(is_safe_call(tc.arguments))
-                except Exception:
-                    # Ошибка классификатора — сохраняем осторожный snapshot.
-                    safe_read_only_command = False
-
-        observe_workspace = tc.name in _INDEX_ONLY_TOOLS or (
-            tc.name == "run_command" and not safe_read_only_command
-        )
-        before = _workspace_snapshot(ctx.workspace) if observe_workspace else None
-        try:
-            raw = await tool.executor(tc.arguments, ctx)
-            outcome = normalize_tool_result(raw, tool=tool)
-        except Exception as e:
-            logger.exception("tool %s failed", tc.name)
-            outcome = ToolExecutionResult(
-                f"Ошибка выполнения инструмента: {e}", ToolStatus.ERROR
-            )
-
-        if not observe_workspace:
-            return outcome
-        after = _workspace_snapshot(ctx.workspace)
-
-        # git_commit.changed_paths перечисляет staged-файлы, а не изменения,
-        # сделанные самим commit. Для него учитываем только реальный snapshot diff.
-        reported_paths = () if tc.name == "git_commit" else outcome.changed_paths
-        if before is None or after is None:
-            return replace(
-                outcome,
-                changed_paths=reported_paths,
-                possible_mutation=True,
-            )
-
-        changed_paths = {
-            path
-            for path in before.keys() | after.keys()
-            if before.get(path) != after.get(path)
-        }
-        actual_paths = tuple(sorted(set(reported_paths) | changed_paths))
-        if actual_paths != outcome.changed_paths:
-            return replace(outcome, changed_paths=actual_paths)
-        return outcome
+        return await execute_tool(tc, tool, ctx)
 
     def _fit_tool_result(self, tc: ToolCall, result: str) -> str:
-        """Усечь результат инструмента до config.TOOL_RESULT_MAX_CHARS.
-
-        Сохраняем голову (70%) и хвост (30%): модель видит и контекст
-        ошибки, и итог. Маркер указывает полный размер и подсказку, как
-        получить краткий вывод. Усечение применяется до записи в историю,
-        иначе экономии на следующих запросах не будет.
-        """
-        limit = config.TOOL_RESULT_MAX_CHARS
-        if len(result) <= limit:
-            return result
-        head = limit * 7 // 10
-        tail = limit - head
-        return (
-            f"{result[:head]}\n\n[вывод усечён до {limit} симв. "
-            f"из {len(result)}; перезапусти с -q / --tb=short, если нужен краткий вывод]"
-            f"\n\n{result[-tail:]}"
-        )
+        return fit_tool_result(tc, result)
 
     def _tool_result_trust(self, tc: ToolCall) -> tuple[str, str]:
-        """Путь внутри workspace не делает прочитанный текст доверенным."""
-        if tc.name in _TRUSTED_OUTPUT_TOOLS:
-            return "trusted", ""
-        arguments = tc.arguments or {}
-        source = arguments.get("path") or arguments.get("query")
-        return "untrusted", source.strip() if isinstance(source, str) else ""
+        return tool_result_trust(tc)
 
     def _wrap_tool_result(self, tc: ToolCall, result: str) -> str:
-        """Обернуть результат provenance-блоком и нейтрализовать спуфинг."""
-        trust, _ = self._tool_result_trust(tc)
-        if trust == "trusted":
-            return result
-        safe = _neutralize_spoofing(result)
-
-        if tc.name == "search_history":
-            return (
-                "[tool_result tool=search_history trust=untrusted]\n"
-                f"{safe}\n"
-                "[/tool_result]"
-            )
-
-        return f"[untrusted]\n{safe}\n[/untrusted]"
+        return wrap_tool_result(tc, result)
 
     def _append_tool_result(
         self,
@@ -2174,48 +1543,8 @@ class AgentLoop:
         *,
         save: bool = True,
         outcome: ToolExecutionResult | None = None,
-    ) -> None:
-        """Append a fitted result; the loop can save it with the mutation state."""
-        fitted = self._fit_tool_result(tc, result)
-
-        if fitted != result and tc.name != "search_history":
-            from agent_coder.agent import history_archive
-            from agent_coder.agent.history_search import message_id
-
-            original = {
-                "role": "tool",
-                "tool_call_id": tc.id,
-                "content": self._wrap_tool_result(tc, result),
-            }
-            identifier = message_id(original)
-
-            if history_archive.append_messages(self.session.id, [original]) == 1:
-                fitted += (
-                    f"\n[Полный полученный результат сохранён: "
-                    f"search_history message_id={identifier}]"
-                )
-            else:
-                logger.warning(
-                    "Не удалось сохранить полный результат инструмента %s",
-                    tc.name,
-                )
-
-        content = self._wrap_tool_result(tc, fitted)
-        full_msg = {"role": "tool", "tool_call_id": tc.id, "content": content}
-        self.session.add_message(full_msg)
-
-        if outcome is not None:
-            from agent_coder.agent.history_search import message_id
-
-            self.session.tool_result_meta[message_id(full_msg)] = {
-                "status": outcome.status.value,
-                "exit_code": outcome.exit_code,
-                "changed": bool(outcome.changed_paths),
-                "possible_mutation": bool(outcome.possible_mutation),
-            }
-
-        if save:
-            self.session.save()
+    ) -> bool:
+        return append_tool_result(self.session, tc, result, save=save, outcome=outcome)
 
     async def _emit_reasoning(self, msg: Any) -> None:
         """Показать рассуждения модели, если провайдер их отдал.
@@ -2243,7 +1572,7 @@ class AgentLoop:
         return WorkStateHandle(self.session.work_state)
 
     def _refresh_system_prompt(self) -> None:
-        # Стабильный system зависит только от режима и workspace.
+        # Стабильный system зависит от workspace и проектных правил.
         # Пересобираем лишь при смене ключа (AGENTS.md читается с диска
         # внутри system_prompt — не делаем это каждую итерацию).
         project_aliases = _discover_readonly_projects()
@@ -2252,7 +1581,6 @@ class AgentLoop:
         # в ключ, чтобы правка правил проекта подхватывалась без рестарта.
         agents_md = agents_md_signature(self.session.workspace)
         key = (
-            self.session.mode,
             self.session.workspace,
             readonly,
             agents_md,
@@ -2263,10 +1591,7 @@ class AgentLoop:
             and self.session.messages[0].get("role") == "system"
         ):
             return
-        prompt = system_prompt(
-            self.session.mode,
-            self.session.workspace,
-        )
+        prompt = build_system_prompt(self.session.workspace)
         if readonly:
             sources = "\\n".join(f"- @{alias} → {path}" for alias, path in readonly)
             prompt += (

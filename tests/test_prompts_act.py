@@ -30,10 +30,12 @@ def test_work_state_policy_is_separate_from_common_workflow():
 
 
 def test_active_prompt_describes_workflow_without_removed_modes():
-    from agent_coder.agent.prompts import Mode, system_prompt
+    from agent_coder.agent.prompts import build_system_prompt
 
-    text = system_prompt(Mode.PLAN, "/tmp")
-    assert "PLAN — единственный рабочий режим" in text
+    text = build_system_prompt("/tmp")
+    assert "Определяй характер работы по запросу пользователя" in text
+    assert "не разрешает изменение файлов проекта" in text
+    assert "PLAN — единственный рабочий режим" not in text
     assert "push через `run_command` требует" in text
     assert "При этом соблюдай подтверждения инструментов" in text
     assert "в AUDIT —" not in text

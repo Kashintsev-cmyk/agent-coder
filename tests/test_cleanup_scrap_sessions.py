@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 
 from agent_coder.agent import session_index as _si
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.session_index import INDEX_FILENAME, SessionIndex
 from agent_coder.config import config
@@ -45,7 +44,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
 
 
 def _make(workspace: str, *, title: str, valuable: bool = False) -> Session:
-    s = Session.new(workspace=workspace, model="m", mode=Mode.ACT, title=title)
+    s = Session.new(workspace=workspace, model="m", title=title)
     s.messages = [{"role": "user", "content": "задача"}]
     if valuable:
         s.work_state = {"findings": ["f0"], "todo": [], "user_requests": []}

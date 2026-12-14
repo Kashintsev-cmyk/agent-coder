@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agent_coder import __main__ as cli
-from agent_coder.agent.prompts import Mode, volatile_block
+from agent_coder.agent.prompts import volatile_block
 from agent_coder.agent.session import Session
 from agent_coder.agent.work_state import WorkStateHandle
 from agent_coder.config import config
@@ -22,9 +22,7 @@ def source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
     workspace = tmp_path / "project"
     workspace.mkdir()
     (workspace / "local-edit.txt").write_text("uncommitted", encoding="utf-8")
-    session = Session.new(
-        str(workspace), config.DEFAULT_MODEL_ID, Mode.PLAN, chat_id=123
-    )
+    session = Session.new(str(workspace), config.DEFAULT_MODEL_ID, chat_id=123)
     session.add_message({"role": "user", "content": "Старый запрос"})
     session.task_state = {"id": "old-task", "request": "Починить импорт"}
     session.work_state = {
@@ -50,7 +48,7 @@ def test_fork_persists_context_without_history(source: Session) -> None:
     assert saved.messages == [] and saved.task_state == {} and saved.read_paths == {}
     assert saved.request_count == 0 and not saved.yolo
     assert source_path.read_bytes() == before
-    context = volatile_block(WorkStateHandle(saved.work_state), mode=saved.mode)
+    context = volatile_block(WorkStateHandle(saved.work_state))
     for text in (
         "Починить импорт",
         "Один тест прошёл",
@@ -59,7 +57,7 @@ def test_fork_persists_context_without_history(source: Session) -> None:
     ):
         assert text in context
     assert "Старый запрос" not in context
-    assert Session.new(source.workspace, source.model, Mode.PLAN).work_state == {}
+    assert Session.new(source.workspace, source.model).work_state == {}
 
 
 def test_fork_rejects_unavailable_sources(source: Session) -> None:

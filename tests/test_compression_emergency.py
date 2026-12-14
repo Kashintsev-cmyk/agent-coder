@@ -12,7 +12,6 @@ from __future__ import annotations
 import pytest
 
 from agent_coder.agent.compression import compress
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import Usage
 
@@ -52,7 +51,7 @@ class _FakeClient:
 
 
 def _mk_session() -> Session:
-    return Session.new(workspace="/tmp", model="openai/gpt-6-luna", mode=Mode.ACT)
+    return Session.new(workspace="/tmp", model="openai/gpt-6-luna")
 
 
 @pytest.mark.asyncio
@@ -164,7 +163,7 @@ async def test_compacted_old_history_does_not_trigger_summary(
     from copy import deepcopy
 
     from agent_coder.agent import compression
-    from agent_coder.agent.loop import project_history
+    from agent_coder.agent.history_projection import project_history
 
     s = _mk_session()
     _history_with_compacted_read(s, recent_size)

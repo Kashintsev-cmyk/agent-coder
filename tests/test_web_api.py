@@ -87,7 +87,6 @@ async def test_fork_session_requires_owner_allowed_workspace_and_csrf(
     source = web_module.Session.new(
         str(workspace),
         web_module.catalog.default().id,
-        web_module.Mode.PLAN,
         chat_id=123,
     )
     source.work_state = {"todo": ["Запустить тесты"]}

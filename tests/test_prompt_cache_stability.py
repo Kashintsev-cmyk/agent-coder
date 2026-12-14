@@ -14,7 +14,7 @@ read_file менял начало запроса → prefix-кэш OpenAI про
 
 from __future__ import annotations
 
-from agent_coder.agent.prompts import Mode, system_prompt, volatile_block
+from agent_coder.agent.prompts import build_system_prompt, volatile_block
 from agent_coder.agent.work_state import (
     PROMPT_CONTEXT_MAX_CHARS,
     render_prompt_context,
@@ -30,7 +30,7 @@ class _Handle:
 
 def test_system_prompt_takes_no_volatile_arguments() -> None:
     """Сигнатура не принимает work_state/read_paths — волатильного в system нет."""
-    out = system_prompt(Mode.ACT, "/tmp/ws")
+    out = build_system_prompt("/tmp/ws")
     assert "[WORK_STATE]" not in out
     assert "[ПРОЧИТАННЫЕ ФАЙЛЫ]" not in out
     # Правило про structured memory остаётся: это стабильный текст.
@@ -39,8 +39,9 @@ def test_system_prompt_takes_no_volatile_arguments() -> None:
 
 def test_system_prompt_is_deterministic() -> None:
     """Два вызова с теми же аргументами дают байт-идентичный текст."""
-    for mode in (Mode.PLAN, Mode.ACT, Mode.PLAN):
-        assert system_prompt(mode, "/tmp/ws") == system_prompt(mode, "/tmp/ws")
+    first = build_system_prompt("/tmp/ws")
+    for _ in range(3):
+        assert build_system_prompt("/tmp/ws") == first
 
 
 def test_volatile_block_contains_both_sections() -> None:
@@ -77,19 +78,17 @@ def test_prompt_context_contains_all_fields_in_unified_mode() -> None:
         "open_questions": ["question"],
     }
 
-    plan = render_prompt_context(state, None, Mode.PLAN)
-    legacy_mode = render_prompt_context(state, None, "act")
+    context = render_prompt_context(state, None)
 
     for value in ("request", "finding", "completed", "next step", "question"):
-        assert value in plan
-        assert value in legacy_mode
+        assert value in context
 
 
 def test_dynamic_prompt_context_obeys_total_budget() -> None:
     state = {"findings": [f"finding {index}: " + "x" * 450 for index in range(100)]}
     paths = {f"src/file_{index}.py": "digest " + "y" * 180 for index in range(60)}
 
-    context = render_prompt_context(state, paths, Mode.PLAN)
+    context = render_prompt_context(state, paths)
 
     assert len(context) <= PROMPT_CONTEXT_MAX_CHARS
     assert "[WORK_STATE]" in context
@@ -101,5 +100,5 @@ def test_dynamic_prompt_context_obeys_total_budget() -> None:
 
 def test_done_is_visible_in_unified_mode() -> None:
     assert "only completed value" in render_prompt_context(
-        {"done": ["only completed value"]}, None, Mode.PLAN
+        {"done": ["only completed value"]}, None
     )

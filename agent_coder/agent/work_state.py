@@ -238,13 +238,11 @@ class WorkStateHandle:
 def render_for_prompt(
     state: dict[str, Any] | None,
     *,
-    mode: object | None = None,
     max_chars: int | None = None,
 ) -> str:
     """Render полное work_state с ограничением размера.
 
-    Аргумент mode сохранён для совместимости старых вызовов; режимы больше
-    не влияют на набор полей. FIELDS — единый источник порядка и состава.
+    FIELDS — единый источник порядка и состава полей.
     """
     return _render_work_state_projection(state, FIELDS, max_chars=max_chars)
 
@@ -288,16 +286,15 @@ def make_read_digest(path: str, result: str) -> str | None:
 def render_prompt_context(
     state: dict[str, Any] | None,
     read_paths: dict[str, str] | None,
-    mode: object = "act",
 ) -> str:
-    """Render the canonical, mode-aware, bounded dynamic prompt context.
+    """Render the canonical, bounded dynamic prompt context.
 
     This is the SSOT for field projection and prompt-size budgets. The stored
     work_state/read_paths remain complete; only this presentation is bounded.
     """
     state_budget = PROMPT_CONTEXT_WORK_STATE_CHARS
     paths_budget = PROMPT_CONTEXT_READ_PATHS_CHARS
-    work_state = render_for_prompt(state, mode=mode, max_chars=state_budget)
+    work_state = render_for_prompt(state, max_chars=state_budget)
     read_path_block = render_read_paths(read_paths, max_chars=paths_budget)
 
     if not work_state and read_path_block:
@@ -305,9 +302,7 @@ def render_prompt_context(
             read_paths, max_chars=PROMPT_CONTEXT_MAX_CHARS
         )
     elif work_state and not read_path_block:
-        work_state = render_for_prompt(
-            state, mode=mode, max_chars=PROMPT_CONTEXT_MAX_CHARS
-        )
+        work_state = render_for_prompt(state, max_chars=PROMPT_CONTEXT_MAX_CHARS)
     elif work_state and read_path_block:
         unused_state = max(0, state_budget - len(work_state))
         if unused_state:
@@ -317,7 +312,6 @@ def render_prompt_context(
         if unused_paths:
             work_state = render_for_prompt(
                 state,
-                mode=mode,
                 max_chars=min(
                     PROMPT_CONTEXT_MAX_CHARS - len(read_path_block) - 2,
                     state_budget + unused_paths,

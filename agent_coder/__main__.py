@@ -10,7 +10,6 @@ from pathlib import Path
 
 from agent_coder import __version__
 from agent_coder.agent.loop import AgentLoop, LoopEvents, summarize_result
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session, format_stats
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
@@ -33,9 +32,7 @@ def parse_args() -> argparse.Namespace:
         help="Модель RouterAI (по умолчанию — config.DEFAULT_MODEL_ID). "
         "Явный --model ставит model_manual=True (роутер не перекрывает).",
     )
-    p.add_argument(
-        "--plan", action="store_true", help="Устаревший флаг; PLAN — единственный режим"
-    )
+    p.add_argument("--plan", action="store_true", help="Устаревший флаг совместимости")
     p.add_argument("--yolo", action="store_true", help="Без подтверждений")
     session_flags = p.add_mutually_exclusive_group()
     session_flags.add_argument(
@@ -104,14 +101,13 @@ async def run_repl(args: argparse.Namespace, session: Session) -> int:
             session_id=session.id,
             workspace=session.workspace,
             model=session.model,
-            mode=session.mode.value,
         )
         ui.print_current_session(session)
         ui.print_info("Напиши задачу или /help для списка команд.")
 
         while True:
             try:
-                line = ui.print_user_prompt(session.mode.value)
+                line = ui.print_user_prompt()
             except (EOFError, KeyboardInterrupt):
                 break
 
@@ -163,8 +159,7 @@ async def _handle_slash(line: str, session: Session) -> bool:
     if cmd == "help":
         _print_help()
     elif cmd in ("plan", "act"):
-        session.mode = Mode.PLAN
-        ui.print_info("PLAN — единственный режим; работа с кодом доступна.")
+        ui.print_info("Переключение режимов больше не требуется.")
     elif cmd == "cost":
         ui.print_total_usage(session.total_usage, session.request_count)
     elif cmd == "stats":
@@ -392,7 +387,6 @@ def main() -> int:
                 workspace=workspace,
                 model=args.model or config.DEFAULT_MODEL_ID,
                 model_manual=args.model is not None,
-                mode=Mode.PLAN,
                 project=args.project,
             )
         else:
@@ -402,7 +396,6 @@ def main() -> int:
             workspace=workspace,
             model=args.model or config.DEFAULT_MODEL_ID,
             model_manual=args.model is not None,
-            mode=Mode.PLAN,
             project=args.project,
         )
 

@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_coder.agent.modes import Mode
 from agent_coder.telegram.handlers import task as task_handlers
 
 
@@ -138,7 +137,6 @@ async def test_auto_continue_runs_next_wave_then_shows_continue_button(
     session = SimpleNamespace(
         id="session-1",
         task_state={"id": "task-1"},
-        mode=Mode.ACT,
         yolo=False,
         save=lambda: None,
     )
@@ -181,7 +179,6 @@ async def test_auto_continue_stops_when_wave_has_no_progress(monkeypatch) -> Non
     session = SimpleNamespace(
         id="session-2",
         task_state={"id": "task-2"},
-        mode=Mode.ACT,
         yolo=False,
         save=lambda: None,
     )
@@ -232,7 +229,6 @@ async def test_completed_task_sends_explicit_summary_without_continue_button(
     session = SimpleNamespace(
         id="session-3",
         task_state={"id": "task-3"},
-        mode=Mode.ACT,
         yolo=False,
         end_task=lambda: ended.append(True),
         save=lambda: None,
@@ -264,7 +260,6 @@ async def test_unexpected_error_closes_task(monkeypatch) -> None:
     session = SimpleNamespace(
         id="session-4",
         task_state={"id": "task-4"},
-        mode=Mode.ACT,
         yolo=False,
         end_task=lambda: ended.append(True),
         save=lambda: None,
@@ -295,7 +290,6 @@ async def test_cancellation_closes_task_and_cleans_running_state(monkeypatch) ->
     saved: list[bool] = []
     session = SimpleNamespace(
         task_state={"id": "task-1"},
-        mode=Mode.ACT,
         yolo=False,
         end_task=lambda: ended.append(True),
         save=lambda: saved.append(True),

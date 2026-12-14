@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from agent_coder.agent import history_archive
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools.registry import ToolContext, ToolStatus
 from agent_coder.tools.search_history import search_history_tool
 
@@ -13,7 +12,7 @@ from agent_coder.tools.search_history import search_history_tool
 @pytest.fixture
 def ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(history_archive.config, "SESSIONS_DIR", tmp_path)
-    return ToolContext(workspace=str(tmp_path), mode=Mode.ACT, session_id="s1")
+    return ToolContext(workspace=str(tmp_path), session_id="s1")
 
 
 def _seed(session_id: str, msgs: list[dict]) -> None:

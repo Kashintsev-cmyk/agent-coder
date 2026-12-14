@@ -15,7 +15,6 @@ from typing import Any
 from aiohttp import web
 
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.modes import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import WEB_HOST, WEB_PORT, config
 from agent_coder.llm.client import LLMClient
@@ -138,7 +137,6 @@ def _session_json(session: Session) -> dict[str, Any]:
         "verbosity_override": verbosity if session.verbosity_user_set else "",
         "service_tier_override": session.service_tier,
         "service_tier": tier,
-        "mode": session.mode.value,
         "title": session.title or session.preview(),
         "preview": session.preview(),
         "total_usage": {
@@ -417,12 +415,10 @@ async def create_session(request: web.Request) -> web.Response:
         project = None
     if project is None:
         return _json_response({"error": "unknown project"}, 400)
-    mode = Mode.PLAN
-    model = router.resolve(mode.value) or config.DEFAULT_MODEL_ID
+    model = router.resolve() or config.DEFAULT_MODEL_ID
     session = Session.new(
         workspace=project["path"],
         model=model,
-        mode=mode,
         project=project["name"],
         chat_id=request[USER_ID],
     )

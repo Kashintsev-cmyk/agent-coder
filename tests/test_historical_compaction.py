@@ -4,11 +4,11 @@ from copy import deepcopy
 
 import pytest
 
-from agent_coder.agent.history_search import iter_history, message_id
-from agent_coder.agent.loop import (
+from agent_coder.agent.history_projection import (
     _compact_consumed_read_results,
     _compactable_before,
 )
+from agent_coder.agent.history_search import iter_history, message_id
 
 LIMITS = {
     "search": 1500,

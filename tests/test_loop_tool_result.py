@@ -1,11 +1,7 @@
 """Tool results are preserved losslessly in the live session history."""
 
-from agent_coder.agent.loop import (
-    AgentLoop,
-    LoopEvents,
-    _compact_consumed_read_results,
-)
-from agent_coder.agent.prompts import Mode
+from agent_coder.agent.history_projection import _compact_consumed_read_results
+from agent_coder.agent.loop import AgentLoop, LoopEvents
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import ToolCall
 
@@ -33,7 +29,7 @@ class _EmptyRegistry:
 
 
 def test_append_tool_result_keeps_short_result_unchanged(monkeypatch) -> None:
-    session = Session(id="test-tool-result", workspace="/tmp", model="m", mode=Mode.ACT)
+    session = Session(id="test-tool-result", workspace="/tmp", model="m")
 
     async def request_approval(tc):
         return True
@@ -68,7 +64,7 @@ def test_append_tool_result_keeps_short_result_unchanged(monkeypatch) -> None:
 
 
 def test_read_result_is_kept_in_session_for_compression(monkeypatch) -> None:
-    session = Session(id="test-read-result", workspace="/tmp", model="m", mode=Mode.ACT)
+    session = Session(id="test-read-result", workspace="/tmp", model="m")
     loop = AgentLoop(
         session=session,
         client=None,  # type: ignore[arg-type]

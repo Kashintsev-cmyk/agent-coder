@@ -9,7 +9,6 @@ from agent_coder.agent.loop import (
     LoopEvents,
     _is_verification_call,
 )
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.verification import is_verification_command
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
@@ -79,7 +78,7 @@ def _events() -> LoopEvents:
 
 
 def _session(workspace: str = "/tmp") -> Session:
-    session = Session.new(workspace=workspace, model="test", mode=Mode.ACT)
+    session = Session.new(workspace=workspace, model="test")
     session.messages = [{"role": "system", "content": "system"}]
     return session
 

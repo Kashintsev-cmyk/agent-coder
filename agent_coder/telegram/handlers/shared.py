@@ -98,10 +98,10 @@ def _fmt_cost(value: float) -> str:
 
 
 def _session_summary(s: Session) -> str:
-    icon = "🟡" if s.mode.value == "plan" else "🟢"
+    icon = "📁"
     return (
         f"{icon} <b>{s.title or '(без названия)'}</b>\n"
-        f"   <code>{s.id}</code> · {s.mode.value} · "
+        f"   <code>{s.id}</code> · "
         f"{_fmt_cost(s.total_usage.cost)} · {s.age_str()}"
     )
 

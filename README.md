@@ -419,9 +419,8 @@ RouterAI и кэшируются на диск.
 | `GITHUB_TOKEN` | — | Classic PAT со scope `repo` (для `/ghnew`) |
 | `MAX_AUTO_CONTINUE` | `0` | Авто-«продолжи», если задача не завершена; `0` отключает автопродолжение |
 | `MAX_CONSECUTIVE_ERRORS` | `5` | Watchdog: стоп после N подряд tool-результатов с «Ошибка» |
-| `MAX_ITERATIONS_NO_PROGRESS` | `10` | Стоп, если N итераций без успешной мутации (анти-залип) |
-| `MAX_READ_ONLY_ITERATIONS` | `20` | Стоп после N последовательных итераций только с чтением; legacy fallback из `MAX_READ_ONLY_ITERATIONS_ACT` |
-| `MAX_IDENTICAL_CALLS` | `3` | Стоп, если N итераций подряд с одинаковыми вызовами инструментов (анти-залип) |
+| `MAX_ITERATIONS_NO_PROGRESS` | `10` | Стоп после N итераций без фактического прогресса |
+| `MAX_IDENTICAL_CALLS` | `3` | Стоп при N повторениях цикла вызовов и результатов длиной 1–3 итерации |
 | `CACHE_GUARD_ENABLED` | `1` | Защита кеша провайдера: стоп сессии, если кеш пропал (`0` — выключить) |
 | `CACHE_GUARD_MIN_INPUT` | `20000` | Защита кеша: проверяются только запросы с input ≥ N токенов |
 | `CACHE_GUARD_RATIO` | `0.5` | Защита кеша: «плохой» запрос, если cache_read < RATIO × input предыдущего |

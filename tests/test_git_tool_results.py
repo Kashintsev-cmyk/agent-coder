@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools import git
 from agent_coder.tools.git import (
     git_add_tool,
@@ -24,7 +23,7 @@ from agent_coder.tools.registry import ToolContext, ToolExecutionResult, ToolSta
 
 @pytest.fixture
 def ctx(tmp_path: Path) -> ToolContext:
-    return ToolContext(workspace=str(tmp_path), mode=Mode.PLAN)
+    return ToolContext(workspace=str(tmp_path))
 
 
 def test_git_snapshot_combines_status_stat_and_log(

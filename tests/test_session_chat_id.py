@@ -11,7 +11,6 @@ import json
 import tempfile
 
 from agent_coder.agent import session_index as _si
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.session_index import INDEX_FILENAME, SessionIndex
 
@@ -29,18 +28,18 @@ def _isolate(monkeypatch, tmp_path) -> SessionIndex:
 
 
 def test_new_stores_chat_id():
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT, chat_id=42)
+    s = Session.new(workspace="/tmp/p", model="m", chat_id=42)
     assert s.chat_id == 42
 
 
 def test_new_defaults_chat_id_to_zero():
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp/p", model="m")
     assert s.chat_id == 0
 
 
 def test_chat_id_survives_save_load(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT, chat_id=201821839)
+    s = Session.new(workspace="/tmp/p", model="m", chat_id=201821839)
     s.save()
 
     loaded = Session.load(s.id)
@@ -51,7 +50,7 @@ def test_chat_id_survives_save_load(tmp_path, monkeypatch):
 def test_legacy_session_without_chat_id_loads_as_zero(tmp_path, monkeypatch):
     """Старые сессии на диске не имеют поля chat_id — грузятся, а не падают."""
     _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT, chat_id=7)
+    s = Session.new(workspace="/tmp/p", model="m", chat_id=7)
     s.save()
 
     path = tmp_path / f"{s.id}.json"
@@ -67,7 +66,7 @@ def test_legacy_session_without_chat_id_loads_as_zero(tmp_path, monkeypatch):
 def test_chat_id_not_written_as_extra_field(tmp_path, monkeypatch):
     """_light и прочие служебные флаги в файл не попадают."""
     _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT, chat_id=5)
+    s = Session.new(workspace="/tmp/p", model="m", chat_id=5)
     s.save()
 
     data = json.loads((tmp_path / f"{s.id}.json").read_text(encoding="utf-8"))
@@ -80,7 +79,7 @@ def test_chat_id_not_written_as_extra_field(tmp_path, monkeypatch):
 
 def test_index_meta_carries_chat_id(tmp_path, monkeypatch):
     idx = _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT, chat_id=99)
+    s = Session.new(workspace="/tmp/p", model="m", chat_id=99)
     s.save()
 
     meta = idx.get(s.id)
@@ -90,7 +89,7 @@ def test_index_meta_carries_chat_id(tmp_path, monkeypatch):
 
 def test_index_survives_reload(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT, chat_id=123)
+    s = Session.new(workspace="/tmp/p", model="m", chat_id=123)
     s.save()
 
     fresh = SessionIndex(path=tmp_path / INDEX_FILENAME)
@@ -103,7 +102,7 @@ def test_index_survives_reload(tmp_path, monkeypatch):
 def test_old_index_v1_is_rebuilt(tmp_path, monkeypatch):
     """Индекс версии 1 (без chat_id) должен пересобраться, а не отдавать 0."""
     _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT, chat_id=555)
+    s = Session.new(workspace="/tmp/p", model="m", chat_id=555)
     s.save()
 
     # Эмулируем старый индекс: версия 1, без chat_id.
@@ -127,11 +126,11 @@ def test_old_index_v1_is_rebuilt(tmp_path, monkeypatch):
 
 def test_list_all_filters_by_chat_id(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    mine = Session.new(workspace="/tmp/a", model="m", mode=Mode.ACT, chat_id=1)
+    mine = Session.new(workspace="/tmp/a", model="m", chat_id=1)
     mine.save()
-    other = Session.new(workspace="/tmp/b", model="m", mode=Mode.ACT, chat_id=2)
+    other = Session.new(workspace="/tmp/b", model="m", chat_id=2)
     other.save()
-    legacy = Session.new(workspace="/tmp/c", model="m", mode=Mode.ACT)
+    legacy = Session.new(workspace="/tmp/c", model="m")
     legacy.save()
 
     ids = {s.id for s in Session.list_all(chat_id=1)}
@@ -141,9 +140,7 @@ def test_list_all_filters_by_chat_id(tmp_path, monkeypatch):
 def test_list_all_without_chat_id_returns_everything(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     for chat in (0, 1, 2):
-        Session.new(
-            workspace=f"/tmp/{chat}", model="m", mode=Mode.ACT, chat_id=chat
-        ).save()
+        Session.new(workspace=f"/tmp/{chat}", model="m", chat_id=chat).save()
 
     assert len(Session.list_all()) == 3
 
@@ -151,8 +148,8 @@ def test_list_all_without_chat_id_returns_everything(tmp_path, monkeypatch):
 def test_list_all_filter_excludes_legacy_zero(tmp_path, monkeypatch):
     """Сессии без владельца (0) не подмешиваются в чужой фильтр."""
     _isolate(monkeypatch, tmp_path)
-    Session.new(workspace="/tmp/x", model="m", mode=Mode.ACT, chat_id=0).save()
-    Session.new(workspace="/tmp/y", model="m", mode=Mode.ACT, chat_id=1).save()
+    Session.new(workspace="/tmp/x", model="m", chat_id=0).save()
+    Session.new(workspace="/tmp/y", model="m", chat_id=1).save()
 
     assert len(Session.list_all(chat_id=1)) == 1
     assert len(Session.list_all(chat_id=0)) == 1
@@ -160,14 +157,14 @@ def test_list_all_filter_excludes_legacy_zero(tmp_path, monkeypatch):
 
 def test_list_all_empty_when_no_match(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    Session.new(workspace="/tmp/x", model="m", mode=Mode.ACT, chat_id=1).save()
+    Session.new(workspace="/tmp/x", model="m", chat_id=1).save()
 
     assert Session.list_all(chat_id=999) == []
 
 
 def test_light_session_from_meta_has_chat_id(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT, chat_id=8)
+    s = Session.new(workspace="/tmp/p", model="m", chat_id=8)
     s.save()
 
     lite = next(x for x in Session.list_all(chat_id=8))
@@ -180,9 +177,9 @@ def test_light_session_from_meta_has_chat_id(tmp_path, monkeypatch):
 
 def test_latest_respects_chat_id(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    a = Session.new(workspace="/tmp/w", model="m", mode=Mode.ACT, chat_id=1)
+    a = Session.new(workspace="/tmp/w", model="m", chat_id=1)
     a.save()
-    b = Session.new(workspace="/tmp/w", model="m", mode=Mode.ACT, chat_id=2)
+    b = Session.new(workspace="/tmp/w", model="m", chat_id=2)
     b.updated_at = a.updated_at + 100
     b.save()
 
@@ -196,7 +193,7 @@ def test_latest_respects_chat_id(tmp_path, monkeypatch):
 
 def _legacy(workspace: str, *, messages=1, cost=1.0, **kw) -> Session:
     """Сессия, как её записал старый код: без поля chat_id."""
-    s = Session.new(workspace=workspace, model="m", mode=Mode.ACT)
+    s = Session.new(workspace=workspace, model="m")
     s.messages = [{"role": "user", "content": "задача"}] * messages
     s.total_usage.cost = cost
     s.request_count = 1 if messages else 0
@@ -242,7 +239,7 @@ def test_backfill_skips_empty_zero_cost(tmp_path, monkeypatch):
 
 def test_backfill_keeps_already_owned(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/home/p/app", model="m", mode=Mode.ACT, chat_id=5)
+    s = Session.new(workspace="/home/p/app", model="m", chat_id=5)
     s.save()
 
     assert Session.backfill_chat_id(777) == 0

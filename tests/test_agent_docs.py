@@ -46,9 +46,9 @@ def test_system_prompt_size():
     Превышение — не баг, а сигнал вынести новый раздел в docs/
     и оставить в промпте одну строку-ссылку.
     """
-    from agent_coder.agent.prompts import Mode, system_prompt
+    from agent_coder.agent.prompts import build_system_prompt
 
-    p = system_prompt(Mode.PLAN, workspace="/tmp/example")
+    p = build_system_prompt(workspace="/tmp/example")
     assert len(p) <= 20_000, (
         f"system prompt {len(p)} символов (>20000): "
         "вынеси детали в docs/ и оставь указатель"

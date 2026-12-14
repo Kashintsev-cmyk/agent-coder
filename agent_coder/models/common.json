@@ -37,9 +37,7 @@
   "verbosity_settings_levels": ["low", "medium", "high"],
   "default_verbosity": "medium",
   "default_model": "openai/gpt-6.2-sol",
-  "recommended_by_mode": {
-    "plan": "openai/gpt-6.2-sol"
-  },
+  "recommended_model": "openai/gpt-6.2-sol",
   "summary": {
     "by_model": {
       "anthropic/claude-haiku-5.5": "anthropic/claude-haiku-5.5",

@@ -71,8 +71,12 @@ def _error(output: str) -> ToolExecutionResult:
     return ToolExecutionResult(output, ToolStatus.ERROR)
 
 
-def _ok(output: str) -> ToolExecutionResult:
-    return ToolExecutionResult(output, ToolStatus.SUCCESS_NO_CHANGE)
+def _ok(output: str, facts: tuple[str, ...] = ()) -> ToolExecutionResult:
+    return ToolExecutionResult(
+        output,
+        ToolStatus.SUCCESS_NO_CHANGE,
+        discovery_facts=facts,
+    )
 
 
 async def _execute_result(
@@ -187,13 +191,18 @@ async def _execute_result(
                 line_number = data.get("line_number", 0)
                 lines.append(f"{path}-{line_number}-{_clip_match_line(item)}")
 
+        original_lines = set(lines)
         lines = _trim_lines(lines, MAX_OUTPUT_LINES if context else limit)
+        facts = tuple(line for line in lines if line in original_lines)
         if truncated:
             lines.append("... (достигнут общий лимит max_results)")
-        return _ok("\n".join(lines))
+        return _ok("\n".join(lines), facts)
 
     budget = MAX_OUTPUT_LINES if context else limit
-    return _ok("\n".join(_trim_lines(lines, budget)))
+    original_lines = set(lines)
+    visible = _trim_lines(lines, budget)
+    facts = tuple(line for line in visible if line in original_lines)
+    return _ok("\n".join(visible), facts)
 
 
 async def _execute(args: dict[str, Any], ctx: ToolContext) -> str:

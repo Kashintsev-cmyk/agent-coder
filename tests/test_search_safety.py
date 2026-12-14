@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools.registry import ToolContext
 from agent_coder.tools.search import _execute
 
 
 @pytest.fixture
 def ctx(tmp_path):
-    return ToolContext(workspace=str(tmp_path), mode=Mode.ACT, yolo=False)
+    return ToolContext(workspace=str(tmp_path), yolo=False)
 
 
 @pytest.mark.asyncio

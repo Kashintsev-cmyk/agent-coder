@@ -6,7 +6,6 @@ import pytest
 
 from agent_coder.agent import loop as loop_mod
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
@@ -76,7 +75,7 @@ async def test_no_progress_stops_read_loop(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 5)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _AlwaysReadClient()
     loop = AgentLoop(
@@ -147,7 +146,7 @@ async def test_work_state_distinct_facts_not_a_loop(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -177,7 +176,7 @@ async def test_unique_paths_are_progress_in_plan(monkeypatch) -> None:
             return False
 
         async def executor(self, args, ctx):
-            return f"content of {args.get('path')}"
+            return _structured_read(args)
 
     class _Registry:
         def openai_schemas(self):
@@ -217,7 +216,7 @@ async def test_unique_paths_are_progress_in_plan(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -292,7 +291,7 @@ async def test_list_files_path_is_progress(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -367,7 +366,7 @@ async def test_user_rejection_not_progress(monkeypatch) -> None:
         request_approval=_reject,
     )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _AlwaysWriteClient()
     loop = AgentLoop(client=client, registry=_WriteRegistry(), session=s, events=events)
@@ -429,7 +428,7 @@ async def test_run_command_read_only_is_not_progress(monkeypatch, tmp_path) -> N
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace=str(tmp_path), model="m", mode=Mode.ACT)
+    s = Session.new(workspace=str(tmp_path), model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -492,7 +491,7 @@ async def test_identical_calls_with_different_results_not_stopped(monkeypatch) -
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -503,10 +502,9 @@ async def test_identical_calls_with_different_results_not_stopped(monkeypatch) -
 
 
 @pytest.mark.asyncio
-async def test_act_reads_of_distinct_files_hit_read_only_limit(monkeypatch) -> None:
-    """Distinct paths do not reset the ACT read-only iteration limit."""
+async def test_distinct_files_continue_despite_legacy_read_limit(monkeypatch) -> None:
+    """Productive reads must not trigger the legacy read-only limit."""
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 1)
-    monkeypatch.setattr(loop_mod.config, "MAX_READ_ONLY_ITERATIONS", 2)
     monkeypatch.setattr(loop_mod.config, "MAX_IDENTICAL_CALLS", 3)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
@@ -520,7 +518,7 @@ async def test_act_reads_of_distinct_files_hit_read_only_limit(monkeypatch) -> N
             return False
 
         async def executor(self, args, ctx):
-            return f"contents of {args['path']}"
+            return _structured_read(args)
 
     class _Registry:
         def openai_schemas(self):
@@ -555,7 +553,7 @@ async def test_act_reads_of_distinct_files_hit_read_only_limit(monkeypatch) -> N
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    session = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    session = Session.new(workspace="/tmp", model="m")
     session.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     agent_loop = AgentLoop(
@@ -564,8 +562,9 @@ async def test_act_reads_of_distinct_files_hit_read_only_limit(monkeypatch) -> N
 
     result = await agent_loop.run("посмотри исходники")
 
-    assert result.no_progress
-    assert client.calls == 3
+    assert not result.no_progress
+    assert client.calls == 6
+    assert result.completed
 
 
 @pytest.mark.asyncio
@@ -611,7 +610,7 @@ async def test_identical_calls_stopped_by_detector() -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp", model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -679,7 +678,7 @@ async def test_different_failed_shell_commands_trigger_watchdog(monkeypatch) -> 
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    session = Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    session = Session.new(workspace="/tmp", model="m")
     session.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     agent_loop = AgentLoop(
@@ -694,3 +693,17 @@ async def test_different_failed_shell_commands_trigger_watchdog(monkeypatch) -> 
     assert result.watchdog_triggered
     assert result.consecutive_errors == 3
     assert client.calls == 3
+
+
+def _structured_read(args):
+    from agent_coder.tools.registry import (
+        ReadFragment,
+        ToolExecutionResult,
+        ToolStatus,
+    )
+
+    return ToolExecutionResult(
+        "file contents",
+        ToolStatus.SUCCESS_NO_CHANGE,
+        read_fragments=(ReadFragment(str(args["path"]), 0, 1, "test-content"),),
+    )

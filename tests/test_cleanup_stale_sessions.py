@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from agent_coder.agent import session_index as _si
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.session_index import INDEX_FILENAME, SessionIndex
 from agent_coder.config import config
@@ -41,9 +40,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _make(model: str, *, age_days: float, title: str) -> Session:
-    s = Session.new(
-        workspace="/home/botuser/bots/proj", model=model, mode=Mode.ACT, title=title
-    )
+    s = Session.new(workspace="/home/botuser/bots/proj", model=model, title=title)
     s.messages = [{"role": "user", "content": "задача"}]
     s.save()
     ts = time.time() - age_days * _DAY

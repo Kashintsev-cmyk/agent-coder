@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from agent_coder.agent import session_index
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.session_cleanup import cleanup_old_sessions
 from agent_coder.agent.session_index import INDEX_FILENAME, SessionIndex
@@ -14,7 +13,7 @@ from agent_coder.config import config
 
 def _session(title: str, *, updated_at: float) -> Session:
     session = Session.new(
-        workspace="/home/user/project", model="test/model", mode=Mode.ACT, title=title
+        workspace="/home/user/project", model="test/model", title=title
     )
     session.updated_at = updated_at
     session.save()

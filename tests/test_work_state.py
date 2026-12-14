@@ -145,7 +145,6 @@ def test_render_filled_contains_fields_and_items() -> None:
 
 def test_session_from_dict_without_work_state() -> None:
     """Старые сессии (до work_state) грузятся с пустым state, не падают."""
-    from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
 
     old = {
@@ -164,14 +163,13 @@ def test_session_from_dict_without_work_state() -> None:
     }
     s = Session.from_dict(old)
     assert s.work_state == {}
-    assert s.mode == Mode.ACT
+    assert "mode" not in s.to_dict()
 
 
 def test_session_roundtrip_with_work_state() -> None:
-    from agent_coder.agent.prompts import Mode
     from agent_coder.agent.session import Session
 
-    s = Session(id="s", workspace="/tmp", model="m", mode=Mode.ACT)
+    s = Session(id="s", workspace="/tmp", model="m")
     s.work_state = {"findings": ["a"], "todo": ["b"]}
     d = s.to_dict()
     assert d["work_state"] == {"findings": ["a"], "todo": ["b"]}

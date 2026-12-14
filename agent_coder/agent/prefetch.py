@@ -206,7 +206,8 @@ async def _find_unique_symbol_location(
                 start_new_session=True,
             )
 
-            assert proc.stdout is not None
+            if proc.stdout is None:
+                return None
 
             output = bytearray()
 

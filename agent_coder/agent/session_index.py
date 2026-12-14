@@ -88,7 +88,6 @@ class _HasMeta(Protocol):
     title: str
     workspace: str
     model: str
-    mode: Any  # Mode с .value
     request_count: int
     created_at: float
     updated_at: float
@@ -103,7 +102,6 @@ class SessionMeta:
     title: str
     workspace: str
     model: str
-    mode: str
     cost: float
     request_count: int
     created_at: float
@@ -117,9 +115,6 @@ class SessionMeta:
 
     @classmethod
     def from_session(cls, s: _HasMeta) -> SessionMeta:
-        mode_val = getattr(getattr(s, "mode", None), "value", None)
-        if mode_val is None:
-            mode_val = str(getattr(s, "mode", "")) or "act"
         cost = 0.0
         try:
             cost = float(getattr(getattr(s, "total_usage", None), "cost", 0.0))
@@ -132,7 +127,6 @@ class SessionMeta:
             title=str(getattr(s, "title", "") or ""),
             workspace=str(getattr(s, "workspace", "") or ""),
             model=str(getattr(s, "model", "") or ""),
-            mode=mode_val,
             cost=cost,
             request_count=int(getattr(s, "request_count", 0) or 0),
             created_at=float(getattr(s, "created_at", 0.0) or 0.0),
@@ -233,7 +227,6 @@ class SessionIndex:
                     title=str(data.get("title", "") or ""),
                     workspace=str(data.get("workspace", "") or ""),
                     model=str(data.get("model", "") or ""),
-                    mode=str(data.get("mode", "act") or "act"),
                     cost=cost_val,
                     request_count=int(data.get("request_count", 0) or 0),
                     created_at=float(data.get("created_at", 0.0) or 0.0),

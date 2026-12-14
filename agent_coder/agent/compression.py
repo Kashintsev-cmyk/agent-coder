@@ -454,7 +454,7 @@ def would_exceed_soft_limit(
     session, text: str, *, tools: list[dict[str, Any]] | None = None
 ) -> bool:
     """Оценить компактную историю + новый текст до запуска запроса."""
-    from agent_coder.agent.loop import project_history
+    from agent_coder.agent.history_projection import project_history
 
     messages = [*session.messages, {"role": "user", "content": text}]
     projected = project_history(
@@ -789,7 +789,7 @@ async def compress(
     # Защита от «огромного recent-блока»: если сжимаемая часть — малая
     # доля истории, сжатие почти не сэкономит и запустит цикл
     # «резюме от резюме». Лучше подождать, пока старая часть подрастёт.
-    from agent_coder.agent.loop import project_history
+    from agent_coder.agent.history_projection import project_history
 
     projected_before = project_history(
         messages,

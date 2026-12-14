@@ -8,7 +8,6 @@ from openai import APITimeoutError
 
 import agent_coder.__main__ as cli
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.llm.types import LLMError
@@ -32,7 +31,7 @@ def _events(errors):
 @pytest.mark.asyncio
 async def test_cli_tier_selection_validated_and_persisted(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path)
-    session = Session.new(workspace=str(tmp_path), model="m", mode=Mode.PLAN)
+    session = Session.new(workspace=str(tmp_path), model="m")
     errors = []
     monkeypatch.setattr(cli.ui, "print_error", errors.append)
     monkeypatch.setattr(cli.ui, "print_success", lambda *_: None)
@@ -52,7 +51,7 @@ async def test_loop_provider_error_preserves_task_and_gates_tier_hint(
     monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path)
     monkeypatch.setattr(config, "SERVICE_TIER", "flex")
     monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", False)
-    session = Session.new(workspace=str(tmp_path), model="m", mode=Mode.PLAN)
+    session = Session.new(workspace=str(tmp_path), model="m")
     errors = []
     tiers = []
 
@@ -120,7 +119,6 @@ async def test_telegram_provider_error_offers_resume_without_auto_run(monkeypatc
     session = SimpleNamespace(
         id="session-1",
         task_state={"id": "task-1"},
-        mode=Mode.PLAN,
         yolo=False,
         save=lambda: None,
     )

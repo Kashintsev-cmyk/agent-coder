@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session, format_stats
 from agent_coder.llm.types import Usage
 
 
 def _session() -> Session:
-    return Session.new(workspace="/tmp", model="m", mode=Mode.ACT)
+    return Session.new(workspace="/tmp", model="m")
 
 
 def test_format_stats_without_tool_calls() -> None:

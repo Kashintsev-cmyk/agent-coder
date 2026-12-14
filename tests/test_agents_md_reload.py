@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 
 
@@ -43,7 +42,7 @@ def _loop(session: Session) -> AgentLoop:
 def test_refresh_system_prompt_picks_up_agents_md_change(tmp_path, monkeypatch) -> None:
     agents = tmp_path / "AGENTS.md"
     agents.write_text("правило A", encoding="utf-8")
-    session = Session.new(workspace=str(tmp_path), model="m", mode=Mode.PLAN)
+    session = Session.new(workspace=str(tmp_path), model="m")
     monkeypatch.setattr(session, "save", lambda: None)
     loop = _loop(session)
 

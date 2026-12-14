@@ -1,4 +1,4 @@
-"""Сквозные тесты: AGENTS.md попадает в system_prompt для PLAN/ACT."""
+"""Сквозные тесты: AGENTS.md попадает в build_system_prompt для PLAN/ACT."""
 
 from __future__ import annotations
 
@@ -8,10 +8,8 @@ import pytest
 
 from agent_coder.agent import workspace_rules
 from agent_coder.agent.prompts import (
-    SYSTEM_ACT,
-    SYSTEM_PLAN,
-    Mode,
-    system_prompt,
+    SYSTEM_PROMPT,
+    build_system_prompt,
 )
 from agent_coder.agent.workspace_rules import (
     MAX_AGENTS_MD_BYTES,
@@ -35,27 +33,17 @@ def _write(tmp_path: Path, text: str) -> None:
 
 
 # (а) есть AGENTS.md — содержимое в промте PLAN, ACT
-@pytest.mark.parametrize("mode", [Mode.PLAN, Mode.ACT])
-def test_agents_md_added_to_prompt(tmp_path: Path, mode: Mode) -> None:
+def test_agents_md_added_to_prompt(tmp_path: Path) -> None:
     _write(tmp_path, "use ruff and pytest")
-    out = system_prompt(mode, str(tmp_path))
+    out = build_system_prompt(str(tmp_path))
     assert "use ruff and pytest" in out
     assert SECTION_HEADER.strip() in out
     assert SECTION_FOOTER.strip() in out
 
 
 # (б) нет файла — промт как раньше, байт-в-байт
-@pytest.mark.parametrize(
-    "mode,template",
-    [
-        (Mode.PLAN, SYSTEM_PLAN),
-        (Mode.ACT, SYSTEM_ACT),
-    ],
-)
 def test_no_rules_backward_compat(
     tmp_path: Path,
-    mode: Mode,
-    template: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Без AGENTS.md и builtin project standard всё равно есть command style."""
@@ -64,15 +52,15 @@ def test_no_rules_backward_compat(
 
     monkeypatch.setattr(workspace_rules, "append_builtin_standard", lambda p: p)
     ws = str(tmp_path)
-    expected = template.format(workspace=ws)
+    expected = SYSTEM_PROMPT.format(workspace=ws)
     expected = expected + "\n\n" + _WORK_STATE_RULE
     expected = append_command_style(expected)
-    assert system_prompt(mode, ws) == expected
+    assert build_system_prompt(ws) == expected
 
 
 def test_builtin_standard_present_when_no_agents_md(tmp_path: Path) -> None:
     ws = str(tmp_path)
-    out = system_prompt(Mode.PLAN, ws)
+    out = build_system_prompt(ws)
     assert "--- PROJECT STANDARD (builtin) ---" in out
     assert "Стандарт Python-проектов agent-coder" in out
 
@@ -80,7 +68,7 @@ def test_builtin_standard_present_when_no_agents_md(tmp_path: Path) -> None:
 def test_builtin_standard_and_agents_md_are_both_present(tmp_path: Path) -> None:
     _write(tmp_path, "project-specific rule")
     ws = str(tmp_path)
-    out = system_prompt(Mode.PLAN, ws)
+    out = build_system_prompt(ws)
     assert "--- PROJECT STANDARD (builtin) ---" in out
     assert "project-specific rule" in out
     assert out.index("project-specific rule") < out.index(
@@ -94,8 +82,8 @@ def test_builtin_standard_and_agents_md_are_both_present(tmp_path: Path) -> None
 def test_truncated_through_prompt(tmp_path: Path) -> None:
     _write(tmp_path, "a" * (MAX_AGENTS_MD_BYTES + 1))
     ws = str(tmp_path)
-    base = SYSTEM_PLAN.format(workspace=ws)
-    out = system_prompt(Mode.PLAN, ws)
+    base = SYSTEM_PROMPT.format(workspace=ws)
+    out = build_system_prompt(ws)
     assert TRUNCATION_MARKER.strip() in out
     assert SECTION_HEADER.strip() in out
     assert SECTION_FOOTER.strip() in out
@@ -132,17 +120,8 @@ def test_truncated_through_prompt(tmp_path: Path) -> None:
 
 
 # (д) падение workspace_rules -> откат на base, для PLAN/ACT
-@pytest.mark.parametrize(
-    "mode,template",
-    [
-        (Mode.PLAN, SYSTEM_PLAN),
-        (Mode.ACT, SYSTEM_ACT),
-    ],
-)
 def test_failure_falls_back_to_base(
     tmp_path: Path,
-    mode: Mode,
-    template: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _write(tmp_path, "x")
@@ -152,24 +131,21 @@ def test_failure_falls_back_to_base(
 
     monkeypatch.setattr(workspace_rules, "append_agents_md", boom)
     ws = str(tmp_path)
-    out = system_prompt(mode, ws)
+    out = build_system_prompt(ws)
     from agent_coder.agent.prompts import _WORK_STATE_RULE
 
-    expected = template.format(workspace=ws)
+    expected = SYSTEM_PROMPT.format(workspace=ws)
     expected = expected + "\n\n" + _WORK_STATE_RULE
     expected = append_command_style(expected)
     assert out == expected
 
 
-@pytest.mark.parametrize("mode", [Mode.PLAN, Mode.ACT])
-def test_command_style_policy_is_appended_after_agents_md(
-    tmp_path: Path, mode: Mode
-) -> None:
+def test_command_style_policy_is_appended_after_agents_md(tmp_path: Path) -> None:
     from agent_coder.rules import load_command_style_standard
 
     conflict = "Проектное правило с конфликтующим общим указанием."
     _write(tmp_path, conflict)
-    out = system_prompt(mode, str(tmp_path))
+    out = build_system_prompt(str(tmp_path))
 
     assert conflict in out
     assert out.index(conflict) < out.rindex("# Единый командный стиль")
@@ -177,15 +153,14 @@ def test_command_style_policy_is_appended_after_agents_md(
     assert "check_project_standard" in load_command_style_standard()
 
 
-def test_work_state_rule_is_shared_across_modes() -> None:
+def test_unified_work_state_rule() -> None:
     """Единое правило structured memory инжектится в PLAN/ACT/AUDIT."""
     from agent_coder.agent.prompts import _WORK_STATE_RULE
 
     assert "update_work_state" in _WORK_STATE_RULE
     assert "Объединяй факты" in _WORK_STATE_RULE
     assert "Не вызывай `update_work_state` повторно" in _WORK_STATE_RULE
-    for mode in (Mode.PLAN, Mode.ACT, Mode.PLAN):
-        assert "update_work_state" in system_prompt(mode, "/tmp")
+    assert "update_work_state" in build_system_prompt("/tmp")
 
 
 def test_plan_work_state_rule_is_for_substantial_unfinished_plans() -> None:
@@ -195,13 +170,13 @@ def test_plan_work_state_rule_is_for_substantial_unfinished_plans() -> None:
         "Короткие исследовательские запросы не требуют записи `todo`"
         in _WORK_STATE_RULE
     )
-    assert "существенного плана" not in SYSTEM_PLAN
+    assert "существенного плана" not in SYSTEM_PROMPT
     assert "незавершённой многошаговой задачи" in _WORK_STATE_RULE
     assert "Не записывай каждый промежуточный вывод" in _WORK_STATE_RULE
 
 
 def test_prompt_uses_adaptive_workflow_and_preserves_dialogue(tmp_path: Path) -> None:
-    out = " ".join(system_prompt(Mode.PLAN, str(tmp_path)).split())
+    out = " ".join(build_system_prompt(str(tmp_path)).split())
     assert "Если файл и фрагмент известны, читай их напрямую" in out
     assert "его расположение неизвестно" in out
     assert "Не останавливайся между шагами согласованной задачи" in out
@@ -216,16 +191,10 @@ def test_prompt_uses_adaptive_workflow_and_preserves_dialogue(tmp_path: Path) ->
 
 
 def test_plan_response_format_matches_user_request(tmp_path: Path) -> None:
-    text = system_prompt(Mode.PLAN, str(tmp_path))
+    text = build_system_prompt(str(tmp_path))
     assert "исследование и аудит завершаются выводами со ссылками на код" in text
     assert "Подробный план нужен только по запросу" in text
     assert "В конце выдай пронумерованный план" not in text
-
-
-def test_legacy_system_act_alias_matches_plan() -> None:
-    from agent_coder.agent.prompts import SYSTEM_ACT
-
-    assert SYSTEM_ACT == SYSTEM_PLAN
 
 
 def test_agents_md_fits_prompt_limit_without_truncation(tmp_path: Path) -> None:
@@ -234,7 +203,7 @@ def test_agents_md_fits_prompt_limit_without_truncation(tmp_path: Path) -> None:
     agents_md.write_text(content, encoding="utf-8")
     assert len(content.encode("utf-8")) <= MAX_AGENTS_MD_BYTES
 
-    out = system_prompt(Mode.ACT, str(tmp_path))
+    out = build_system_prompt(str(tmp_path))
     assert TRUNCATION_MARKER.strip() not in out
     assert content in out
 
@@ -287,26 +256,23 @@ def test_command_style_uses_scoped_checks_and_explicit_publication() -> None:
     assert "Не объединяй независимые изменения" in command_style
 
 
-@pytest.mark.parametrize("mode", [Mode.PLAN, Mode.ACT, Mode.PLAN])
-def test_builtin_command_style_is_available_without_agents_md(
-    tmp_path: Path, mode: Mode
-) -> None:
+def test_builtin_command_style_is_available_without_agents_md(tmp_path: Path) -> None:
     assert not (tmp_path / "AGENTS.md").exists()
-    out = system_prompt(mode, str(tmp_path))
+    out = build_system_prompt(str(tmp_path))
     assert "--- COMMAND STYLE (builtin) ---" in out
     assert "Если пользователь указал конкретный файл" in out
 
 
 def test_unified_prompt_references_builtin_command_rules(tmp_path: Path) -> None:
-    out = system_prompt(Mode.PLAN, str(tmp_path))
+    out = build_system_prompt(str(tmp_path))
     assert "--- COMMAND STYLE (builtin) ---" in out
 
 
 def test_unified_prompt_keeps_edit_safety() -> None:
-    assert "Перед правкой читай целевой файл" in SYSTEM_PLAN
-    assert "`edit_file`" in SYSTEM_PLAN
-    assert "не перезаписывай" in SYSTEM_PLAN.lower()
-    assert "пользовательские изменения" in SYSTEM_PLAN
+    assert "Перед правкой читай целевой файл" in SYSTEM_PROMPT
+    assert "`edit_file`" in SYSTEM_PROMPT
+    assert "не перезаписывай" in SYSTEM_PROMPT.lower()
+    assert "пользовательские изменения" in SYSTEM_PROMPT
 
 
 def test_common_policy_lives_in_command_style() -> None:
@@ -339,4 +305,4 @@ def test_unified_prompt_describes_task_workflow() -> None:
         "Обрезанный вывод уточняй по истории",  # правило 8
     ]
     for m in markers:
-        assert m in SYSTEM_PLAN, f"маркер отсутствует в SYSTEM_PLAN: {m!r}"
+        assert m in SYSTEM_PROMPT, f"маркер отсутствует в SYSTEM_PROMPT: {m!r}"

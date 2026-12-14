@@ -11,7 +11,6 @@ from typing import Any
 
 from agent_coder.agent.compression import estimate_tokens
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.llm.types import AssistantMessage, ChatResponse, ToolCall, Usage
 
@@ -87,7 +86,6 @@ def _session(tmp_path) -> Session:
         id="test-prefix",
         workspace=str(tmp_path),
         model="openai/gpt-6-luna",
-        mode=Mode.ACT,
     )
 
 
@@ -156,7 +154,7 @@ async def test_context_snapshot_is_persisted_and_requests_grow_by_append(
 
 
 async def test_forked_session_loads_context_on_first_turn(tmp_path) -> None:
-    source = Session.new(str(tmp_path), "openai/gpt-6-luna", Mode.PLAN)
+    source = Session.new(str(tmp_path), "openai/gpt-6-luna")
     source.work_state = {"todo": ["закончить рефакторинг"]}
     source.add_message({"role": "assistant", "content": "не переносить старый ответ"})
     source.save()
@@ -255,7 +253,7 @@ def test_compaction_never_rewrites_already_sent_prefix() -> None:
     Граница сжатия — начало текущего turn'а: результат последнего tool-вызова
     ещё не завершён, он обязан уйти полным.
     """
-    from agent_coder.agent.loop import (
+    from agent_coder.agent.history_projection import (
         _compact_consumed_read_results,
         _compactable_before,
     )
@@ -291,7 +289,7 @@ def test_compaction_never_rewrites_already_sent_prefix() -> None:
 
 def test_compaction_applies_once_turn_is_sent() -> None:
     """После завершения turn'а старое чтение сжимается — и не пересматривается."""
-    from agent_coder.agent.loop import (
+    from agent_coder.agent.history_projection import (
         _compact_consumed_read_results,
         _compactable_before,
     )
@@ -342,7 +340,7 @@ def test_projection_is_prefix_within_turn() -> None:
     уходит в запрос полным, и ни один уже отправленный байт не меняется.
     Старая граница (последний assistant) этот инвариант нарушала.
     """
-    from agent_coder.agent.loop import (
+    from agent_coder.agent.history_projection import (
         _compact_consumed_read_results,
         _compactable_before,
     )

@@ -1,10 +1,10 @@
 from pathlib import Path
 
-from agent_coder.agent.prompts import SYSTEM_PLAN, Mode, system_prompt
+from agent_coder.agent.prompts import SYSTEM_PROMPT, build_system_prompt
 
 
 def test_workflow_appears_once_in_the_assembled_prompt(tmp_path: Path) -> None:
-    text = " ".join(system_prompt(Mode.PLAN, str(tmp_path)).split())
+    text = " ".join(build_system_prompt(str(tmp_path)).split())
     _, _, workflow = text.partition("--- COMMAND STYLE (builtin) ---")
     for marker in (
         "не делай полный обзор репозитория",
@@ -23,7 +23,7 @@ def test_workflow_appears_once_in_the_assembled_prompt(tmp_path: Path) -> None:
 
 
 def test_plan_keeps_tool_specific_execution_rules() -> None:
-    text = " ".join(SYSTEM_PLAN.split())
+    text = " ".join(SYSTEM_PROMPT.split())
     for marker in (
         "найди объявление через `search`",
         "`read_file` только вокруг найденной строки",

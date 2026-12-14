@@ -18,7 +18,7 @@ PREVIOUS_SUMMARY_PREFIX = {
 
 def test_default_model_matches_previous_value() -> None:
     assert models.DEFAULT_MODEL_ID == PREVIOUS_DEFAULT
-    assert models.RECOMMENDED_MODEL_BY_MODE == {"plan": PREVIOUS_DEFAULT}
+    assert models.RECOMMENDED_MODEL_ID == PREVIOUS_DEFAULT
 
 
 def test_summary_routing_only_for_tier_models() -> None:
@@ -40,7 +40,7 @@ def test_mode_fit_covers_all_catalog_models_for_plan() -> None:
 
 def test_config_reads_ssot_values() -> None:
     assert config.DEFAULT_MODEL_ID == models.DEFAULT_MODEL_ID
-    assert config.RECOMMENDED_MODEL_BY_MODE == models.RECOMMENDED_MODEL_BY_MODE
+    assert config.RECOMMENDED_MODEL_ID == models.RECOMMENDED_MODEL_ID
     assert models.SUMMARY_MODELS["openai/gpt-6-luna"] == config.SUMMARY_MODEL
     assert config.MODEL_MODE_FIT == models.MODEL_MODE_FIT
 
@@ -49,7 +49,7 @@ def test_refs_resolve_in_catalog() -> None:
     catalog = models_data._REG.catalog
     refs = [
         models.DEFAULT_MODEL_ID,
-        *models.RECOMMENDED_MODEL_BY_MODE.values(),
+        models.RECOMMENDED_MODEL_ID,
         *models.SUMMARY_MODELS.keys(),
         *models.SUMMARY_MODELS.values(),
     ]
@@ -60,7 +60,7 @@ def test_refs_resolve_in_catalog() -> None:
 def test_check_refs_rejects_typo() -> None:
     broken = {
         "default_model": "openai/gpt-6.2-solx",
-        "recommended_by_mode": {},
+        "recommended_model": models.DEFAULT_MODEL_ID,
         "summary": {"by_model": {}},
     }
     reg = models_data._REG
@@ -71,7 +71,7 @@ def test_check_refs_rejects_typo() -> None:
 def test_check_refs_accepts_cross_model_summary() -> None:
     common = {
         "default_model": "openai/gpt-6.2-sol",
-        "recommended_by_mode": {},
+        "recommended_model": models.DEFAULT_MODEL_ID,
         "summary": {
             "by_model": {
                 "openai/gpt-6.2-sol": "openai/gpt-6-luna",
@@ -91,7 +91,7 @@ def test_check_refs_accepts_cross_model_summary() -> None:
 def test_check_refs_rejects_unknown_summary_model(source, summarizer):
     common = {
         "default_model": "openai/gpt-6.2-sol",
-        "recommended_by_mode": {},
+        "recommended_model": models.DEFAULT_MODEL_ID,
         "summary": {"by_model": {source: summarizer}},
     }
     with pytest.raises(ValueError, match="нет в каталоге"):

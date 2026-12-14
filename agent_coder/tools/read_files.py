@@ -12,6 +12,7 @@ from typing import Any
 from agent_coder.agent.work_state import make_read_digest
 from agent_coder.tools.read_file import _execute_result as _read_one
 from agent_coder.tools.registry import (
+    ReadFragment,
     Tool,
     ToolContext,
     ToolExecutionResult,
@@ -64,6 +65,7 @@ async def _execute_result(
         )
 
     parts: list[str] = []
+    fragments: list[ReadFragment] = []
     used = 0
     status = ToolStatus.SUCCESS_NO_CHANGE
     for i, rel in enumerate(paths):
@@ -81,6 +83,7 @@ async def _execute_result(
             break
         used += size
         parts.append(output)
+        fragments.extend(result.read_fragments)
         if result.status == ToolStatus.ERROR:
             status = ToolStatus.ERROR
         elif result.status == ToolStatus.REJECTED and status != ToolStatus.ERROR:
@@ -90,7 +93,11 @@ async def _execute_result(
             digest = make_read_digest(rel, output)
             if digest:
                 ctx.read_paths[rel] = digest
-    return ToolExecutionResult("\n\n".join(parts), status)
+    return ToolExecutionResult(
+        "\n\n".join(parts),
+        status,
+        read_fragments=tuple(fragments),
+    )
 
 
 async def _execute(args: dict[str, Any], ctx: ToolContext) -> str:

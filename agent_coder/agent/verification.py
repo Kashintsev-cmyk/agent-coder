@@ -3,7 +3,9 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from agent_coder.config import config
 from agent_coder.llm.types import ToolCall
@@ -158,6 +160,9 @@ workspace неясна. Если изменены только документ�
 Для простой правки без иных оставшихся требований можешь выдать ровно
 `{LOCAL_REPORT_MARKER}` вместо текста вместе с одним пакетом вызовов:
 один или несколько edit_file/write_file, затем одна целевая run_command.
+Если правки уже выполнены в текущей задаче, допустим пакет только из одной
+финальной run_command с этим маркером.
+Используй маркер только когда все остальные требования задачи выполнены.
 Команда должна проверять затронутое поведение и не менять файлы. Если указана
 конкретная команда проверки, используй её. Не используй этот маркер для задач
 с несколькими обязательными проверками, коммитом или где вывод нужно объяснить:
@@ -275,3 +280,40 @@ def verification_reminder(paths: Iterable[str]) -> str:
         f"{_VERIFICATION_INSTRUCTION} "
         "Если проверка не проходит — исправь проблему и проверь повторно."
     )
+
+
+@dataclass
+class VerificationState:
+    changed_paths: set[str]
+    possible_mutation: bool
+    verification_passed: bool
+    mutation_epoch: int
+    verified_epoch: int | None
+    verification_reminder_sent: bool
+
+    @classmethod
+    def restore(cls, state: dict[str, Any]) -> VerificationState:
+        mutation_epoch = int(state.get("mutation_epoch", 0))
+        verified_epoch = state.get("verified_epoch")
+        verification_passed = bool(state.get("verification_passed", False))
+        if verification_passed and verified_epoch != mutation_epoch:
+            verification_passed = False
+
+        return cls(
+            changed_paths=set(state.get("changed_paths", [])),
+            possible_mutation=bool(state.get("possible_mutation", False)),
+            verification_passed=verification_passed,
+            mutation_epoch=mutation_epoch,
+            verified_epoch=verified_epoch,
+            verification_reminder_sent=bool(
+                state.get("verification_reminder_sent", False)
+            ),
+        )
+
+    def persist(self, state: dict[str, Any]) -> None:
+        state["changed_paths"] = sorted(self.changed_paths)
+        state["possible_mutation"] = self.possible_mutation
+        state["verification_passed"] = self.verification_passed
+        state["mutation_epoch"] = self.mutation_epoch
+        state["verified_epoch"] = self.verified_epoch
+        state["verification_reminder_sent"] = self.verification_reminder_sent

@@ -13,7 +13,6 @@ import json
 import pytest
 
 from agent_coder.agent import session_index as _si
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.session_index import INDEX_FILENAME, SessionIndex
 
@@ -29,7 +28,7 @@ def _isolate(monkeypatch, tmp_path):
 
 def _session_with_history(tmp_path, monkeypatch) -> Session:
     _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp/p", model="m")
     s.title = "с историей"
     s.messages = [
         {"role": "user", "content": "важная задача"},
@@ -44,13 +43,13 @@ def _session_with_history(tmp_path, monkeypatch) -> Session:
 
 
 def test_from_meta_marks_light():
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.PLAN)
+    s = Session.new(workspace="/tmp/p", model="m")
     assert s._light is False
 
 
 def test_save_on_light_session_raises(tmp_path, monkeypatch):
     idx = _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp/p", model="m")
     s.save()
 
     lite = Session.from_meta(idx.get(s.id))

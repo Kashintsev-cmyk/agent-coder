@@ -11,7 +11,6 @@ import importlib
 
 import pytest
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.tools import read_file as rf
 from agent_coder.tools.read_file import (
     MAX_BYTES,
@@ -23,7 +22,7 @@ from agent_coder.tools.registry import ToolContext
 
 
 def _ctx(tmp_path) -> ToolContext:
-    return ToolContext(workspace=str(tmp_path), mode=Mode.ACT)
+    return ToolContext(workspace=str(tmp_path))
 
 
 def test_max_bytes_is_bounded() -> None:

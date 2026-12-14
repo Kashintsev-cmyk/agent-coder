@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.agent.session_index import INDEX_FILENAME, SessionIndex
 
@@ -20,19 +19,19 @@ def _isolate(monkeypatch, tmp_path):
 
 def test_save_updates_index(tmp_path, monkeypatch):
     idx = _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp/p", model="m")
     s.title = "hello"
     s.save()
 
     m = idx.get(s.id)
     assert m is not None
     assert m.title == "hello"
-    assert m.mode == "plan"
+    assert not hasattr(m, "mode")
 
 
 def test_delete_removes_from_index(tmp_path, monkeypatch):
     idx = _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp/p", model="m")
     s.save()
     assert idx.get(s.id) is not None
 
@@ -43,7 +42,7 @@ def test_delete_removes_from_index(tmp_path, monkeypatch):
 def test_list_all_uses_index(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
     for i in range(3):
-        s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+        s = Session.new(workspace="/tmp/p", model="m")
         s.title = f"t{i}"
         s.save()
 
@@ -57,12 +56,12 @@ def test_list_all_uses_index(tmp_path, monkeypatch):
 
 def test_list_all_rebuild_on_disk_mismatch(tmp_path, monkeypatch):
     idx = _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.ACT)
+    s = Session.new(workspace="/tmp/p", model="m")
     s.save()
     assert idx.count() == 1
 
     # ручками добавили ещё одну сессию на диск, минуя save()
-    other = Session.new(workspace="/tmp/p", model="m", mode=Mode.PLAN)
+    other = Session.new(workspace="/tmp/p", model="m")
     other.title = "manual"
     import json as _json
 
@@ -79,12 +78,12 @@ def test_list_all_rebuild_on_disk_mismatch(tmp_path, monkeypatch):
 
 def test_latest_uses_index(tmp_path, monkeypatch):
     _isolate(monkeypatch, tmp_path)
-    s1 = Session.new(workspace="/tmp/a", model="m", mode=Mode.ACT)
+    s1 = Session.new(workspace="/tmp/a", model="m")
     s1.save()
     import time
 
     time.sleep(0.01)
-    s2 = Session.new(workspace="/tmp/b", model="m", mode=Mode.ACT)
+    s2 = Session.new(workspace="/tmp/b", model="m")
     s2.save()
 
     latest = Session.latest()
@@ -99,13 +98,13 @@ def test_latest_uses_index(tmp_path, monkeypatch):
 
 def test_from_meta_roundtrip(tmp_path, monkeypatch):
     idx = _isolate(monkeypatch, tmp_path)
-    s = Session.new(workspace="/tmp/p", model="m", mode=Mode.PLAN)
+    s = Session.new(workspace="/tmp/p", model="m")
     s.title = "X"
     s.save()
 
     m = idx.get(s.id)
     lite = Session.from_meta(m)
     assert lite.id == s.id
-    assert lite.mode == Mode.PLAN
+    assert "mode" not in lite.to_dict()
     assert lite.title == "X"
     assert lite.messages == []

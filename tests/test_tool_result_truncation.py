@@ -1,7 +1,6 @@
 """F2: усечение tool-результата при записи в историю сессии."""
 
 from agent_coder.agent.loop import AgentLoop, LoopEvents
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.llm.types import ToolCall
@@ -29,7 +28,7 @@ async def _approve() -> bool:
 
 
 def _session(tmp_path) -> Session:
-    return Session(id="trunc", workspace=str(tmp_path), model="m", mode=Mode.ACT)
+    return Session(id="trunc", workspace=str(tmp_path), model="m")
 
 
 def _write_call(call_id: str) -> ToolCall:

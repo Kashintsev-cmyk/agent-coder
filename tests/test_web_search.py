@@ -143,7 +143,7 @@ def test_format_empty_answer_suggests_reformulation():
 
 @pytest.mark.asyncio
 async def test_execute_rejects_empty_query():
-    ctx = ws.ToolContext(workspace="/tmp", mode=None)  # type: ignore[arg-type]
+    ctx = ws.ToolContext(workspace="/tmp")  # type: ignore[arg-type]
     result = await ws.web_search_tool.executor({"query": "   "}, ctx)
     assert isinstance(result, ToolExecutionResult)
     assert result.status == ToolStatus.ERROR
@@ -153,7 +153,7 @@ async def test_execute_rejects_empty_query():
 @pytest.mark.asyncio
 async def test_execute_requires_api_key(monkeypatch):
     monkeypatch.setattr(ws.config, "ROUTERAI_API_KEY", "")
-    ctx = ws.ToolContext(workspace="/tmp", mode=None, model="active/model")  # type: ignore[arg-type]
+    ctx = ws.ToolContext(workspace="/tmp", model="active/model")  # type: ignore[arg-type]
     result = await ws._execute({"query": "python"}, ctx)
     assert "ROUTERAI_API_KEY" in result
 
@@ -191,7 +191,6 @@ async def test_execute_formats_search_result(monkeypatch):
 
     ctx = ws.ToolContext(
         workspace="/tmp",
-        mode=None,
         session_id="sess-123",
         model="active/model",
         on_usage=on_usage,
@@ -240,7 +239,7 @@ async def test_execute_reports_usage_even_if_citation_parsing_fails(monkeypatch)
 
     monkeypatch.setattr(ws, "LLMClient", Client)
     monkeypatch.setattr(ws, "_extract_annotations", fail)
-    ctx = ws.ToolContext(workspace="/tmp", mode=None, model="model", on_usage=on_usage)  # type: ignore[arg-type]
+    ctx = ws.ToolContext(workspace="/tmp", model="model", on_usage=on_usage)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="bad citations"):
         await ws._execute({"query": "test"}, ctx)
     assert reported == [Usage(input_tokens=123, output_tokens=7, cost=0.02)]
@@ -249,7 +248,7 @@ async def test_execute_reports_usage_even_if_citation_parsing_fails(monkeypatch)
 @pytest.mark.asyncio
 async def test_execute_requires_configured_model(monkeypatch):
     monkeypatch.setattr(ws.config, "WEB_SEARCH_MODEL", "")
-    ctx = ws.ToolContext(workspace="/tmp", mode=None)  # type: ignore[arg-type]
+    ctx = ws.ToolContext(workspace="/tmp")  # type: ignore[arg-type]
     assert "модель" in await ws._execute({"query": "python"}, ctx)
 
 
@@ -273,7 +272,7 @@ async def test_execute_prefers_configured_web_search_model(monkeypatch):
             return _FakeResponse("факты", [])
 
     monkeypatch.setattr(ws, "LLMClient", _Client)
-    ctx = ws.ToolContext(workspace="/tmp", mode=None, model="anthropic/claude-opus-5")  # type: ignore[arg-type]
+    ctx = ws.ToolContext(workspace="/tmp", model="anthropic/claude-opus-5")  # type: ignore[arg-type]
 
     await ws._execute({"query": "python"}, ctx)
 
@@ -296,7 +295,7 @@ async def test_execute_reports_chat_failure(monkeypatch):
             raise RuntimeError("network down")
 
     monkeypatch.setattr(ws, "LLMClient", _Client)
-    ctx = ws.ToolContext(workspace="/tmp", mode=None, model="active/model")  # type: ignore[arg-type]
+    ctx = ws.ToolContext(workspace="/tmp", model="active/model")  # type: ignore[arg-type]
 
     out = await ws._execute({"query": "x"}, ctx)
     assert "Ошибка поиска" in out
@@ -364,7 +363,6 @@ async def test_truncated_search_reports_usage(monkeypatch):
     monkeypatch.setattr(ws, "LLMClient", Client)
     ctx = ws.ToolContext(
         workspace="/tmp",
-        mode=None,
         model="model",
         on_usage=on_usage,
     )

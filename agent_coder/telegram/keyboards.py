@@ -63,7 +63,7 @@ def sessions_keyboard(sessions: list[Session], page: int = 0) -> InlineKeyboardM
 
     rows = []
     for s in sessions[page * SESSIONS_PER_PAGE : (page + 1) * SESSIONS_PER_PAGE]:
-        icon = "🟡" if s.mode.value == "plan" else "🟢"
+        icon = "📁"
         cost = s.total_usage.cost
         title = (s.title or "(без названия)")[:35]
         rows.append(

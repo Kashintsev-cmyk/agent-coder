@@ -20,7 +20,6 @@ from aiogram.types import (
     Message,
 )
 
-from agent_coder.agent.prompts import Mode
 from agent_coder.agent.session import Session, content_to_text, format_stats
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
@@ -62,7 +61,7 @@ def _apply_recommended_model(session) -> None:
     """
     if session.model_manual or not config.MODEL_ROUTER_ENABLED:
         return
-    recommended = config.RECOMMENDED_MODEL_BY_MODE.get(session.mode.value)
+    recommended = config.RECOMMENDED_MODEL_ID
     if recommended:
         session.set_model(recommended, user_selected=False)
 
@@ -287,21 +286,13 @@ async def cmd_mode(message: Message) -> None:
     requested_mode = parts[1].strip() if len(parts) >= 2 else ""
     if requested_mode not in {"plan", "act"}:
         await message.answer(
-            "Единственный режим — <b>PLAN</b>. В нём доступны исследование и правки.",
+            "Агент определяет характер работы по вашему запросу.",
             parse_mode="HTML",
         )
         return
     # /mode act принимается только для совместимости со старыми клиентами.
-    new_mode = Mode.PLAN
-    if session.mode != new_mode:
-        # История не сбрасывается: режим влияет на system prompt и доступные
-        # инструменты, а system prompt пересобирается на каждом запуске
-        # (AgentLoop._refresh_system_prompt). Сброс терял контекст без нужды.
-        session.mode = new_mode
-        _apply_recommended_model(session)
-        session.save()
     await message.answer(
-        f"Режим: <b>{new_mode.value}</b>",
+        "Переключение режимов больше не требуется.",
         parse_mode="HTML",
     )
 
@@ -535,26 +526,16 @@ async def cb_mode(query: CallbackQuery) -> None:
     if session is None:
         await query.answer("Сессия не найдена", show_alert=True)
         return
-    # Старые Telegram-кнопки act тоже ведут в единый режим PLAN.
-    mode_map = {
-        "plan": Mode.PLAN,
-        "act": Mode.PLAN,
-    }  # act — legacy алиас для старых клиентов
-    new_mode = mode_map.get(mode_str)
-    if new_mode is None:
+    # Совместимость со старыми Telegram-кнопками.
+    if mode_str not in {"plan", "act"}:
         await query.answer("Неизвестный режим", show_alert=True)
         return
-    if session.mode != new_mode:
-        # История сохраняется — см. cmd_mode.
-        session.mode = new_mode
-        _apply_recommended_model(session)
-        session.save()
     await query.message.edit_text(
-        f"Режим: <b>{new_mode.value}</b>\n{_session_summary(session)}",
+        f"{_session_summary(session)}",
         reply_markup=keyboards.session_menu_keyboard(session),
         parse_mode="HTML",
     )
-    await query.answer(f"Режим: {new_mode.value}")
+    await query.answer("Единый рабочий режим")
 
 
 @router.callback_query(F.data.startswith("cost:"))
@@ -870,7 +851,6 @@ async def cb_history_md(query: CallbackQuery) -> None:
         "",
         f"- **Проект:** `{session.workspace}`",
         f"- **Модель:** `{session.model}`",
-        f"- **Режим:** `{session.mode.value}`",
         f"- **Reasoning:** `{session.reasoning_effort}`",
         f"- **Запросов:** {session.request_count}",
         f"- **Стоимость:** {session.total_usage.cost:.4f} ₽",
