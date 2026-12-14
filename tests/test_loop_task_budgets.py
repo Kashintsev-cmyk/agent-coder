@@ -163,3 +163,30 @@ async def test_tool_stats_and_task_metrics_are_recorded(monkeypatch, caplog) -> 
         and "llm_attempts=" in rec.getMessage()
         for rec in caplog.records
     )
+
+    metrics = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("task_metrics ")
+    ]
+    endings = [
+        r.getMessage()
+        for r in caplog.records
+        if r.getMessage().startswith("task_run_end ")
+    ]
+
+    assert len(metrics) == 1
+    assert len(endings) == 1
+
+    def field(line, key):
+        return line.split(f"{key}=", 1)[1].split()[0]
+
+    for key in ("task_id", "run_id", "session_fp"):
+        assert field(metrics[0], key) != "-"
+        assert field(metrics[0], key) == field(endings[0], key)
+
+    assert "metrics_partial=false" in metrics[0]
+    assert "status=completed" in endings[0]
+    assert "task_active=false" in endings[0]
+    assert "revision=" in endings[0]
+    assert "duration_ms=" in endings[0]

@@ -769,6 +769,8 @@ async def compress(session, client) -> CompressionResult | None:
                 session_id=session.id,
                 summary_count=session.summary_count + 1,
                 source="compress",
+                trigger="context_compression",
+                task_id=str((getattr(session, "task_state", None) or {}).get("id", "")),
             )
             break
         except Exception as e:

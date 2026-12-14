@@ -63,6 +63,11 @@ def test_system_prompt_fingerprint_is_stable_and_content_safe():
 
 @pytest.mark.asyncio
 async def test_chat_logs_correlated_safe_context_diagnostics(monkeypatch, caplog):
+    from agent_coder.llm.telemetry import RunTelemetry, current_run
+
+    telemetry = RunTelemetry()
+    telemetry.bind_task({"id": "test-task-id"})
+    telemetry.iterations = 4
     prompt = "PRIVATE_SYSTEM_PROMPT"
     session_id = "private-session-id"
     message = SimpleNamespace(content="ok", tool_calls=[], model_extra={})
@@ -85,16 +90,27 @@ async def test_chat_logs_correlated_safe_context_diagnostics(monkeypatch, caplog
         ),
     )
 
-    with caplog.at_level(logging.INFO, logger="agent_coder.llm.client"):
-        await client.chat(
-            messages=[{"role": "system", "content": prompt}],
-            model="test/model",
-            session_id=session_id,
-            summary_count=3,
-            source="loop",
-            context_estimate_tokens=1234,
-            compacted_reads=2,
-        )
+    token = current_run.set(telemetry)
+    try:
+        with caplog.at_level(logging.INFO, logger="agent_coder.llm.client"):
+            await client.chat(
+                messages=[{"role": "system", "content": prompt}],
+                model="test/model",
+                session_id=session_id,
+                summary_count=3,
+                source="loop",
+                task_id="test-task-id",
+                trigger="verification_reminder",
+                context_estimate_tokens=1234,
+                compacted_reads=2,
+            )
+    finally:
+        current_run.reset(token)
+
+    assert telemetry.calls == {"loop": 1}
+    assert telemetry.attempts == {"loop": 1}
+    assert telemetry.task_totals("calls") == {"loop": 1}
+    assert telemetry.task_totals("attempts") == {"loop": 1}
 
     request_line, response_line = [
         record.getMessage()
@@ -117,6 +133,16 @@ async def test_chat_logs_correlated_safe_context_diagnostics(monkeypatch, caplog
     assert "compacted_reads=2" in response_line
     assert "model=test/model" in response_line
     assert "provider=test-provider" in response_line
+    for line in (request_line, response_line):
+        assert "task_id=test-task-id" in line
+        assert f"run_id={telemetry.run_id}" in line
+        assert "trigger=verification_reminder" in line
+        assert "iteration=4" in line
+
+    assert "attempts=1" in response_line
+    assert "finish_reason=-" in response_line
+    duration = response_line.split("duration_ms=", 1)[1].split()[0]
+    assert int(duration) >= 0
     assert prompt not in caplog.text
     assert session_id not in caplog.text
 
@@ -145,6 +171,10 @@ async def test_chat_rejects_response_without_choices(monkeypatch, caplog):
     assert not exc_info.value.retryable
     diagnostic = caplog.text
     assert "response_id=rai-test-id" in diagnostic
+    assert "LLM failed request_id=" in diagnostic
+    assert "error_type=missing_choices" in diagnostic
+    assert "attempts=1" in diagnostic
+    assert "duration_ms=" in diagnostic
     assert "response_model=test/model" in diagnostic
     assert "tier=flex" in diagnostic
     assert "choices_type=NoneType" in diagnostic

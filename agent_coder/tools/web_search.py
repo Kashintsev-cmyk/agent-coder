@@ -154,6 +154,8 @@ async def _execute_result(
             # чтобы поиск попадал на тот же upstream и не ломал prefix-кэш.
             session_id=ctx.session_id,
             source="web_search",
+            trigger="tool_web_search",
+            task_id=ctx.task_id,
         )
     except Exception as exc:
         logger.warning("web_search: запрос не удался (%s): %s", model, exc)

@@ -180,6 +180,24 @@ class LoopResult:
     verification_passed: bool = False  # требуемая проверка прошла
 
 
+def _result_status(result: LoopResult) -> str:
+    """Машиночитаемая причина завершения прогона."""
+    for flag, status in (
+        ("time_limit_reached", "time_limit"),
+        ("cost_limit_reached", "cost_limit"),
+        ("token_limit_reached", "token_limit"),
+        ("cache_guard_tripped", "cache_guard"),
+        ("provider_error", "provider_error"),
+        ("watchdog_triggered", "watchdog"),
+        ("no_progress", "no_progress"),
+        ("limit_reached", "iteration_limit"),
+        ("completed", "completed"),
+    ):
+        if getattr(result, flag):
+            return status
+    return "incomplete"
+
+
 def summarize_result(result: LoopResult, *, limit: int = 3) -> str:
     """Однострочный итог запуска для UI («что произошло»).
 
@@ -513,6 +531,71 @@ class AgentLoop:
         *,
         continuation: bool = False,
     ) -> LoopResult:
+        """Изолировать телеметрию и выполнить один прогон агента."""
+        from agent_coder.llm.telemetry import RunTelemetry, current_run
+
+        telemetry = RunTelemetry()
+        session_fp = hashlib.sha256(self.session.id.encode("utf-8")).hexdigest()[:12]
+        token = current_run.set(telemetry)
+        started = time.monotonic()
+        status = "exception"
+        result: LoopResult | None = None
+        try:
+            result = await self._run_with_timeout(
+                task, images, continuation=continuation
+            )
+            status = _result_status(result)
+            return result
+        except asyncio.CancelledError:
+            status = "cancelled"
+            raise
+        finally:
+            try:
+                state = telemetry.task_state
+                if state is not None and not telemetry.metrics_logged:
+                    self._log_task_metrics(
+                        iterations=(
+                            result.iterations_used
+                            if result is not None
+                            else telemetry.iterations
+                        ),
+                        verifications=telemetry.verifications,
+                        task_tokens=(
+                            self._usage_tokens(self.session.total_usage)
+                            - int(
+                                state.get(
+                                    "started_tokens",
+                                    self._usage_tokens(self.session.total_usage),
+                                )
+                            )
+                        ),
+                    )
+                logger.info(
+                    "task_run_end task_id=%s run_id=%s session_fp=%s "
+                    "revision=%s status=%s duration_ms=%d task_active=%s "
+                    "provider_error=%s continuation=%s",
+                    state.get("id", "-") if state is not None else "-",
+                    telemetry.run_id,
+                    session_fp,
+                    telemetry.revision,
+                    status,
+                    round((time.monotonic() - started) * 1000),
+                    str(bool(self.session.task_state)).lower(),
+                    str(bool(getattr(result, "provider_error", False))).lower(),
+                    str(continuation).lower(),
+                )
+            except Exception:
+                logger.exception("Ошибка итоговой телеметрии")
+            finally:
+                current_run.reset(token)
+
+    async def _run_with_timeout(
+        self,
+        task: str,
+        images: list | None = None,
+        *,
+        continuation: bool = False,
+    ) -> LoopResult:
         """Ограничить весь прогон, включая LLM, сжатие, approval и инструменты."""
         limit = config.MAX_TASK_SECONDS
         if not limit:
@@ -565,6 +648,31 @@ class AgentLoop:
             task_state = self.session.task_state
             task_state["request"] = task
         task_state.setdefault("request", task)
+
+        from agent_coder.llm.telemetry import current_run
+
+        telemetry = current_run.get()
+        if telemetry is not None:
+            telemetry.bind_task(task_state)
+
+        usage = self.session.total_usage
+        task_state.setdefault(
+            "metrics_baseline",
+            {
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+                "cache_read_tokens": usage.cache_read_tokens,
+                "cache_write_tokens": usage.cache_write_tokens,
+                "reasoning_tokens": usage.reasoning_tokens,
+                "tool_calls": sum(
+                    int(s.get("calls", 0)) for s in self.session.tool_stats.values()
+                ),
+                "tool_errors": sum(
+                    int(s.get("errors", 0)) for s in self.session.tool_stats.values()
+                ),
+                "partial": continuation,
+            },
+        )
         self.session.save()
         start_cost = float(
             task_state.get("started_cost", self.session.total_usage.cost)
@@ -756,10 +864,13 @@ class AgentLoop:
         # Общий счётчик «сколько раз state реально менялся» (метрика).
         work_state_updates = 0
 
+        request_trigger = "continuation" if continuation else "initial"
         iteration = 0
         total_new_files_read = 0  # аккумулятор за весь прогон
         while iteration < max_iter:
             iteration += 1
+            if telemetry is not None:
+                telemetry.iterations = iteration
             logger.debug("Итерация %d", iteration)
             self._new_files_read_this_iter = 0  # сброс на каждой итерации
             fixed = self.session.sanitize_tool_calls()
@@ -879,6 +990,9 @@ class AgentLoop:
             )
             reasoning, verbosity, tier = self.session.effective_model_settings()
             try:
+                if telemetry is not None:
+                    telemetry.iterations = iteration
+                    telemetry.verifications = successful_checks
                 response = await self.client.chat(
                     messages=request_messages,
                     model=self.session.model,
@@ -891,9 +1005,12 @@ class AgentLoop:
                     stable_count=stable_count,
                     summary_count=self.session.summary_count,
                     source="loop",
+                    trigger=request_trigger,
+                    task_id=str(task_state.get("id", "")),
                     context_estimate_tokens=sent_estimate_tokens,
                     compacted_reads=compacted_reads,
                 )
+                request_trigger = "next_iteration"
             except LLMError as e:
                 # Доменная ошибка LLM-слоя (402 и т.п.) — не retryable,
                 # ротация моделей не поможет (денег нет у провайдера).
@@ -1188,6 +1305,7 @@ class AgentLoop:
                     task_state["verification_passed"] = False
                     task_state["verification_reminder_sent"] = True
                     self.session.save()
+                    request_trigger = "verification_reminder"
                     continue
                 if assistant_msg.content:
                     final_text = assistant_msg.content
@@ -1315,6 +1433,8 @@ class AgentLoop:
                     check_succeeded = local_check_passed
                 if check_succeeded:
                     successful_checks += 1
+                    if telemetry is not None:
+                        telemetry.verifications = successful_checks
                     # Проверка свежая только если она идёт после последней
                     # мутации этой задачи (см. mutation_epoch выше).
                     verified_epoch = mutation_epoch
@@ -1568,6 +1688,12 @@ class AgentLoop:
         self, *, iterations: int, verifications: int, task_tokens: int
     ) -> None:
         """Итоговая машиночитаемая строка задачи (key=value, как tool_call)."""
+        from agent_coder.llm.telemetry import current_run
+
+        telemetry = current_run.get()
+        if telemetry is not None and telemetry.metrics_logged:
+            return
+
         stats = self.session.tool_stats
         calls = sum(int(stat.get("calls", 0)) for stat in stats.values())
         errors = sum(int(stat.get("errors", 0)) for stat in stats.values())
@@ -1575,8 +1701,10 @@ class AgentLoop:
             float(stat.get("duration_ms_sum", 0.0)) for stat in stats.values()
         )
         usage = self.session.total_usage
-        llm_calls = getattr(self.client, "calls", None)
-        llm_attempts = getattr(self.client, "attempts", None)
+        llm_calls = telemetry.task_totals("calls") if telemetry is not None else None
+        llm_attempts = (
+            telemetry.task_totals("attempts") if telemetry is not None else None
+        )
         calls_str = (
             ",".join(f"{k}:{v}" for k, v in sorted(llm_calls.items()))
             if isinstance(llm_calls, dict) and llm_calls
@@ -1587,11 +1715,35 @@ class AgentLoop:
             if isinstance(llm_attempts, dict) and llm_attempts
             else "-"
         )
+        state = (
+            telemetry.task_state
+            if telemetry is not None and telemetry.task_state is not None
+            else self.session.task_state
+        )
+        baseline = state.get("metrics_baseline", {})
+        task_id = str(state.get("id", "")) or "-"
+
+        task_cost = usage.cost - float(state.get("started_cost", usage.cost))
+
+        task_tool_calls = calls - int(baseline.get("tool_calls", calls))
+        task_tool_errors = errors - int(baseline.get("tool_errors", errors))
+
+        run_calls = sum(telemetry.calls.values()) if telemetry else 0
+        run_attempts = sum(telemetry.attempts.values()) if telemetry else 0
+
         logger.info(
             "task_metrics session_id=%s iterations=%d tool_calls=%d "
             "error_rate=%.2f avg_tool_ms=%d tools=%s tokens_in=%d tokens_out=%d "
             "cached=%d tokens_task=%d cost=%.4f verifications=%d "
-            "llm_calls=%s llm_attempts=%s",
+            "llm_calls=%s llm_attempts=%s "
+            "task_id=%s run_id=%s session_fp=%s metrics_partial=%s "
+            "task_cost=%.4f task_tokens_in=%d task_tokens_out=%d "
+            "task_cache_read=%d task_cache_write=%d task_reasoning=%d "
+            "task_tool_calls=%d task_tool_errors=%d "
+            "task_llm_calls=%d task_llm_attempts=%d "
+            "run_llm_calls=%d run_llm_attempts=%d run_iterations=%d "
+            "session_cost=%.4f session_tokens_in=%d "
+            "session_tokens_out=%d session_tool_calls=%d",
             self.session.id,
             iterations,
             calls,
@@ -1610,7 +1762,34 @@ class AgentLoop:
             verifications,
             calls_str,
             attempts_str,
+            task_id,
+            telemetry.run_id if telemetry is not None else "-",
+            hashlib.sha256(self.session.id.encode("utf-8")).hexdigest()[:12],
+            str(baseline.get("partial", True)).lower(),
+            task_cost,
+            usage.input_tokens - int(baseline.get("input_tokens", usage.input_tokens)),
+            usage.output_tokens
+            - int(baseline.get("output_tokens", usage.output_tokens)),
+            usage.cache_read_tokens
+            - int(baseline.get("cache_read_tokens", usage.cache_read_tokens)),
+            usage.cache_write_tokens
+            - int(baseline.get("cache_write_tokens", usage.cache_write_tokens)),
+            usage.reasoning_tokens
+            - int(baseline.get("reasoning_tokens", usage.reasoning_tokens)),
+            task_tool_calls,
+            task_tool_errors,
+            sum(llm_calls.values()) if llm_calls else 0,
+            sum(llm_attempts.values()) if llm_attempts else 0,
+            run_calls,
+            run_attempts,
+            iterations,
+            usage.cost,
+            usage.input_tokens,
+            usage.output_tokens,
+            calls,
         )
+        if telemetry is not None:
+            telemetry.metrics_logged = True
 
     async def _handle_tool_call(
         self, tc: ToolCall, *, emit_result: bool = True
@@ -1700,6 +1879,7 @@ class AgentLoop:
             read_paths=self.session.read_paths,
             model=self.session.model,
             on_usage=self._report_nested_usage,
+            task_id=str(self.session.task_state.get("id", "")),
         )
         safe_read_only_command = False
         if tc.name == "run_command":

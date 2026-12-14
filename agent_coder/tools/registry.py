@@ -89,6 +89,7 @@ class ToolContext:
     model: str = ""
     # Учёт usage вложенных вызовов LLM (например, web_search).
     on_usage: Callable[[Usage], Any] | None = None
+    task_id: str = ""
 
 
 @dataclass

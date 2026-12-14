@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import random
+import time
 import uuid
 from collections import Counter
 from datetime import UTC
@@ -340,6 +341,8 @@ class LLMClient:
         summary_count: int | None = None,
         max_tokens: int | None = None,
         source: str = "unknown",
+        task_id: str = "",
+        trigger: str = "unknown",
         context_estimate_tokens: int | None = None,
         compacted_reads: int = 0,
     ) -> ChatResponse:
@@ -384,6 +387,11 @@ class LLMClient:
         if model.startswith("anthropic/"):
             kwargs["messages"] = _apply_cache_anchor(messages, stable_count)
 
+        from agent_coder.llm.telemetry import current_run
+
+        telemetry = current_run.get()
+        run_id = telemetry.run_id if telemetry is not None else "-"
+        iteration = telemetry.iterations if telemetry is not None else 0
         request_id = uuid.uuid4().hex[:12]
         context_fingerprint = _system_prompt_fingerprint(messages)
         session_fingerprint = (
@@ -396,12 +404,16 @@ class LLMClient:
             context_estimate_tokens if context_estimate_tokens is not None else "-"
         )
         logger.info(
-            "LLM → request_id=%s source=%s session_fp=%s model=%s "
+            "LLM → request_id=%s source=%s session_fp=%s task_id=%s run_id=%s trigger=%s iteration=%d model=%s "
             "summary_count=%s system_fp=%s msgs=%d tools=%d reasoning=%s "
             "context_est=%s compacted_reads=%d",
             request_id,
             source,
             session_fingerprint,
+            task_id or "-",
+            run_id,
+            trigger,
+            iteration,
             model,
             summary_marker,
             context_fingerprint,
@@ -412,15 +424,62 @@ class LLMClient:
             compacted_reads,
         )
 
+        from agent_coder.llm.telemetry import record_attempt, record_call
+
         self.calls[source] += 1
-        response = await self._with_retry(
-            lambda: self.client.chat.completions.create(**kwargs),
-            op_name=f"chat({model})",
-            source=source,
-        )
+        record_call(source)
+        started_at = time.monotonic()
+        request_attempts = 0
+
+        async def send():
+            nonlocal request_attempts
+            request_attempts += 1
+            record_attempt(source)
+            return await self.client.chat.completions.create(**kwargs)
+
+        try:
+            response = await self._with_retry(
+                send,
+                op_name=f"chat({model})",
+                source=source,
+            )
+        except (Exception, asyncio.CancelledError) as exc:
+            logger.warning(
+                "LLM failed request_id=%s source=%s session_fp=%s "
+                "task_id=%s run_id=%s trigger=%s iteration=%d model=%s attempts=%d duration_ms=%d "
+                "error_type=%s",
+                request_id,
+                source,
+                session_fingerprint,
+                task_id or "-",
+                run_id,
+                trigger,
+                iteration,
+                model,
+                request_attempts,
+                round((time.monotonic() - started_at) * 1000),
+                type(exc).__name__,
+            )
+            raise
+        duration_ms = round((time.monotonic() - started_at) * 1000)
 
         choices = getattr(response, "choices", None)
         if not choices:
+            logger.warning(
+                "LLM failed request_id=%s source=%s session_fp=%s "
+                "task_id=%s run_id=%s trigger=%s iteration=%d model=%s attempts=%d duration_ms=%d "
+                "error_type=missing_choices",
+                request_id,
+                source,
+                session_fingerprint,
+                task_id or "-",
+                run_id,
+                trigger,
+                iteration,
+                model,
+                request_attempts,
+                duration_ms,
+            )
             extra = getattr(response, "model_extra", None)
             provider_error = None
             if isinstance(extra, dict):
@@ -458,13 +517,18 @@ class LLMClient:
         # id нужен для сверки стоимости через GET /generation?id=...
         # service_tier — фактический тариф ответа.
         logger.info(
-            "LLM ← request_id=%s source=%s session_fp=%s model=%s "
+            "LLM ← request_id=%s source=%s session_fp=%s task_id=%s run_id=%s trigger=%s iteration=%d model=%s "
             "summary_count=%s system_fp=%s id=%s tier=%s in=%d out=%d "
+            "finish_reason=%s attempts=%d duration_ms=%d "
             "cache_read=%d cache_write=%d reasoning=%d cost=%.4f provider=%s "
             "context_est=%s compacted_reads=%d",
             request_id,
             source,
             session_fingerprint,
+            task_id or "-",
+            run_id,
+            trigger,
+            iteration,
             model,
             summary_marker,
             context_fingerprint,
@@ -472,6 +536,9 @@ class LLMClient:
             getattr(response, "service_tier", None) or "-",
             usage.input_tokens,
             usage.output_tokens,
+            getattr(choices[0], "finish_reason", None) or "-",
+            request_attempts,
+            duration_ms,
             usage.cache_read_tokens,
             usage.cache_write_tokens,
             usage.reasoning_tokens,
