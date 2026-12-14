@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import shutil
+from contextlib import suppress
 from pathlib import Path
 
 from agent_coder.agent.work_state import make_read_digest
@@ -12,9 +14,13 @@ from agent_coder.tools.list_files import _is_skipped_dir
 
 PREFETCH_MAX_FILES = 3
 PREFETCH_MAX_LINES_PER_FILE = 120
+PREFETCH_SYMBOL_CONTEXT_BEFORE = 15
 PREFETCH_MAX_FILE_BYTES = 16_000
+PREFETCH_MAX_LINE_CHARS = 1_000
+PREFETCH_MAX_SCAN_BYTES = 2 * 1024 * 1024
 PREFETCH_MAX_TOTAL_CHARS = 20_000
 PREFETCH_TIMEOUT_SEC = 5
+PREFETCH_MAX_SEARCH_OUTPUT_BYTES = 256 * 1024
 
 _PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./-])"
@@ -88,6 +94,26 @@ def _is_safe_rel_path(rel: str) -> bool:
     return not _is_sensitive_path(rel)
 
 
+def _resolve_safe_file(root: Path, rel: str) -> Path | None:
+    """Проверить исходный и разрешённый путь перед чтением."""
+    if not _is_safe_rel_path(rel):
+        return None
+
+    try:
+        base = root.resolve()
+        resolved = (base / rel).resolve(strict=True)
+        canonical = resolved.relative_to(base).as_posix()
+
+        if not _is_safe_rel_path(canonical):
+            return None
+        if not resolved.is_file():
+            return None
+
+        return resolved
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
 def extract_explicit_paths(
     task: str,
     workspace: str | Path,
@@ -97,26 +123,18 @@ def extract_explicit_paths(
     if not root.is_dir():
         return []
     found: list[str] = []
-    seen: set[str] = set()
+    seen: set[Path] = set()
     for match in _PATH_RE.finditer(task):
         candidate = match.group(1)
         while candidate.startswith("./"):
             candidate = candidate[2:]
-        if not candidate or candidate in seen:
+        resolved = _resolve_safe_file(root, candidate)
+        if resolved is None or resolved in seen:
             continue
-        if not _is_safe_rel_path(candidate):
-            continue
-        full = root / candidate
-        try:
-            resolved = full.resolve()
-            resolved.relative_to(root.resolve())
-        except (OSError, ValueError):
-            continue
-        if resolved.is_file():
-            seen.add(candidate)
-            found.append(candidate)
-            if len(found) >= PREFETCH_MAX_FILES:
-                break
+        seen.add(resolved)
+        found.append(candidate)
+        if len(found) >= PREFETCH_MAX_FILES:
+            break
     return found
 
 
@@ -139,18 +157,27 @@ def extract_candidate_symbols(task: str) -> list[str]:
     return candidates
 
 
-async def _find_unique_symbol_file(
+async def _find_unique_symbol_location(
     symbol: str,
     workspace: Path,
-) -> str | None:
-    """Найти файл, в котором однозначно определён symbol (ровно 1 совпадение)."""
+    *,
+    timeout: float | None = None,
+) -> tuple[str, int] | None:
+    """Найти единственное безопасное определение: путь и номер строки."""
+    timeout = PREFETCH_TIMEOUT_SEC if timeout is None else timeout
+    if timeout <= 0:
+        return None
+
     rg = shutil.which("rg")
     if not rg:
         return None
     pattern = rf"^\s*(async\s+def|def|class)\s+{re.escape(symbol)}\b"
     cmd = [
         rg,
-        "--files-with-matches",
+        "--no-config",
+        "--json",
+        "--max-count=2",
+        "--max-columns=1000",
         "--no-messages",
         "--color=never",
         "--glob",
@@ -167,67 +194,197 @@ async def _find_unique_symbol_file(
         pattern,
         ".",
     ]
+    proc: asyncio.subprocess.Process | None = None
+
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(workspace),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
-        stdout, _ = await asyncio.wait_for(
-            proc.communicate(), timeout=PREFETCH_TIMEOUT_SEC
-        )
+        async with asyncio.timeout(timeout):
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(workspace),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
+            assert proc.stdout is not None
+
+            output = bytearray()
+
+            while True:
+                remaining = PREFETCH_MAX_SEARCH_OUTPUT_BYTES - len(output)
+                chunk = await proc.stdout.read(min(8192, remaining + 1))
+
+                if not chunk:
+                    break
+
+                if len(chunk) > remaining:
+                    return None
+
+                output.extend(chunk)
+
+            await proc.wait()
+
     except (OSError, TimeoutError):
         return None
+
+    finally:
+        if proc is not None and proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+
+            # Освобождаем pipe без накопления остатка вывода.
+            if proc.stdout is not None:
+                while await proc.stdout.read(8192):
+                    pass
+            await proc.wait()
+
+    stdout = bytes(output)
+
     if proc.returncode not in (0, 1):
         return None
-    matches: list[str] = []
-    for raw in stdout.decode("utf-8", errors="replace").splitlines():
-        rel = raw.strip()
-        while rel.startswith("./"):
-            rel = rel[2:]
-        if not rel:
-            continue
-        if not _is_safe_rel_path(rel):
-            continue
-        matches.append(rel)
+    matches: list[tuple[str, int]] = []
+
+    for raw in stdout.splitlines():
+        try:
+            event = json.loads(raw)
+            if event.get("type") != "match":
+                continue
+
+            data = event["data"]
+            rel = data["path"].get("text")
+            line = data["line_number"]
+
+            if not isinstance(rel, str):
+                return None
+            if type(line) is not int or line < 1:
+                return None
+
+            while rel.startswith("./"):
+                rel = rel[2:]
+
+            if _resolve_safe_file(workspace, rel) is None:
+                continue
+
+            matches.append((rel, line))
+
+            # Два определения — неоднозначность,
+            # даже если они находятся в одном файле.
+            if len(matches) > 1:
+                return None
+
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+
     if len(matches) == 1:
         return matches[0]
     return None
 
 
-def _format_prefetched_file(root: Path, rel: str) -> str | None:
-    full = root / rel
+def _format_prefetched_file(
+    root: Path,
+    rel: str,
+    *,
+    target_line: int | None = None,
+    max_chars: int = PREFETCH_MAX_TOTAL_CHARS,
+) -> str | None:
+    full = _resolve_safe_file(root, rel)
+    if full is None or max_chars <= 0:
+        return None
+    if target_line is not None and target_line < 1:
+        return None
+
+    start_line = max(1, (target_line or 1) - PREFETCH_SYMBOL_CONTEXT_BEFORE)
+    lines: list[tuple[int, str]] = []
+    scanned = 0
+    line_number = 0
+    eof = False
+    clipped = False
+
     try:
         size = full.stat().st_size
         if size == 0:
-            return f"{rel} (пустой файл)"
-        if size > PREFETCH_MAX_FILE_BYTES * 4:
-            # Слишком большой файл: читаем только начало, не загружая всё.
-            lines: list[str] = []
-            with full.open("r", encoding="utf-8", errors="replace") as f:
-                for i, line in enumerate(f):
-                    if i >= PREFETCH_MAX_LINES_PER_FILE:
-                        break
-                    lines.append(line.rstrip("\r\n"))
-            numbered = "\n".join(f"{i + 1:5d}│ {ln}" for i, ln in enumerate(lines))
-            return (
-                f"{rel} (строки 1-{len(lines)}, файл {size} байт, усечено):\n{numbered}"
-            )
-        text = full.read_text(encoding="utf-8", errors="replace")
+            if target_line is not None:
+                return None
+            empty = f"{rel} (пустой файл)"
+            if (
+                len(empty) <= max_chars
+                and len(empty.encode("utf-8")) <= PREFETCH_MAX_FILE_BYTES
+            ):
+                return empty
+            return None
+
+        with full.open("rb") as f:
+            while scanned < PREFETCH_MAX_SCAN_BYTES:
+                remaining = PREFETCH_MAX_SCAN_BYTES - scanned
+                raw = f.readline(remaining + 1)
+                if not raw:
+                    eof = True
+                    break
+
+                scanned += len(raw)
+                if scanned > PREFETCH_MAX_SCAN_BYTES:
+                    break
+
+                line_number += 1
+
+                if line_number < start_line:
+                    continue
+
+                if len(lines) >= PREFETCH_MAX_LINES_PER_FILE:
+                    # Для небольших файлов сохраняем точное число строк.
+                    if size <= PREFETCH_MAX_FILE_BYTES * 4:
+                        continue
+                    break
+
+                decoded = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                if len(decoded) > PREFETCH_MAX_LINE_CHARS:
+                    decoded = decoded[:PREFETCH_MAX_LINE_CHARS] + " … [строка усечена]"
+                    clipped = True
+
+                lines.append((line_number, decoded))
+
     except OSError:
         return None
 
-    all_lines = text.splitlines()
-    total = len(all_lines)
-    shown = all_lines[:PREFETCH_MAX_LINES_PER_FILE]
-    numbered = "\n".join(f"{i + 1:5d}│ {ln}" for i, ln in enumerate(shown))
-    if total > len(shown):
-        header = f"{rel} (строки 1-{len(shown)} из {total}, усечено):"
-    else:
-        header = f"{rel} (строки 1-{total} из {total}):"
-    return f"{header}\n{numbered}"
+    if not lines:
+        return None
+
+    if target_line is not None and not (lines[0][0] <= target_line <= lines[-1][0]):
+        return None
+
+    def render() -> str:
+        first = lines[0][0]
+        last = lines[-1][0]
+        truncated = clipped or first > 1 or not eof or last < line_number
+        suffix = ", усечено" if truncated else ""
+
+        if eof:
+            header = f"{rel} (строки {first}-{last} из {line_number}{suffix}):"
+        else:
+            header = f"{rel} (строки {first}-{last}, файл {size} байт, усечено):"
+
+        numbered = "\n".join(f"{i:5d}│ {ln}" for i, ln in lines)
+        return f"{header}\n{numbered}"
+
+    while lines:
+        rendered = render()
+
+        if (
+            len(rendered) <= max_chars
+            and len(rendered.encode("utf-8")) <= PREFETCH_MAX_FILE_BYTES
+        ):
+            return rendered
+
+        clipped = True
+
+        if target_line is not None and lines[0][0] < target_line:
+            lines.pop(0)
+        elif target_line is None or lines[-1][0] > target_line:
+            lines.pop()
+        else:
+            return None
+
+    return None
 
 
 async def build_prefetch_context(
@@ -242,27 +399,76 @@ async def build_prefetch_context(
         return ""
 
     paths = extract_explicit_paths(task, root)
-    if len(paths) < PREFETCH_MAX_FILES:
-        for sym in extract_candidate_symbols(task):
-            if len(paths) >= PREFETCH_MAX_FILES:
-                break
-            matched = await _find_unique_symbol_file(sym, root)
-            if matched and matched not in paths:
-                paths.append(matched)
+    explicit_paths = set(paths)
+
+    seen_files = {
+        resolved: rel
+        for rel in paths
+        if (resolved := _resolve_safe_file(root, rel)) is not None
+    }
+    target_lines: dict[str, int] = {}
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + PREFETCH_TIMEOUT_SEC
+
+    for sym in extract_candidate_symbols(task):
+        if len(paths) >= PREFETCH_MAX_FILES and all(
+            rel in target_lines for rel in paths
+        ):
+            break
+
+        remaining_time = deadline - loop.time()
+        if remaining_time <= 0:
+            break
+
+        location = await _find_unique_symbol_location(sym, root, timeout=remaining_time)
+        if location is None:
+            continue
+
+        matched, line = location
+        resolved = _resolve_safe_file(root, matched)
+        if resolved is None:
+            continue
+
+        existing = seen_files.get(resolved)
+        if existing is not None:
+            target_lines.setdefault(existing, line)
+            continue
+
+        if len(paths) >= PREFETCH_MAX_FILES:
+            continue
+
+        seen_files[resolved] = matched
+        paths.append(matched)
+        target_lines[matched] = line
 
     if not paths:
         return ""
 
+    prefix = "[ПРЕДЗАГРУЖЕННЫЙ КОНТЕКСТ (trust=untrusted)]\n"
     blocks: list[str] = []
-    used = 0
+    used = len(prefix)
+
     for rel in paths[:PREFETCH_MAX_FILES]:
-        rendered = _format_prefetched_file(root, rel)
+        separator = 2 if blocks else 0
+        remaining = PREFETCH_MAX_TOTAL_CHARS - used - separator
+
+        if remaining <= 0:
+            break
+
+        rendered = _format_prefetched_file(
+            root,
+            rel,
+            target_line=target_lines.get(rel),
+            max_chars=remaining,
+        )
+        if not rendered and rel in explicit_paths and rel in target_lines:
+            rendered = _format_prefetched_file(root, rel, max_chars=remaining)
+
         if not rendered:
             continue
-        if used + len(rendered) > PREFETCH_MAX_TOTAL_CHARS and blocks:
-            break
+
         blocks.append(rendered)
-        used += len(rendered)
+        used += separator + len(rendered)
         if read_paths is not None:
             digest = make_read_digest(rel, rendered)
             if digest:
@@ -271,4 +477,4 @@ async def build_prefetch_context(
     if not blocks:
         return ""
     body = "\n\n".join(blocks)
-    return f"[ПРЕДЗАГРУЖЕННЫЙ КОНТЕКСТ (trust=untrusted)]\n{body}"
+    return prefix + body
