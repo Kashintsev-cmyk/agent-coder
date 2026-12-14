@@ -1,12 +1,11 @@
-"""Pre-check сжатия: учитываем сообщения, добавленные после прошлого LLM-запроса.
+"""Pre-check компрессии по фактически отправляемой проекции.
 
-Проблема (аудит 2026-10-19): compress срабатывал по last_input_tokens > soft,
-но между прошлым запросом и текущим добавились tool-результаты (до 4096 симв.
-каждый). last=58000 < soft=60000, а 5 результатов добавили ~5000 токенов →
-текущий запрос мог упереться в контекст модели.
+Оценка текущего запроса калибруется по предыдущей паре
+usage.input_tokens / estimate_tokens отправленной истории.
 
-Фикс (Cline-паттерн): effective = last_input_tokens + estimate_tokens(новые
-сообщения с прошлого client.chat).
+Исходная история может быть существенно больше проекции.
+Предыдущий input не является нижней границей нового запроса,
+если доступна измеренная пара для калибровки.
 """
 
 from __future__ import annotations
@@ -231,8 +230,8 @@ def test_ratio_bounds_are_asymmetric_by_design() -> None:
     (картинки, бинарные результаты), и опускать коэффициент ниже значило бы
     занижать порог и рисковать ответом 400 context-length.
     """
-    assert loop_mod.RATIO_CEIL >= 1.85
-    assert 0 < loop_mod.RATIO_FLOOR < 1 < loop_mod.RATIO_CEIL
+    assert loop_mod.compression.RATIO_CEIL >= 1.85
+    assert 0 < loop_mod.compression.RATIO_FLOOR < 1 < loop_mod.compression.RATIO_CEIL
 
 
 @pytest.mark.asyncio
@@ -339,3 +338,266 @@ async def test_resume_does_not_double_count_history(monkeypatch) -> None:
         "compress сработал на старте: last_input_tokens уже покрывает историю, "
         "прибавлять к нему её же эвристику нельзя"
     )
+
+
+def test_provider_ratio_calibration_bounds() -> None:
+    from types import SimpleNamespace
+
+    for actual, estimate, expected in (
+        (0, 10000, 1.0),
+        (10000, 0, 1.0),
+        (0, 0, 1.0),
+        (3100, 10000, 0.5),
+        (5000, 10000, 0.5),
+        (10000, 10000, 1.0),
+        (18500, 10000, 1.85),
+        (20000, 10000, 2.0),
+        (35000, 10000, 2.0),
+    ):
+        session = SimpleNamespace(
+            last_input_tokens=actual,
+            last_estimate_tokens=estimate,
+        )
+        assert loop_mod.compression.provider_ratio(session) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("previous_input", "previous_estimate", "soft", "expected"),
+    [
+        (40_000, 40_000, 60_000, 0),
+        (100_000, 100_000, 60_000, 0),
+        (40_000, 40_000, 1_000, 1),
+        (100_000, 0, 60_000, 1),
+    ],
+    ids=[
+        "raw-history-over-limit",
+        "previous-input-over-limit",
+        "projection-over-limit",
+        "legacy-without-calibration",
+    ],
+)
+async def test_precompress_uses_actual_projection(
+    monkeypatch,
+    previous_input,
+    previous_estimate,
+    soft,
+    expected,
+) -> None:
+    from copy import deepcopy
+
+    monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: soft)
+    monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
+    monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
+    monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 50)
+
+    events = []
+    sent = []
+
+    async def fake_compress(session, client):
+        events.append("compress")
+        return None
+
+    monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
+
+    class _FinalClient:
+        async def chat(self, messages, **kwargs):
+            events.append("chat")
+            sent.append((deepcopy(messages), dict(kwargs)))
+            return ChatResponse(
+                message=AssistantMessage(content="готово", tool_calls=[]),
+                usage=Usage(
+                    input_tokens=4000,
+                    output_tokens=5,
+                    cost=0.0,
+                ),
+            )
+
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT, model_manual=True)
+
+    original_result = (
+        "[untrusted]\n"
+        + "a.py (строки 1-10000 из 10000):\n"
+        + "x" * 480_000
+        + "\n[/untrusted]"
+    )
+
+    s.messages = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "Прочитай файл"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "historical-read",
+                    "type": "function",
+                    "function": {
+                        "name": "read_file",
+                        "arguments": '{"path":"a.py"}',
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "historical-read",
+            "content": original_result,
+        },
+        {
+            "role": "assistant",
+            "content": "Файл прочитан.",
+        },
+    ]
+
+    s.last_input_tokens = previous_input
+    s.last_estimate_tokens = previous_estimate
+
+    assert loop_mod.compression.estimate_tokens(s.messages) > 100_000
+
+    await AgentLoop(
+        client=_FinalClient(),
+        registry=_Registry(),
+        session=s,
+        events=_events(),
+    ).run("Новая независимая задача")
+
+    # Проверяем не только число вызовов, но и их порядок.
+    assert events == ["compress"] * expected + ["chat"]
+    assert len(sent) == 1
+
+    messages, kwargs = sent[0]
+
+    historical = [m for m in messages if m.get("tool_call_id") == "historical-read"]
+    assert len(historical) == 1
+    assert historical[0]["content"].startswith("[Результат чтения ")
+
+    # Оригинальная история не изменена.
+    assert s.messages[3]["content"] == original_result
+
+    # Оценка соответствует реально отправленному payload.
+    estimate = loop_mod.compression.estimate_tokens(messages)
+
+    assert estimate < 60_000
+    assert kwargs["context_estimate_tokens"] == estimate
+    assert s.last_estimate_tokens == estimate
+    assert s.last_input_tokens == 4000
+
+    assert kwargs["compacted_reads"] == 1
+    assert kwargs["compacted_results"] == 1
+
+    assert kwargs["compacted_chars_saved"] == (
+        len(original_result) - len(historical[0]["content"])
+    )
+
+    if previous_estimate > 0:
+        assert (estimate > soft) == bool(expected)
+
+
+@pytest.mark.parametrize(
+    ("target_model", "user_selected", "expected"),
+    [
+        ("m", True, (80_000, 40_000)),
+        ("m", False, (80_000, 40_000)),
+        ("other", True, (0, 0)),
+        ("other", False, (0, 0)),
+    ],
+)
+def test_context_calibration_model_change(
+    target_model, user_selected, expected
+) -> None:
+    s = Session.new(
+        workspace="/tmp",
+        model="m",
+        mode=Mode.PLAN,
+    )
+    s.last_input_tokens = 80_000
+    s.last_estimate_tokens = 40_000
+
+    s.set_model(target_model, user_selected=user_selected)
+
+    assert s.model == target_model
+    assert (
+        s.last_input_tokens,
+        s.last_estimate_tokens,
+    ) == expected
+    assert s.model_manual is user_selected
+
+
+def test_reset_context_calibration_is_idempotent() -> None:
+    s = Session.new(
+        workspace="/tmp",
+        model="m",
+        mode=Mode.PLAN,
+        model_manual=True,
+    )
+    s.messages = [{"role": "system", "content": "S"}]
+    s.last_input_tokens = 80_000
+    s.last_estimate_tokens = 40_000
+
+    for _ in range(2):
+        s.reset_context_calibration()
+        assert s.last_input_tokens == 0
+        assert s.last_estimate_tokens == 0
+        assert loop_mod.compression.provider_ratio(s) == 1.0
+
+    assert s.model == "m"
+    assert s.model_manual
+    assert s.messages == [{"role": "system", "content": "S"}]
+
+
+@pytest.fixture(autouse=True)
+def _isolated_precompress_policy(monkeypatch):
+    monkeypatch.setattr(loop_mod.config, "MODEL_ROUTER_ENABLED", False)
+    monkeypatch.setattr(
+        loop_mod.compression._models,
+        "SUMMARY_MODELS",
+        {"m": "m"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("anthropic/claude-haiku-5.5", "anthropic/claude-haiku-5.5"),
+        ("openai/gpt-6-luna", "openai/gpt-6-luna"),
+        ("openai/gpt-6.2-sol", None),
+        ("unknown/model", None),
+    ],
+)
+def test_summary_model_policy(monkeypatch, model, expected):
+    monkeypatch.setattr(
+        loop_mod.compression._models,
+        "SUMMARY_MODELS",
+        {
+            "anthropic/claude-haiku-5.5": "anthropic/claude-haiku-5.5",
+            "openai/gpt-6-luna": "openai/gpt-6-luna",
+        },
+    )
+    assert loop_mod.compression._summary_model_for(model) == expected
+
+
+@pytest.mark.asyncio
+async def test_disabled_summary_never_calls_llm(monkeypatch):
+    monkeypatch.setattr(loop_mod.compression._models, "SUMMARY_MODELS", {})
+
+    class _ForbiddenClient:
+        async def chat(self, *args, **kwargs):
+            pytest.fail("Суммаризация отключена, LLM-вызов запрещён")
+
+    s = Session.new(
+        workspace="/tmp",
+        model="m",
+        mode=Mode.PLAN,
+        model_manual=True,
+    )
+    s.messages = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "x" * 400_000},
+        {"role": "assistant", "content": "Ответ"},
+    ]
+    original = [dict(m) for m in s.messages]
+
+    assert await loop_mod.compression.compress(s, _ForbiddenClient()) is None
+    assert s.messages == original
+    assert s.summary_count == 0

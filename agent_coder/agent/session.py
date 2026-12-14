@@ -139,6 +139,11 @@ class Session:
     # repr/compare/init выключены: это флаг происхождения, не данные.
     _light: bool = field(default=False, repr=False, compare=False, init=False)
 
+    def reset_context_calibration(self) -> None:
+        """Сбросить измерения предыдущего контекста."""
+        self.last_input_tokens = 0
+        self.last_estimate_tokens = 0
+
     def set_model(self, model_id: str, *, user_selected: bool = True) -> None:
         """Сменить модель и обновить только настройки, не выбранные вручную."""
         from agent_coder.models import default_reasoning_for, default_verbosity_for
@@ -160,6 +165,7 @@ class Session:
             self.verbosity = default_verbosity_for(model_id)
 
         self.model = model_id
+        self.reset_context_calibration()
         if user_selected:
             self.model_manual = True
 

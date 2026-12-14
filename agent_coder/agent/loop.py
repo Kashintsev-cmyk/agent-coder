@@ -281,12 +281,6 @@ async def _maybe_await(fn, *args) -> None:
 # Перевод эвристических токенов (estimate_tokens) в шкалу провайдера:
 # effective = last_input_tokens + delta_estimate * ratio, где ratio снят с
 # прошлого запроса (usage.input_tokens / estimate_tokens тех же messages).
-# Замер на 115 живых сессиях: медиана 1.105, диапазон 0.31..1.85. Границы
-# отсекают вырожденные значения: заниженный ratio → сжатие не успевает
-# (риск 400 context-length), завышенный → лишние платные сжатия.
-RATIO_FLOOR = 0.5
-RATIO_CEIL = 2.0
-
 # tools, у которых args содержат путь: новый путь = прогресс охвата,
 # повтор = loop на перечитывании. Только read-only (мутации трекаются
 # отдельно в ACT).
@@ -724,6 +718,21 @@ def _workspace_snapshot(workspace: str | Path) -> dict[str, tuple[Any, ...]] | N
     return snapshot
 
 
+def project_history(
+    messages: list[dict[str, Any]],
+    *,
+    tool_result_meta: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Локальная проекция истории без изменения оригинала."""
+    history = [dict(message) for message in messages]
+    _compact_consumed_read_results(
+        history,
+        stable_upto=_compactable_before(history),
+        tool_result_meta=tool_result_meta,
+    )
+    return history
+
+
 class AgentLoop:
     def __init__(
         self,
@@ -1008,12 +1017,6 @@ class AgentLoop:
             task_state["verified_epoch"] = verified_epoch
             task_state["verification_reminder_sent"] = verification_reminder_sent
 
-        # Длина messages ПЕРЕД прошлым client.chat (без ответа и tool-результатов).
-        # Нужна для pre-check: после запроса добавились assistant + tool-результаты,
-        # которых LLM не видел. Их оценка + last_input_tokens = effective size
-        # следующего запроса (Cline-паттерн max(estimate, actual)).
-        last_llm_messages_len = 0
-
         self._refresh_system_prompt()
         content = _build_user_content(task, images)
         # Снимок добавляется один раз к сообщению задачи и сохраняется в
@@ -1056,9 +1059,6 @@ class AgentLoop:
 
         # Оценка размера задачи: роутер пропускает модели, в которые она
         # не влезает по контексту (защита от обрезки больших diff'ов).
-        self._router_state.input_tokens = compression.estimate_tokens(
-            self.session.messages
-        )
 
         # Роутер: если модель не выбрана вручную и MODEL_ROUTER_ENABLED —
         # resolve берёт recommended для режима (если влезает), иначе первую
@@ -1067,6 +1067,12 @@ class AgentLoop:
         # B1: recommended-логика перенесена в router.resolve, чтобы не
         # дублировать выбор модели между loop и адаптерами (AGENTS.md).
         if not self.session.model_manual and config.MODEL_ROUTER_ENABLED:
+            self._router_state.input_tokens = compression.estimate_tokens(
+                project_history(
+                    self.session.messages,
+                    tool_result_meta=self.session.tool_result_meta,
+                )
+            )
             routed = router.resolve(
                 self.session.mode.value,
                 input_tokens=self._router_state.input_tokens,
@@ -1107,72 +1113,22 @@ class AgentLoop:
             if fixed:
                 logger.warning("Восстановлено %d dangling tool_calls", fixed)
                 self.session.save()
-            # Сжатие истории. Cline-паттерн: учитываем не только last_input_tokens
-            # (факт прошлого запроса), но и сообщения, добавленные ПОСЛЕ него
-            # (assistant + tool-результаты текущей итерации). Иначе current
-            # request мог упереться в контекст: last=58000 < soft=60000, но
-            # 5 tool-результатов по 4096 симв. добавили ~5000 токенов.
-            # Страховка `last > soft` — на случай продолжения старой сессии,
-            # где новые сообщения ещё не появились.
-            #
-            # Единицы: last_input_tokens — факт провайдера, delta_tokens —
-            # эвристика estimate_tokens (кириллица/2 + латиница/4). Складывать
-            # их напрямую нельзя: на 115 живых сессиях отношение
-            # провайдер/эвристика разошлось в 0.31..1.85 раза. Дельту приводим
-            # к шкале провайдера коэффициентом, измеренным на прошлом запросе
-            # (last_input_tokens / last_estimate_tokens). Пока факта нет
-            # (новая сессия, сразу после compress) — коэффициент 1.0, т.е.
-            # прежнее поведение.
-            new_msgs = self.session.messages[last_llm_messages_len:]
-            delta_estimate = compression.estimate_tokens(new_msgs) if new_msgs else 0
-            ratio = 1.0
-            if (
-                self.session.last_input_tokens > 0
-                and self.session.last_estimate_tokens > 0
-            ):
-                ratio = (
-                    self.session.last_input_tokens / self.session.last_estimate_tokens
-                )
-                ratio = min(max(ratio, RATIO_FLOOR), RATIO_CEIL)
-            delta_tokens = round(delta_estimate * ratio)
-            # Первая итерация нового прогона: last_llm_messages_len=0, поэтому
-            # new_msgs — ВСЯ история, которую last_input_tokens уже измерил.
-            # Прибавлять её эвристику к факту нельзя — двойной счёт: при
-            # ratio 1.85 effective удваивался и compress срабатывал вдвое
-            # раньше порога (сессия 5c0c230d: last=65667 + delta 66420 =
-            # 132087 при soft=90000, реальный контекст ~66k).
-            # Берём max(факт, оценка всей истории в шкале провайдера):
-            # оценка покрывает хвост, добавившийся после прошлого запроса.
-            if last_llm_messages_len == 0 and self.session.last_input_tokens > 0:
-                # Первая итерация нового прогона: last_llm_messages_len=0, поэтому
-                # new_msgs — ВСЯ история, которую last_input_tokens уже измерил.
-                # Прибавлять её эвристику к факту нельзя — двойной счёт.
-                # Берём max(факт, оценка всей истории в шкале провайдера).
-                raw_whole = compression.estimate_tokens(self.session.messages)
-                if (
-                    self.session.last_input_tokens
-                    and self.session.last_estimate_tokens
-                    and self.session.last_estimate_tokens > 0
-                ):
-                    ratio = (
-                        self.session.last_input_tokens
-                        / self.session.last_estimate_tokens
-                    )
-                    ratio = min(max(ratio, RATIO_FLOOR), RATIO_CEIL)
-                    whole = int(raw_whole * ratio)
-                else:
-                    whole = raw_whole
-                effective_tokens = max(self.session.last_input_tokens, whole)
-            else:
-                # Не первая итерация: факт + оценка НОВЫХ сообщений.
-                effective_tokens = self.session.last_input_tokens + delta_tokens
-            if effective_tokens > soft or self.session.last_input_tokens > soft:
+            # Проверяем именно ту проекцию, которая уйдёт в LLM.
+            self._refresh_system_prompt()
+            request_messages, stable_count = self._request_payload()
+            sent_estimate_tokens = compression.estimate_tokens(request_messages)
+
+            ratio = compression.provider_ratio(self.session)
+            effective_tokens = compression.effective_context_tokens(
+                self.session, sent_estimate_tokens
+            )
+
+            if effective_tokens > soft:
                 logger.debug(
-                    "compress check: last=%d delta=%d (est=%d ratio=%.2f) "
-                    "effective=%d soft=%d",
+                    "compress check: last=%d projection_est=%d "
+                    "ratio=%.2f effective=%d soft=%d",
                     self.session.last_input_tokens,
-                    delta_tokens,
-                    delta_estimate,
+                    sent_estimate_tokens,
                     ratio,
                     effective_tokens,
                     soft,
@@ -1183,10 +1139,6 @@ class AgentLoop:
                     # кеша больше не сравнимы с новыми запросами.
                     self._cache_guard.reset()
                     self.session.save()
-                    # После compress messages изменились — пересчитать
-                    # last_llm_messages_len (новые сообщения = всё после
-                    # сжатия, а не то, что было до него).
-                    last_llm_messages_len = len(self.session.messages)
                     # После compress история чтений выброшена из messages:
                     # модель не помнит, что читала (read_paths в промте —
                     # подсказка, но не гарантия). Перечитывание после
@@ -1195,22 +1147,12 @@ class AgentLoop:
                     if self.events.on_compression is not None:
                         await _maybe_await(self.events.on_compression, comp)
 
-            # Пересобрать system prompt: work_state мог измениться
-            # (update_work_state в прошлой итерации) — модель должна видеть
-            # актуальные факты, иначе смысл structured memory теряется.
-            self._refresh_system_prompt()
+                    # После компрессии история изменилась.
+                    # Отправляем обновлённую проекцию.
+                    self._refresh_system_prompt()
+                    request_messages, stable_count = self._request_payload()
+                    sent_estimate_tokens = compression.estimate_tokens(request_messages)
 
-            # Запомнить длину messages ПЕРЕД запросом: на следующей итерации
-            # messages[last_llm_messages_len:] — то, чего LLM ещё не видел
-            # (assistant + tool-результаты). Для pre-check сжатия.
-            last_llm_messages_len = len(self.session.messages)
-            # Эвристика по ровно той истории, которую увидит провайдер.
-            # Оценку снимаем на итерации N и сверяем с usage на итерации N —
-            # получается коэффициент перевода эвристики в реальные токены.
-            request_messages, stable_count = self._request_payload()
-            # Калибруем оценку по тому же payload, который получает провайдер,
-            # включая компактную проекцию чтений и волатильный хвост.
-            sent_estimate_tokens = compression.estimate_tokens(request_messages)
             compaction_metrics = _compaction_metrics(
                 self.session.messages, request_messages
             )
@@ -1442,14 +1384,12 @@ class AgentLoop:
                     work_state_updates=work_state_updates,
                 )
 
-            # B5.1: собираем статистику для будущего сжатия истории.
-            self.session.last_input_tokens = response.usage.input_tokens
-            # Та же история, что ушла в запрос, — в эвристике. Отношение
-            # этих двух чисел калибрует delta_tokens (см. compress-check).
+            # Калибруем только по измеренной паре одного запроса.
             if response.usage.input_tokens > 0:
-                self.session.last_estimate_tokens = (
-                    sent_estimate_tokens or response.usage.input_tokens
-                )
+                self.session.last_input_tokens = response.usage.input_tokens
+                self.session.last_estimate_tokens = sent_estimate_tokens
+            else:
+                self.session.reset_context_calibration()
 
             assistant_msg = response.message
             await self._emit_reasoning(assistant_msg)
@@ -2331,10 +2271,8 @@ class AgentLoop:
         """
         # Уплотняем только копию для запроса. Полная история остаётся
         # доступна компрессии и экспорту сессии.
-        history = [dict(message) for message in self.session.messages]
-        _compact_consumed_read_results(
-            history,
-            stable_upto=_compactable_before(history),
+        history = project_history(
+            self.session.messages,
             tool_result_meta=self.session.tool_result_meta,
         )
         # Вся история запроса теперь стабильна: в том числе снимок контекста.

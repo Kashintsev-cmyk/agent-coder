@@ -102,10 +102,13 @@ async def _create_session(
         )
         return
 
-    # Модель по режиму (рекомендация), а не MODEL_MAIN: иначе при
-    # создании AUDIT-сессии UI показывал deepseek, а роутер подменял на
-    # kimi при первом запуске — рассинхрон UI и истории (баг 2026-10-19).
-    initial_model = config.RECOMMENDED_MODEL_BY_MODE.get(mode.value, config.MODEL_MAIN)
+    # По умолчанию используем DEFAULT_MODEL_ID.
+    # Рекомендации по режимам действуют только при включённом роутере.
+    initial_model = config.DEFAULT_MODEL_ID
+    if config.MODEL_ROUTER_ENABLED:
+        initial_model = config.RECOMMENDED_MODEL_BY_MODE.get(
+            mode.value, config.DEFAULT_MODEL_ID
+        )
     session = Session.new(
         workspace=str(workspace),
         model=initial_model,

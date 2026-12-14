@@ -157,6 +157,12 @@ def _session(workspace: str = "/tmp") -> Session:
 @pytest.mark.parametrize("terminal_error", [False, True])
 async def test_offline_llm_accounting(tmp_path, monkeypatch, terminal_error):
     session = _session(str(tmp_path))
+    # Тестируем учёт LLM-вызовов независимо от production-политики.
+    monkeypatch.setattr(
+        compression._models,
+        "SUMMARY_MODELS",
+        {session.model: session.model},
+    )
     for i in range(14):
         session.add_message({"role": "user", "content": f"Question {i}"})
         session.add_message({"role": "assistant", "content": f"Answer {i}"})

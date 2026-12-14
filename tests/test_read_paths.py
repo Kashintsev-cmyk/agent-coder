@@ -217,33 +217,60 @@ async def test_loop_records_read_paths() -> None:
 
 @pytest.mark.asyncio
 async def test_compress_resets_seen_paths(monkeypatch) -> None:
-    """После compress перечитывание — легитимно (seen_paths сброшен)."""
-    # Проверяем косвенно: run() не должен падать по no_progress, если
-    # compress сработал и модель перечитывает те же файлы.
-    # Эмулируем: MAX_ITERATIONS_NO_PROGRESS=2, compress вызывается после
-    # первого чтения, затем модель читает тот же файл ещё раз.
+    """Успешная компрессия сбрасывает seen_paths и пересобирает payload."""
+    monkeypatch.setattr(loop_mod.config, "MODEL_ROUTER_ENABLED", False)
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 3)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
+    monkeypatch.setattr(loop_mod.compression._models, "SUMMARY_MODELS", {"m": "m"})
+    monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 100_000)
 
-    compressed = {"done": False}
+    compressed = []
+    sent = []
 
     async def fake_compress(session, client):
-        compressed["done"] = True
+        assert client.calls == 1
+        compressed.append(client.calls)
+
+        before = len(session.messages)
+        session.messages = [
+            session.messages[0],
+            {"role": "user", "content": "Задача после суммаризации"},
+            {"role": "assistant", "content": "SUMMARY_TEST_MARKER"},
+            {"role": "user", "content": "Продолжи аудит"},
+        ]
+        session.prune_tool_result_meta()
+        session.reset_context_calibration()
+        session.summary_count += 1
+
+        return loop_mod.compression.CompressionResult(
+            messages_before=before,
+            messages_after=len(session.messages),
+            tokens_before=200_000,
+            tokens_after=1000,
+            summary_count=session.summary_count,
+        )
 
     monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
 
-    class _AlwaysSameRead:
+    class _Client:
         def __init__(self):
             self.calls = 0
 
         async def chat(self, messages, **kwargs):
             self.calls += 1
-            if self.calls > 8:
+            sent.append([dict(m) for m in messages])
+
+            assert kwargs["context_estimate_tokens"] == (
+                loop_mod.compression.estimate_tokens(messages)
+            )
+
+            if self.calls == 3:
                 return ChatResponse(
                     message=AssistantMessage(content="готово", tool_calls=[]),
                     usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
                 )
+
             return ChatResponse(
                 message=AssistantMessage(
                     content="",
@@ -255,13 +282,44 @@ async def test_compress_resets_seen_paths(monkeypatch) -> None:
                         )
                     ],
                 ),
-                usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
+                usage=Usage(
+                    input_tokens=200_000 if self.calls == 1 else 10,
+                    output_tokens=5,
+                    cost=0.0,
+                ),
             )
 
-    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
+    # Принудительно превышаем порог только после первого чтения.
+    original_effective = loop_mod.compression.effective_context_tokens
+
+    def effective(session, estimate):
+        if session.last_input_tokens == 200_000:
+            return 200_000
+        return original_effective(session, estimate)
+
+    monkeypatch.setattr(loop_mod.compression, "effective_context_tokens", effective)
+
+    s = Session.new(
+        workspace="/tmp",
+        model="m",
+        mode=Mode.PLAN,
+        model_manual=True,
+    )
     s.messages = [{"role": "system", "content": "S"}]
-    s.last_input_tokens = 10**9  # compress сработает на первой итерации
-    client = _AlwaysSameRead()
-    loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
+
+    client = _Client()
+    loop = AgentLoop(
+        client=client,
+        registry=_Registry(),
+        session=s,
+        events=_events(),
+    )
     await loop.run("аудит")
-    assert compressed["done"], "compress должен был вызваться"
+
+    assert compressed == [1]
+    assert client.calls == 3
+    assert s.summary_count == 1
+    assert not any(m.get("content") == "SUMMARY_TEST_MARKER" for m in sent[0])
+    assert any(m.get("content") == "SUMMARY_TEST_MARKER" for m in sent[1])
+    assert not any(m.get("tool_call_id") == "c1" for m in sent[1])
+    assert any(m.get("tool_call_id") == "c2" for m in sent[2])

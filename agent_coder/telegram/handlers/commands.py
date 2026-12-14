@@ -60,7 +60,7 @@ def _apply_recommended_model(session) -> None:
     роутер при запуске подменял на kimi → рассинхрон UI и истории).
     Ручной выбор (model_manual=True) не перекрываем — это выбор пользователя.
     """
-    if session.model_manual:
+    if session.model_manual or not config.MODEL_ROUTER_ENABLED:
         return
     recommended = config.RECOMMENDED_MODEL_BY_MODE.get(session.mode.value)
     if recommended:

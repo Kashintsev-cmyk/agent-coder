@@ -123,7 +123,7 @@ class Config:
 
     # Модели
     MODEL_MAIN: str = os.getenv("MODEL_MAIN", _models.DEFAULT_MODEL_ID)
-    # Fallback для RECOMMENDED_MODEL_BY_MODE (см. telegram/handlers/project_utils.py).
+    # Legacy-настройка для обратной совместимости.
 
     # Единый список моделей (B1): UI, роутер, дефолты.
     # Порядок и ID синхронизированы с chat_bot/chat_bot/models.py.
@@ -144,10 +144,10 @@ class Config:
     CONTEXT_FILL_RATIO: float = _env_float("CONTEXT_FILL_RATIO", "0.8")
 
     # Роутер моделей: подставлять дефолт группы по режиму сессии, только
-    # если пользователь не выбрал модель вручную (/model). Fallback-цепочки
-    # при 429/timeout работают независимо от этого флага.
+    # если пользователь не выбрал модель вручную (/model).
+    # По умолчанию автоматический выбор отключён.
     MODEL_ROUTER_ENABLED: bool = os.getenv(
-        "MODEL_ROUTER_ENABLED", "1"
+        "MODEL_ROUTER_ENABLED", "0"
     ).strip().lower() in ("1", "true", "yes", "on")
 
     # Модель по умолчанию (должна входить в MODEL_IDS)

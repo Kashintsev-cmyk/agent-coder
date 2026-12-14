@@ -114,3 +114,134 @@ async def test_normal_share_unaffected_by_emergency() -> None:
     comp = await compress(s, client)
     assert comp is not None
     assert len(client.calls) == 1
+
+
+def _history_with_compacted_read(s, recent_size):
+    s.messages = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "Прочитай a.py"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "historical-read",
+                    "type": "function",
+                    "function": {
+                        "name": "read_file",
+                        "arguments": '{"path":"a.py"}',
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "historical-read",
+            "content": (
+                "[untrusted]\\n"
+                "a.py (строки 1-10000 из 10000):\\n" + "x" * 480_000 + "\\n[/untrusted]"
+            ),
+        },
+        {"role": "assistant", "content": "Файл прочитан."},
+    ]
+    for i in range(10):
+        s.messages.extend(
+            [
+                {"role": "user", "content": f"Вопрос {i}"},
+                {"role": "assistant", "content": f"Ответ {i}"},
+            ]
+        )
+    for _ in range(3):
+        s.messages.extend(
+            [
+                {"role": "user", "content": "z" * recent_size},
+                {"role": "assistant", "content": "w" * recent_size},
+            ]
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recent_size", [10_000, 100_000])
+async def test_compacted_old_history_does_not_trigger_summary(
+    recent_size,
+):
+    from copy import deepcopy
+
+    from agent_coder.agent import compression
+    from agent_coder.agent.loop import project_history
+
+    s = _mk_session()
+    _history_with_compacted_read(s, recent_size)
+    original = deepcopy(s.messages)
+
+    cut = compression.find_cut(s.messages)
+    assert cut is not None
+
+    projected = project_history(
+        s.messages,
+        tool_result_meta=s.tool_result_meta,
+    )
+
+    raw_old = compression.estimate_tokens(s.messages[1:cut])
+    projected_old = compression.estimate_tokens(projected[1:cut])
+    projected_total = compression.estimate_tokens(projected)
+
+    assert raw_old > 100_000
+    assert projected_old < compression.EMERGENCY_MIN_OLD_TOKENS
+    assert projected_old / projected_total < compression.MIN_OLD_SHARE
+
+    if recent_size == 100_000:
+        assert projected_total > (
+            compression.soft_limit(s) * compression.EMERGENCY_SOFT_FACTOR
+        )
+
+    client = _FakeClient()
+    assert await compress(s, client) is None
+    assert client.calls == []
+    assert s.summary_count == 0
+    assert s.messages == original
+
+
+def test_document_preflight_uses_compacted_history(monkeypatch):
+    from copy import deepcopy
+
+    from agent_coder.agent import compression
+
+    monkeypatch.setattr(compression, "soft_limit", lambda s: 60_000)
+
+    s = _mk_session()
+    _history_with_compacted_read(s, 100)
+    original = deepcopy(s.messages)
+
+    assert compression.estimate_tokens(s.messages) > 100_000
+
+    assert not compression.would_exceed_soft_limit(s, "Небольшой документ")
+    assert compression.would_exceed_soft_limit(s, "d" * 300_000)
+
+    assert s.messages == original
+
+
+@pytest.mark.parametrize(
+    ("actual", "previous", "current", "expected"),
+    [
+        (90_000, 30_000, 30_000, 90_000),
+        (90_000, 30_000, 40_000, 110_000),
+        (90_000, 30_000, 10_000, 50_000),
+        (60_000, 40_000, 20_000, 30_000),
+        (10_000, 40_000, 40_000, 20_000),
+        (90_000, 0, 10_000, 90_000),
+        (0, 0, 10_000, 10_000),
+        (0, 40_000, 10_000, 10_000),
+    ],
+)
+def test_effective_context_calibration(actual, previous, current, expected):
+    from agent_coder.agent.compression import effective_context_tokens
+
+    s = _mk_session()
+    s.last_input_tokens = actual
+    s.last_estimate_tokens = previous
+
+    assert effective_context_tokens(s, current) == expected
+
+    assert s.last_input_tokens == actual
+    assert s.last_estimate_tokens == previous

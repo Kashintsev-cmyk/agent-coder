@@ -25,13 +25,15 @@ def test_resolve_manual_overrides_everything(fresh_router):
     assert fresh_router.resolve("plan", manual_model=manual) == manual
 
 
-def test_resolve_uses_recommended_for_all_modes(fresh_router):
+def test_resolve_uses_recommended_for_all_modes(monkeypatch, fresh_router):
+    monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", True)
     for mode in ("plan",):
         rec = config.RECOMMENDED_MODEL_BY_MODE[mode]
         assert fresh_router.resolve(mode) == rec
 
 
 def test_resolve_falls_back_when_recommended_does_not_fit(monkeypatch, fresh_router):
+    monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", True)
     rec = "vendor/recommended-does-not-fit"
     monkeypatch.setitem(config.RECOMMENDED_MODEL_BY_MODE, "plan", rec)
     original = fresh_router.fits_context

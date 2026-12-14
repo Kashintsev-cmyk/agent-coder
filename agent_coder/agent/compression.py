@@ -380,21 +380,48 @@ def soft_limit(session) -> int:
 
 
 def would_exceed_soft_limit(session, text: str) -> bool:
-    """Оценить session history + новый текст до запуска запроса."""
+    """Оценить компактную историю + новый текст до запуска запроса."""
+    from agent_coder.agent.loop import project_history
+
     messages = [*session.messages, {"role": "user", "content": text}]
-    return estimate_tokens(messages) > soft_limit(session)
+    projected = project_history(
+        messages,
+        tool_result_meta=getattr(session, "tool_result_meta", None),
+    )
+    estimate = estimate_tokens(projected)
+    return effective_context_tokens(session, estimate) > soft_limit(session)
+
+
+# Границы калибровки эвристической оценки по usage провайдера.
+RATIO_FLOOR = 0.5
+RATIO_CEIL = 2.0
 
 
 def provider_ratio(session) -> float:
     """Коэффициент эвристики → шкала провайдера: last_input / last_estimate.
 
-    Тот же клэмп, что в loop.py (RATIO_FLOOR/CEIL). Без факта — 1.0.
+    Единые границы RATIO_FLOOR/CEIL. Без факта — 1.0.
     """
     li = getattr(session, "last_input_tokens", 0) or 0
     le = getattr(session, "last_estimate_tokens", 0) or 0
     if li <= 0 or le <= 0:
         return 1.0
-    return min(max(li / le, 0.5), 2.0)
+    return min(max(li / le, RATIO_FLOOR), RATIO_CEIL)
+
+
+def effective_context_tokens(session, estimate: int) -> int:
+    """Консервативная оценка проекции по последнему измерению."""
+    ratio = provider_ratio(session)
+    effective = round(estimate * ratio)
+    actual = getattr(session, "last_input_tokens", 0) or 0
+    previous = getattr(session, "last_estimate_tokens", 0) or 0
+    if actual > 0:
+        if previous > 0:
+            anchored = actual + round((estimate - previous) * ratio)
+            effective = max(effective, anchored)
+        else:
+            effective = max(effective, actual)
+    return max(0, effective)
 
 
 def find_cut(
@@ -657,8 +684,8 @@ def _register_success(session_id: str) -> None:
 
 
 def _summary_model_for(target_model: str) -> str | None:
-    """Модель суммаризации: из SUMMARY_MODELS или fallback на саму модель."""
-    return _models.SUMMARY_MODELS.get(target_model) or target_model
+    """Суммаризация разрешена только явно настроенным моделям."""
+    return _models.SUMMARY_MODELS.get(target_model)
 
 
 async def compress(session, client) -> CompressionResult | None:
@@ -687,9 +714,19 @@ async def compress(session, client) -> CompressionResult | None:
     # Защита от «огромного recent-блока»: если сжимаемая часть — малая
     # доля истории, сжатие почти не сэкономит и запустит цикл
     # «резюме от резюме». Лучше подождать, пока старая часть подрастёт.
-    old_tokens = estimate_tokens(old)
-    total_tokens = estimate_tokens(messages)
-    share = old_tokens / total_tokens if total_tokens else 1.0
+    from agent_coder.agent.loop import project_history
+
+    projected_before = project_history(
+        messages,
+        tool_result_meta=getattr(session, "tool_result_meta", None),
+    )
+    ratio = provider_ratio(session)
+    old_estimate = estimate_tokens(projected_before[1:cut])
+    total_estimate = estimate_tokens(projected_before)
+    share = old_estimate / total_estimate if total_estimate else 1.0
+
+    old_tokens = round(old_estimate * ratio)
+    total_tokens = effective_context_tokens(session, total_estimate)
     soft = soft_limit(session)
     emergency = (
         total_tokens > soft * EMERGENCY_SOFT_FACTOR
@@ -829,12 +866,9 @@ async def compress(session, client) -> CompressionResult | None:
     if ws_block:
         text = text + "\n\n" + ws_block
 
-    # Оценку «до» снимаем, пока в messages ещё лежит несжатая история.
-    # В сообщение пользователю — шкала провайдера: эвристика занижает в ~1.9 раза
-    # (сессия 5c0c230d: «41k» при факте ~79k). Коэффициент снимаем ДО сброса
-    # last_input_tokens ниже.
-    ratio = provider_ratio(session)
-    tokens_before = round(estimate_tokens(messages) * ratio)
+    # Используем уже рассчитанную проекцию.
+    # Метрики до/после сравниваем с одним коэффициентом.
+    tokens_before = round(total_estimate * ratio)
 
     # Реальная цена summary-вызова. resp.usage.cost приходит от провайдера и
     # уже учитывает тир, но бывает 0.0 (не все прокси отдают cost) — тогда
@@ -904,9 +938,13 @@ async def compress(session, client) -> CompressionResult | None:
     }
     session.messages = [system_msg, summary_msg] + recent
     session.prune_tool_result_meta()
-    session.last_input_tokens = 0
+    session.reset_context_calibration()
 
-    tokens_after = round(estimate_tokens(session.messages) * ratio)
+    projected_after = project_history(
+        session.messages,
+        tool_result_meta=getattr(session, "tool_result_meta", None),
+    )
+    tokens_after = round(estimate_tokens(projected_after) * ratio)
     logger.info(
         "compress: %d сообщений → %d, ~%d → ~%d токенов (summary_count=%d, %.4f₽)",
         len(messages),

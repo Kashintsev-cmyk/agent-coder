@@ -23,8 +23,9 @@ def test_recommended_map_covers_all_modes() -> None:
         assert config.RECOMMENDED_MODEL_BY_MODE[mode.value] in config.CURATED_MODEL_IDS
 
 
-def test_manual_choice_not_overridden() -> None:
+def test_manual_choice_not_overridden(monkeypatch) -> None:
     """model_manual=True — рекомендация НЕ перекрывает ручной выбор."""
+    monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", True)
     s = _session(Mode.PLAN, model="anthropic/claude-sonnet-5.5")
     s.model_manual = True
     s.mode = Mode.PLAN
@@ -32,13 +33,42 @@ def test_manual_choice_not_overridden() -> None:
     assert s.model == "anthropic/claude-sonnet-5.5"  # выбор пользователя
 
 
-def test_new_session_uses_recommended_for_mode() -> None:
-    """Session.new в project_utils — по режиму, не MODEL_MAIN."""
-    # проверяем логику, которую использует project_utils
-    for mode in (Mode.PLAN,):
-        initial = config.RECOMMENDED_MODEL_BY_MODE[mode.value]
-        s = Session.new(workspace="/tmp", model=initial, mode=mode)
-        assert s.model == config.RECOMMENDED_MODEL_BY_MODE[mode.value]
+def test_disabled_router_preserves_session_model(monkeypatch):
+    monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", False)
+    monkeypatch.setitem(
+        config.RECOMMENDED_MODEL_BY_MODE,
+        "plan",
+        "vendor/recommended",
+    )
+
+    s = _session(Mode.PLAN, model="vendor/existing")
+    s.model_manual = False
+    s.last_input_tokens = 80_000
+    s.last_estimate_tokens = 40_000
+
+    _apply_recommended_model(s)
+
+    assert s.model == "vendor/existing"
+    assert not s.model_manual
+    assert s.last_input_tokens == 80_000
+    assert s.last_estimate_tokens == 40_000
+
+
+def test_enabled_router_applies_recommendation(monkeypatch):
+    monkeypatch.setattr(config, "MODEL_ROUTER_ENABLED", True)
+    monkeypatch.setitem(
+        config.RECOMMENDED_MODEL_BY_MODE,
+        "plan",
+        "vendor/recommended",
+    )
+
+    s = _session(Mode.PLAN, model="vendor/existing")
+    s.model_manual = False
+
+    _apply_recommended_model(s)
+
+    assert s.model == "vendor/recommended"
+    assert not s.model_manual
 
 
 def test_models_keyboard_marks_fit() -> None:

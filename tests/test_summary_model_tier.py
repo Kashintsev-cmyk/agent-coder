@@ -20,4 +20,4 @@ def test_other_models_do_not_summarize():
         "google/gemini-4-neon",
         "google/gemini-4-hydrogen",
     ):
-        assert _summary_model_for(model_id) == model_id
+        assert _summary_model_for(model_id) is None
