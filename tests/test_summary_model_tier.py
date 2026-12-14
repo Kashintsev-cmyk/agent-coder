@@ -10,13 +10,16 @@ def test_only_haiku_and_luna_summarize_themselves():
     assert _summary_model_for("openai/gpt-6-luna") == "openai/gpt-6-luna"
 
 
+def test_sol_uses_luna_for_summary():
+    assert _summary_model_for("openai/gpt-6.2-sol") == "openai/gpt-6-luna"
+
+
 def test_other_models_do_not_summarize():
     for model_id in (
         "anthropic/claude-sonnet-5.5",
         "anthropic/claude-opus-5.5",
         "anthropic/claude-fable-5.2",
         "deepseek/deepseek-v4.1-flash-1017",
-        "openai/gpt-6.2-sol",
         "google/gemini-4-neon",
         "google/gemini-4-hydrogen",
     ):

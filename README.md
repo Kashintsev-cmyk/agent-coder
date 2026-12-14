@@ -380,9 +380,9 @@ RouterAI и кэшируются на диск.
 
 | Переменная | По умолчанию | Описание |
 |---|---|---|
-| `MAX_HISTORY_TOKENS` | `90000` | Порог по умолчанию; используется, если для модели нет override |
-| `MODEL_HISTORY_TOKEN_LIMITS` | curated-набор (см. `.env.example`) | Необязательные overrides `model_id=tokens,...`. Явный override — готовое решение и не зажимается через `60% context`; для модели без override порог = `min(60% context, MAX_HISTORY_TOKENS)`, для неизвестной — `MAX_HISTORY_TOKENS`. Пустое значение = `MAX_HISTORY_TOKENS` для всех. Модель должна быть в `MODEL_IDS` |
-| `SUMMARY_MODEL` | `openai/gpt-6-luna` | Модель для резюме старых сообщений |
+| `MAX_HISTORY_TOKENS` | `90000` | Резервный порог при неизвестных метаданных модели |
+| `MODEL_HISTORY_TOKEN_LIMITS` | пусто | Дополнительные ограничения `model_id=tokens,...`. Могут уменьшить, но не увеличить безопасный порог модели |
+| `SUMMARY_MODEL` | `openai/gpt-6-luna` | Legacy-параметр. Автоматическая компрессия использует маршруты из `models/common.json` |
 | `SESSION_RETENTION_DAYS` | `30` | Удаление сессий без активности (вместе с файлами), дней |
 | `MEDIA_RETENTION_DAYS` | `30` | Retention медиа-вложений, дней |
 

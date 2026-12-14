@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import time
 from contextlib import suppress
@@ -447,7 +448,11 @@ class ModelCatalog:
             for e in eps
         )
 
-        tier_threshold, tier_in, tier_out = self._extract_tier(eps)
+        tier_threshold, tier_in, tier_out = self._extract_tier(eps, fallback=info)
+        if tier_threshold is None:
+            tier_threshold = info.tier_threshold
+            tier_in = info.tier_input_factor
+            tier_out = info.tier_output_factor
 
         # Лимиты — по endpoint, которые балансировщик реально выбирает. Временно
         # деприоритизированные (status < 0) учитываем, только если других нет.
@@ -487,8 +492,12 @@ class ModelCatalog:
             tier_threshold=tier_threshold,
             tier_input_factor=tier_in,
             tier_output_factor=tier_out,
-            max_completion_tokens=min(completion_limits) if completion_limits else 0,
-            max_prompt_tokens=min(prompt_limits) if prompt_limits else 0,
+            max_completion_tokens=min(completion_limits)
+            if completion_limits
+            else info.max_completion_tokens,
+            max_prompt_tokens=min(prompt_limits)
+            if prompt_limits
+            else info.max_prompt_tokens,
             endpoint_context_length=(
                 min(context_limits) if context_limits else info.endpoint_context_length
             ),
@@ -600,6 +609,8 @@ class ModelCatalog:
     @staticmethod
     def _extract_tier(
         eps: list[dict[str, Any]],
+        *,
+        fallback: ModelInfo | None = None,
     ) -> tuple[int | None, float, float]:
         """Long-context тир из ``variable_pricings``.
 
@@ -608,29 +619,67 @@ class ModelCatalog:
         ``(None, 1.0, 1.0)`` — данных нет (не смогли посчитать).
         """
         rows: list[tuple[int, float, float]] = []
+        incomplete = not eps
         for e in eps:
             pricing = e.get("pricing") or {}
             base_prompt = pricing.get("prompt")
             base_completion = pricing.get("completion")
-            for vp in e.get("variable_pricings") or []:
-                if not isinstance(vp, dict) or vp.get("type") != "prompt-threshold":
+            variable = e.get("variable_pricings")
+            if not isinstance(variable, list):
+                incomplete = True
+                continue
+            for vp in variable:
+                if not isinstance(vp, dict):
+                    incomplete = True
+                    continue
+                if vp.get("type") != "prompt-threshold":
                     continue
                 threshold = vp.get("threshold")
-                if not isinstance(threshold, int) or threshold <= 0:
+                if type(threshold) is not int or threshold <= 0:
+                    incomplete = True
                     continue
-                in_f = 1.0
-                out_f = 1.0
-                if base_prompt and vp.get("prompt"):
-                    in_f = float(vp["prompt"]) / float(base_prompt)
-                if base_completion and vp.get("completion"):
-                    out_f = float(vp["completion"]) / float(base_completion)
-                rows.append((threshold, in_f, out_f))
+                factors = []
+                for key, base in (
+                    ("prompt", base_prompt),
+                    ("completion", base_completion),
+                ):
+                    factor = 1.0
+                    if key in vp:
+                        try:
+                            if base is None:
+                                raise ValueError("missing base price")
+                            factor = float(vp[key]) / float(base)
+                            if not math.isfinite(factor) or factor < 0:
+                                raise ValueError("invalid tier factor")
+                        except (
+                            TypeError,
+                            ValueError,
+                            ZeroDivisionError,
+                            OverflowError,
+                        ):
+                            incomplete = True
+                            factor = 1.0
+                    factors.append(factor)
+                rows.append((threshold, factors[0], factors[1]))
+
+        if (
+            incomplete
+            and fallback is not None
+            and fallback.tier_threshold is not None
+            and fallback.tier_threshold > 0
+        ):
+            rows.append(
+                (
+                    fallback.tier_threshold,
+                    fallback.tier_input_factor,
+                    fallback.tier_output_factor,
+                )
+            )
 
         if not rows:
-            return 0, 1.0, 1.0
+            return (None if incomplete else 0), 1.0, 1.0
 
-        # Порог одинаков у всех провайдеров модели; берём самый частый на случай
-        # расхождения, чтобы не занизить оценку стоимости.
+        # При расхождении выбираем минимальный известный порог.
         threshold = min(r[0] for r in rows)
         same_thr = [r for r in rows if r[0] == threshold]
         in_factor = max(r[1] for r in same_thr)
@@ -776,6 +825,16 @@ class ModelCatalog:
             cache_read_price=cache_read_price,
             cache_write_price=cache_write_price,
             tag=tag,
+            tier_threshold=fallback.tier_threshold if fallback else None,
+            tier_input_factor=fallback.tier_input_factor if fallback else 1.0,
+            tier_output_factor=fallback.tier_output_factor if fallback else 1.0,
+            tier_cache_read_factor=fallback.tier_cache_read_factor if fallback else 1.0,
+            endpoint_context_length=fallback.endpoint_context_length if fallback else 0,
+            max_completion_tokens=fallback.max_completion_tokens if fallback else 0,
+            max_prompt_tokens=fallback.max_prompt_tokens if fallback else 0,
+            max_output=fallback.max_output if fallback else 0,
+            max_output_tokens=fallback.max_output_tokens if fallback else 0,
+            supported_parameters=tuple(params),
         )
 
     @staticmethod

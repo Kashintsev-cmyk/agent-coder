@@ -14,15 +14,6 @@ PREVIOUS_SUMMARY_PREFIX = {
     "anthropic/": "anthropic/claude-haiku-5.5",
     "deepseek/": "deepseek/deepseek-v4.1-flash-1017",
 }
-PREVIOUS_HISTORY_LIMITS = {
-    "deepseek/deepseek-v4.1-flash-1017": 400000,
-    "anthropic/claude-haiku-5.5": 90000,
-    "openai/gpt-6-luna": 250000,
-    "openai/gpt-6.2-sol": 250000,
-    "anthropic/claude-sonnet-5.5": 250000,
-    "anthropic/claude-opus-5.5": 250000,
-    "anthropic/claude-fable-5.2": 250000,
-}
 
 
 def test_default_model_matches_previous_value() -> None:
@@ -34,11 +25,12 @@ def test_summary_routing_only_for_tier_models() -> None:
     assert models.SUMMARY_MODELS == {
         "anthropic/claude-haiku-5.5": "anthropic/claude-haiku-5.5",
         "openai/gpt-6-luna": "openai/gpt-6-luna",
+        "openai/gpt-6.2-sol": "openai/gpt-6-luna",
     }
 
 
-def test_history_limits_match_previous_env_default() -> None:
-    assert models.MODEL_HISTORY_TOKEN_LIMIT_DEFAULTS == PREVIOUS_HISTORY_LIMITS
+def test_no_fixed_history_limits_in_catalog() -> None:
+    assert models.MODEL_HISTORY_TOKEN_LIMIT_DEFAULTS == {}
 
 
 def test_mode_fit_covers_all_catalog_models_for_plan() -> None:
@@ -74,3 +66,33 @@ def test_check_refs_rejects_typo() -> None:
     reg = models_data._REG
     with pytest.raises(ValueError, match="summary.by_model"):
         models_data._check_refs(broken, reg)
+
+
+def test_check_refs_accepts_cross_model_summary() -> None:
+    common = {
+        "default_model": "openai/gpt-6.2-sol",
+        "recommended_by_mode": {},
+        "summary": {
+            "by_model": {
+                "openai/gpt-6.2-sol": "openai/gpt-6-luna",
+            }
+        },
+    }
+    models_data._check_refs(common, models_data._REG)
+
+
+@pytest.mark.parametrize(
+    ("source", "summarizer"),
+    [
+        ("unknown/model", "openai/gpt-6-luna"),
+        ("openai/gpt-6.2-sol", "unknown/model"),
+    ],
+)
+def test_check_refs_rejects_unknown_summary_model(source, summarizer):
+    common = {
+        "default_model": "openai/gpt-6.2-sol",
+        "recommended_by_mode": {},
+        "summary": {"by_model": {source: summarizer}},
+    }
+    with pytest.raises(ValueError, match="нет в каталоге"):
+        models_data._check_refs(common, models_data._REG)

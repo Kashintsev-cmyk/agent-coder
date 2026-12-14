@@ -126,6 +126,7 @@ class _TextClient:
 
 @pytest.mark.asyncio
 async def test_loop_stops_on_cache_loss(monkeypatch) -> None:
+    monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 1_000_000)
     monkeypatch.setattr(loop_mod.config, "CACHE_GUARD_ENABLED", True)
     monkeypatch.setattr(loop_mod.config, "CACHE_GUARD_MIN_INPUT", 1000)
     monkeypatch.setattr(loop_mod.config, "CACHE_GUARD_RATIO", 0.5)
@@ -158,6 +159,7 @@ async def test_loop_stops_on_cache_loss(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_loop_disabled_guard_does_not_stop(monkeypatch) -> None:
+    monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 1_000_000)
     monkeypatch.setattr(loop_mod.config, "CACHE_GUARD_ENABLED", False)
     monkeypatch.setattr(loop_mod.config, "CACHE_GUARD_MIN_INPUT", 1000)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 1e9)

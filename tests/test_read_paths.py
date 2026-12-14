@@ -228,7 +228,7 @@ async def test_compress_resets_seen_paths(monkeypatch) -> None:
     compressed = []
     sent = []
 
-    async def fake_compress(session, client):
+    async def fake_compress(session, client, *, tools=None):
         assert client.calls == 1
         compressed.append(client.calls)
 

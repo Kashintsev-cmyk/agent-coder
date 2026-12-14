@@ -1091,12 +1091,9 @@ class AgentLoop:
         # в config для обратной совместимости, но больше не управляют циклом.
         max_iter = config.MAX_ITERATIONS
 
-        # Сжатие доступно только для моделей, перечисленных в common.json.
-        soft = (
-            compression.soft_limit(self.session)
-            if compression._summary_model_for(self.session.model) is not None
-            else float("inf")
-        )
+        # Защита контекста действует для всех моделей.
+        soft = compression.soft_limit(self.session)
+        can_compress = compression._summary_model_for(self.session.model) is not None
         # Общий счётчик «сколько раз state реально менялся» (метрика).
         work_state_updates = 0
 
@@ -1116,14 +1113,17 @@ class AgentLoop:
             # Проверяем именно ту проекцию, которая уйдёт в LLM.
             self._refresh_system_prompt()
             request_messages, stable_count = self._request_payload()
-            sent_estimate_tokens = compression.estimate_tokens(request_messages)
+            request_tools = self.registry.openai_schemas()
+            sent_estimate_tokens = compression.estimate_request_tokens(
+                request_messages, request_tools
+            )
 
             ratio = compression.provider_ratio(self.session)
             effective_tokens = compression.effective_context_tokens(
                 self.session, sent_estimate_tokens
             )
 
-            if effective_tokens > soft:
+            if effective_tokens > soft and can_compress:
                 logger.debug(
                     "compress check: last=%d projection_est=%d "
                     "ratio=%.2f effective=%d soft=%d",
@@ -1133,7 +1133,9 @@ class AgentLoop:
                     effective_tokens,
                     soft,
                 )
-                comp = await compression.compress(self.session, self.client)
+                comp = await compression.compress(
+                    self.session, self.client, tools=request_tools
+                )
                 if comp is not None:
                     # Префикс истории законно изменился — старые наблюдения
                     # кеша больше не сравнимы с новыми запросами.
@@ -1151,7 +1153,29 @@ class AgentLoop:
                     # Отправляем обновлённую проекцию.
                     self._refresh_system_prompt()
                     request_messages, stable_count = self._request_payload()
-                    sent_estimate_tokens = compression.estimate_tokens(request_messages)
+                    sent_estimate_tokens = compression.estimate_request_tokens(
+                        request_messages, request_tools
+                    )
+
+            effective_tokens = compression.effective_context_tokens(
+                self.session, sent_estimate_tokens
+            )
+            if effective_tokens > soft:
+                msg_text = (
+                    f"Контекст ~{effective_tokens:,} токенов превышает "
+                    f"безопасный предел {soft:,} для "
+                    f"{self.session.model}. Запрос не отправлен. "
+                    "Сессия сохранена."
+                )
+                logger.warning(msg_text)
+                self.session.save()
+                await _maybe_await(self.events.on_error, msg_text)
+                return LoopResult(
+                    iterations_used=iteration,
+                    consecutive_errors=consecutive_errors,
+                    error_message=msg_text,
+                    task_cost=self.session.total_usage.cost - start_cost,
+                )
 
             compaction_metrics = _compaction_metrics(
                 self.session.messages, request_messages
@@ -1164,7 +1188,7 @@ class AgentLoop:
                 response = await self.client.chat(
                     messages=request_messages,
                     model=self.session.model,
-                    tools=self.registry.openai_schemas(),
+                    tools=request_tools,
                     reasoning_effort=reasoning,
                     service_tier=tier,
                     verbosity=verbosity or None,

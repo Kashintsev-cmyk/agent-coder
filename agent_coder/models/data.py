@@ -159,10 +159,6 @@ def _check_refs(common: dict[str, Any], reg: Registry) -> None:
             raise ValueError(
                 f"common.json: summary.by_model[{source!r}]={summarizer!r} нет в каталоге"
             )
-        if summarizer != source:
-            raise ValueError(
-                f"common.json: summary.by_model[{source!r}] должна суммировать сама себя"
-            )
     refs: dict[str, str] = {"default_model": common["default_model"]}
     for mode, mid in common["recommended_by_mode"].items():
         refs[f"recommended_by_mode[{mode!r}]"] = mid

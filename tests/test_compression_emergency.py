@@ -19,16 +19,12 @@ from agent_coder.llm.types import Usage
 
 @pytest.fixture(autouse=True)
 def _fixed_history_cap(monkeypatch):
-    """Тесты рассчитаны на soft_limit ≈ 60K (см. комментарии в тестах).
-
-    ``openai/gpt-5.6-luna`` в каталоге: context=0 → ``soft_limit`` =
-    ``MAX_HISTORY_TOKENS``. Локальный .env содержит 60000 (B11.0 поднял
-    дефолт, но .env перебивает); в CI-sim .env нет → 150000 → тест
-    test_emergency_compress_when_total_far_over_soft («150K recent >> soft*2»)
-    ломается. Фиксируем cap, чтобы файл не зависел от окружения.
-    """
+    """Фиксируем порог 60K независимо от окружения и ценового тира."""
     monkeypatch.setattr("agent_coder.config.config.MAX_HISTORY_TOKENS", 60000)
-    monkeypatch.setattr("agent_coder.config.config.MODEL_HISTORY_TOKEN_LIMITS", {})
+    monkeypatch.setattr(
+        "agent_coder.config.config.MODEL_HISTORY_TOKEN_LIMITS",
+        {"openai/gpt-6-luna": 60000},
+    )
 
 
 class _FakeMessage:

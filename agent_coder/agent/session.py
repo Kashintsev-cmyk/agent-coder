@@ -120,6 +120,7 @@ class Session:
     # (115 живых сессий), без этого отношения нельзя перевести дельту новых
     # сообщений в шкалу провайдера.
     last_estimate_tokens: int = 0
+    context_estimate_version: int = 2
     summary_count: int = 0  # сколько раз сжимали историю
     messages: list[dict[str, Any]] = field(default_factory=list)
     total_usage: Usage = field(default_factory=Usage)
@@ -541,6 +542,10 @@ class Session:
             data["last_input_tokens"] = 0
         if "last_estimate_tokens" not in data:
             data["last_estimate_tokens"] = 0
+        if data.get("context_estimate_version", 1) < 2:
+            data["last_input_tokens"] = 0
+            data["last_estimate_tokens"] = 0
+            data["context_estimate_version"] = 2
         if "summary_count" not in data:
             data["summary_count"] = 0
         if "model_manual" not in data:

@@ -21,7 +21,7 @@ from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
 from agent_coder.telegram import keyboards
 from agent_coder.telegram.renderer import html_escape
-from agent_coder.tools import build_registry
+from agent_coder.tools import ToolRegistry, build_registry
 
 from .runner import _TaskRunner
 from .shared import (
@@ -391,7 +391,8 @@ async def handle_task_document(message: Message, bot: Bot) -> None:
 
     from agent_coder.agent.compression import would_exceed_soft_limit
 
-    if would_exceed_soft_limit(session, task_text):
+    registry = build_registry()
+    if would_exceed_soft_limit(session, task_text, tools=registry.openai_schemas()):
         await message.answer(
             "⚠️ Документ вместе с историей сессии превышает безопасный порог "
             "контекста для выбранной модели. Раздели файл на несколько частей "
@@ -401,7 +402,11 @@ async def handle_task_document(message: Message, bot: Bot) -> None:
         return
 
     await _start_task(
-        bot, message, task_text, source_note=f"файл <code>{html_escape(name)}</code>"
+        bot,
+        message,
+        task_text,
+        source_note=f"файл <code>{html_escape(name)}</code>",
+        registry=registry,
     )
 
 
@@ -411,6 +416,8 @@ async def _start_task(
     task_text: str,
     source_note: str = "",
     images: list[Path] | None = None,
+    *,
+    registry: ToolRegistry | None = None,
 ) -> None:
     """Общая точка запуска задачи (из текста или из файла-промта)."""
     chat_id = message.chat.id
@@ -438,7 +445,14 @@ async def _start_task(
 
     # Запускаем задачу сразу; уровень reasoning настраивается через меню или /reasoning.
     task = asyncio.create_task(
-        _run_task(bot, chat_id, session, task_text, images=images)
+        _run_task(
+            bot,
+            chat_id,
+            session,
+            task_text,
+            images=images,
+            registry=registry,
+        )
     )
     _running[chat_id] = task
 
@@ -455,6 +469,7 @@ async def _run_task(
     *,
     continuation: bool = False,
     reasoning_override: str | None = None,
+    registry: ToolRegistry | None = None,
 ) -> None:
     """Точка входа задачи.
 
@@ -476,7 +491,7 @@ async def _run_task(
 
         loop = AgentLoop(
             client=client,
-            registry=build_registry(),
+            registry=registry if registry is not None else build_registry(),
             session=session,
             events=runner.events(),
             yolo=session.yolo,

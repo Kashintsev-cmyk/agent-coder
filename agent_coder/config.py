@@ -186,16 +186,11 @@ class Config:
     # Независимая поисковая модель. Пустое значение запрещает поиск.
     WEB_SEARCH_MODEL: str = os.getenv("WEB_SEARCH_MODEL", "openai/gpt-6-luna").strip()
 
-    # Сжатие истории сессии
-    # Верхняя граница input-токенов на один запрос (жёсткий потолок).
-    # Без per-model override порог = min(model.context * 0.6, MAX_HISTORY_TOKENS).
-    # B11.0: 60K при context=1M deepseek — 6% использования, compress
-    # каждые ~7 итераций. 150K: 2.5x больше контекста, цена ~2.5x,
-    # compress в 2.5x реже. env MAX_HISTORY_TOKENS для override.
+    # Защита контекста и ценовых тиров.
+    # Резервный порог при неизвестных метаданных модели.
     MAX_HISTORY_TOKENS: int = _env_int("MAX_HISTORY_TOKENS", "90000")
-    # Опциональные per-model пороги: model_id=tokens,model_id=tokens.
-    # Пусто — использовать MAX_HISTORY_TOKENS для всех моделей.
-    # Дефолты — history_token_limit в families/*.json; env заменяет их целиком.
+    # Дополнительные per-model ограничения (model_id=tokens,...).
+    # Могут только уменьшить автоматически рассчитанный безопасный порог.
     _mhl_raw: str | None = os.getenv("MODEL_HISTORY_TOKEN_LIMITS")
     MODEL_HISTORY_TOKEN_LIMITS: ClassVar[dict[str, int]] = (
         _parse_model_history_token_limits(_mhl_raw)
@@ -454,26 +449,18 @@ class Config:
                 "MODEL_HISTORY_TOKEN_LIMITS содержит модели вне MODEL_IDS: "
                 + ", ".join(unknown_limit_models)
             )
-        # Проверяем максимум реально достижимых порогов активных моделей:
-        # для известной модели учитываем 60% окна, иначе остаётся её cap.
-        from agent_coder.model_catalog import catalog
-
-        effective_limits = []
-        for mid in cls.MODEL_IDS:
-            configured = cls.MODEL_HISTORY_TOKEN_LIMITS.get(mid, cls.MAX_HISTORY_TOKENS)
-            model = catalog.get(mid)
-            effective_limits.append(
-                min(int(model.context * 0.6), configured)
-                if model and model.context
-                else configured
-            )
-        summary_limit = max(effective_limits, default=cls.MAX_HISTORY_TOKENS)
+        # Используем ту же формулу, что и runtime.
         # Проверяем только суммаризаторы, реально заданные в common.json.
-        from agent_coder.agent.compression import summary_model_problem
+        from agent_coder.agent.compression import (
+            model_soft_limit,
+            summary_model_problem,
+        )
         from agent_coder.models import SUMMARY_MODELS
 
-        for summary_model in SUMMARY_MODELS.values():
-            problem = summary_model_problem(summary_model, soft=summary_limit)
+        for target_model, summary_model in SUMMARY_MODELS.items():
+            problem = summary_model_problem(
+                summary_model, soft=model_soft_limit(target_model)
+            )
             if problem:
                 errors.append(problem)
 

@@ -55,7 +55,9 @@ async def test_oversized_document_is_rejected_before_task_start(monkeypatch):
 
     session = SimpleNamespace(model=Config.DEFAULT_MODEL_ID, messages=[])
     monkeypatch.setattr(task_handler, "_get_active_session", lambda chat_id: session)
-    monkeypatch.setattr(compression, "would_exceed_soft_limit", lambda _s, _text: True)
+    monkeypatch.setattr(
+        compression, "would_exceed_soft_limit", lambda _s, _text, *, tools=None: True
+    )
 
     started = False
 

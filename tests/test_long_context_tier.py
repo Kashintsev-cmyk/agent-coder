@@ -81,7 +81,7 @@ def test_minimal_threshold_wins_across_providers():
     assert in_f == pytest.approx(5.0)
 
 
-def test_time_of_day_and_bad_threshold_are_ignored():
+def test_bad_threshold_is_unknown():
     eps = [
         _ep(
             1e-05,
@@ -93,4 +93,62 @@ def test_time_of_day_and_bad_threshold_are_ignored():
             ],
         )
     ]
+    assert ModelCatalog._extract_tier(eps) == (None, 1.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    "eps",
+    [
+        [],
+        [{}],
+        [{"variable_pricings": None}],
+        [{"variable_pricings": "invalid"}],
+        [{"variable_pricings": [None]}],
+    ],
+)
+def test_incomplete_tier_metadata(eps):
+    assert ModelCatalog._extract_tier(eps) == (None, 1.0, 1.0)
+
+
+def test_time_of_day_only_is_not_context_tier():
+    eps = [_ep(1e-05, 2e-05, [{"type": "time-of-day"}])]
     assert ModelCatalog._extract_tier(eps) == (0, 1.0, 1.0)
+
+
+def test_partial_metadata_keeps_lower_fallback_threshold():
+    from agent_coder.models import ModelInfo
+
+    fallback = ModelInfo(
+        id="test/model",
+        name="Test",
+        context=1_000_000,
+        reasoning=True,
+        tier_threshold=100_000,
+        tier_input_factor=5.0,
+        tier_output_factor=5.0,
+    )
+    eps = [
+        _ep(
+            1e-05,
+            2e-05,
+            [
+                {"type": "prompt-threshold", "threshold": 272_000, "prompt": 2e-05},
+            ],
+        ),
+        {},
+    ]
+    assert ModelCatalog._extract_tier(eps, fallback=fallback) == (100_000, 5.0, 5.0)
+
+
+@pytest.mark.parametrize("price", [None, "invalid", "nan", "inf", -1])
+def test_invalid_price_preserves_threshold(price):
+    eps = [
+        _ep(
+            1e-05,
+            2e-05,
+            [
+                {"type": "prompt-threshold", "threshold": 100_000, "prompt": price},
+            ],
+        ),
+    ]
+    assert ModelCatalog._extract_tier(eps) == (100_000, 1.0, 1.0)

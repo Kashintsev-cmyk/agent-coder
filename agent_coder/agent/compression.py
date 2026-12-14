@@ -1,8 +1,9 @@
 """Сжатие истории сессии через LLM.
 
-Вызывается из loop.py, когда input_tokens превысил soft-limit
-(min(model.context * 0.6, config.MAX_HISTORY_TOKENS)). Старые сообщения
-заменяются на одно резюме от config.SUMMARY_MODEL.
+Вызывается из loop.py при превышении безопасного порога контекста.
+Порог учитывает физическое окно, ценовой тир и ручные ограничения.
+Маршруты компрессии: Haiku → Haiku, Luna → Luna, Sol → Luna.
+Исходные сообщения сохраняются в архиве.
 
 Защиты от деградации:
   - предыдущее резюме не пересуммаризуется «в общей куче», а передаётся
@@ -151,8 +152,8 @@ class CompressionResult:
     tokens_before: int
     tokens_after: int
     summary_count: int
-    # Фактические деньги за summary-вызов (usage.cost провайдера). Отдельно
-    # от tokens_*: те — эвристика, эта — то, что списали.
+    # Стоимость summary-вызова: usage.cost провайдера либо оценка по каталогу.
+    # Расчётная стоимость не добавляется к фактическому total_usage.cost.
     cost: float = 0.0
     # Настроенный порог для session.model (включая per-model override).
     # Отдельно от tokens_before: последнее — оценка размера истории.
@@ -360,26 +361,98 @@ def estimate_tokens(messages: list[dict[str, Any]]) -> int:
     return max(0, round(cyr / 2 + latin / 4))
 
 
-def soft_limit(session) -> int:
-    """Порог модели.
+def estimate_request_tokens(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+) -> int:
+    """Оценка полного текстового payload, включая схемы инструментов."""
+    estimate = estimate_tokens(messages)
+    if tools:
+        estimate += estimate_tokens(
+            [{"content": json.dumps(tools, ensure_ascii=False)}]
+        )
+    return estimate
 
-    Явный per-model лимит из MODEL_HISTORY_TOKEN_LIMITS — это уже
-    готовое решение (учитывает long-context тир провайдера), не зажимаем
-    его повторно через context * ratio. Для моделей без override —
-    fallback: min(0.6 * context, MAX_HISTORY_TOKENS).
-    """
+
+def model_context_limit(model_id: str) -> int | None:
+    """Расчётный безопасный предел входного контекста."""
     from agent_coder.model_catalog import catalog
 
-    configured = config.MODEL_HISTORY_TOKEN_LIMITS.get(session.model)
-    if configured is not None:
-        return configured
-    m = catalog.get(session.model)
-    if m and m.context:
-        return min(int(m.context * 0.6), config.MAX_HISTORY_TOKENS)
-    return config.MAX_HISTORY_TOKENS
+    m = catalog.get(model_id)
+    if m is None:
+        return None
+
+    contexts = [
+        value
+        for value in (
+            m.context,
+            getattr(m, "endpoint_context_length", 0),
+        )
+        if value > 0
+    ]
+    if not contexts:
+        return None
+
+    context = min(contexts)
+    output_limits = [
+        value
+        for value in (
+            getattr(m, "max_completion_tokens", 0),
+            getattr(m, "max_output", 0),
+            getattr(m, "max_output_tokens", 0),
+        )
+        if value > 0
+    ]
+    reserve = min(output_limits) if output_limits else 4096
+
+    available = max(1, context - reserve)
+    prompt_limit = getattr(m, "max_prompt_tokens", 0)
+    if prompt_limit > 0:
+        available = min(available, prompt_limit)
+
+    return max(1, available * 9 // 10)
 
 
-def would_exceed_soft_limit(session, text: str) -> bool:
+def tier_safe_limit(threshold: int | None) -> int | None:
+    """Безопасный порог до перехода в дорогой ценовой тир."""
+    if threshold is None or threshold <= 0:
+        return None
+    reserve = max(4096, (threshold + 19) // 20)
+    return max(1, threshold - reserve)
+
+
+def model_soft_limit(model_id: str) -> int:
+    """Единый порог истории с учётом ценового тира."""
+    from agent_coder.model_catalog import catalog
+
+    m = catalog.get(model_id)
+    configured = config.MODEL_HISTORY_TOKEN_LIMITS.get(model_id)
+
+    threshold = getattr(m, "tier_threshold", None)
+    if threshold is None:
+        from agent_coder.models.data import _FALLBACK_CATALOG
+
+        fallback = _FALLBACK_CATALOG.get(model_id)
+        if fallback is not None:
+            threshold = fallback.tier_threshold
+
+    physical = model_context_limit(model_id)
+    safe = tier_safe_limit(threshold)
+
+    if threshold is None:
+        safe = config.MAX_HISTORY_TOKENS
+
+    limits = [value for value in (physical, safe, configured) if value is not None]
+    return min(limits) if limits else config.MAX_HISTORY_TOKENS
+
+
+def soft_limit(session) -> int:
+    return model_soft_limit(session.model)
+
+
+def would_exceed_soft_limit(
+    session, text: str, *, tools: list[dict[str, Any]] | None = None
+) -> bool:
     """Оценить компактную историю + новый текст до запуска запроса."""
     from agent_coder.agent.loop import project_history
 
@@ -388,7 +461,7 @@ def would_exceed_soft_limit(session, text: str) -> bool:
         messages,
         tool_result_meta=getattr(session, "tool_result_meta", None),
     )
-    estimate = estimate_tokens(projected)
+    estimate = estimate_request_tokens(projected, tools or [])
     return effective_context_tokens(session, estimate) > soft_limit(session)
 
 
@@ -688,7 +761,9 @@ def _summary_model_for(target_model: str) -> str | None:
     return _models.SUMMARY_MODELS.get(target_model)
 
 
-async def compress(session, client) -> CompressionResult | None:
+async def compress(
+    session, client, *, tools: list[dict[str, Any]] | None = None
+) -> CompressionResult | None:
     """Сжать историю сессии.
 
     Возвращает CompressionResult при успехе (для лога в UI) или None,
@@ -722,7 +797,7 @@ async def compress(session, client) -> CompressionResult | None:
     )
     ratio = provider_ratio(session)
     old_estimate = estimate_tokens(projected_before[1:cut])
-    total_estimate = estimate_tokens(projected_before)
+    total_estimate = estimate_request_tokens(projected_before, tools or [])
     share = old_estimate / total_estimate if total_estimate else 1.0
 
     old_tokens = round(old_estimate * ratio)
@@ -795,6 +870,26 @@ async def compress(session, client) -> CompressionResult | None:
             summary_model = _summary_model_for(session.model)
             if summary_model is None:
                 return None
+            summary_estimate = estimate_tokens(
+                [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user_content},
+                ]
+            )
+            summary_limit = model_soft_limit(summary_model)
+            physical_limit = model_context_limit(summary_model)
+            if physical_limit is not None:
+                summary_limit = min(summary_limit, physical_limit)
+
+            if summary_estimate > summary_limit:
+                logger.warning(
+                    "compress: вход суммаризатора ~%d > %d — "
+                    "запрос отменён, история сохранена",
+                    summary_estimate,
+                    summary_limit,
+                )
+                return None
+
             resp = await client.chat(
                 messages=[
                     {"role": "system", "content": system},
@@ -870,44 +965,44 @@ async def compress(session, client) -> CompressionResult | None:
     # Метрики до/после сравниваем с одним коэффициентом.
     tokens_before = round(total_estimate * ratio)
 
-    # Реальная цена summary-вызова. resp.usage.cost приходит от провайдера и
-    # уже учитывает тир, но бывает 0.0 (не все прокси отдают cost) — тогда
-    # считаем сами по каталогу, включая long-context тир.
-    summary_input_tokens = estimate_tokens(
+    # Фактический usage предпочтительнее эвристической оценки.
+    from agent_coder.model_catalog import catalog
+
+    summary_input_tokens = resp.usage.input_tokens or estimate_tokens(
         [
             {"role": "system", "content": system},
             {"role": "user", "content": user_content},
         ]
     )
-    if summary_input_tokens > TIER_THRESHOLD_TOKENS:
-        summary_model_for_log = _summary_model_for(session.model) or session.model
-        logger.warning(
-            "compress: вход суммаризатора ~%d токенов > %d — long-context тир "
-            "(×%.0f к ставке), сжатие стоит ~%.2f₽",
-            summary_input_tokens,
-            TIER_THRESHOLD_TOKENS,
-            TIER_FACTOR,
-            model_price(
-                summary_model_for_log,
-                summary_input_tokens,
-                provider=getattr(resp, "provider", "") or "",
-            ),
-        )
-    summary_cost = getattr(resp.usage, "cost", 0.0) or 0.0
+    summary_output_tokens = resp.usage.output_tokens or estimate_tokens(
+        [{"role": "assistant", "content": resp.message.content or ""}]
+    )
+
+    summary_cost = resp.usage.cost or 0.0
     if summary_cost <= 0:
-        summary_model = _summary_model_for(session.model)
-        if summary_model is None:
-            return None
         summary_cost = model_price(
             summary_model,
             summary_input_tokens,
-            output_tokens=estimate_tokens([{"role": "assistant", "content": text}]),
-            cache_read_tokens=getattr(resp.usage, "cache_read_tokens", 0) or 0,
-            cache_write_tokens=getattr(resp.usage, "cache_write_tokens", 0) or 0,
-            # B7: провайдер ответа — иначе fallback-оценка возьмёт цену
-            # /models (чужого провайдера) и не применит тариф по времени.
+            output_tokens=summary_output_tokens,
+            cache_read_tokens=resp.usage.cache_read_tokens,
+            cache_write_tokens=resp.usage.cache_write_tokens,
             provider=getattr(resp, "provider", "") or "",
         )
+
+    info = catalog.get(summary_model)
+    if info is not None:
+        in_factor, out_factor = _tier_factors(info, summary_input_tokens)
+        if in_factor > 1.0 or out_factor > 1.0:
+            logger.warning(
+                "compress: %s, вход %d токенов — long-context тир "
+                "(вход ×%g, выход ×%g), стоимость %s%.4f₽",
+                summary_model,
+                summary_input_tokens,
+                in_factor,
+                out_factor,
+                "" if resp.usage.cost > 0 else "~",
+                summary_cost,
+            )
 
     # Не выбрасываем старую историю, пока архив не подтвердил запись
     # всех сообщений. При сбое оставляем исходный контекст нетронутым.
@@ -944,7 +1039,7 @@ async def compress(session, client) -> CompressionResult | None:
         session.messages,
         tool_result_meta=getattr(session, "tool_result_meta", None),
     )
-    tokens_after = round(estimate_tokens(projected_after) * ratio)
+    tokens_after = round(estimate_request_tokens(projected_after, tools or []) * ratio)
     logger.info(
         "compress: %d сообщений → %d, ~%d → ~%d токенов (summary_count=%d, %.4f₽)",
         len(messages),

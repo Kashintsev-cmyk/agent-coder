@@ -54,41 +54,47 @@ def test_soft_limit_scales_with_context(monkeypatch):
 
 
 def test_soft_limit_context_wins_when_smaller_than_cap(monkeypatch):
-    """Если 0.6*context < MAX_HISTORY_TOKENS — порог задаёт модель, а не cap."""
+    """Физический предел учитывает резерв ответа и запас 10%."""
     from agent_coder.model_catalog import catalog
 
     class _TinyModel:
         id = "test/tiny"
         context = 10_000
         name = "Tiny"
+        tier_threshold = 0
 
     monkeypatch.setattr(catalog, "get", lambda mid: _TinyModel())
     s = _mk_session("test/tiny")
-    assert soft_limit(s) == 6_000
+    assert soft_limit(s) == 5_313
 
 
-def test_soft_limit_per_model_override_is_not_capped(monkeypatch):
-    """Явный override — готовое решение: ни MAX_HISTORY_TOKENS, ни 0.6*ctx.
-
-    Override учитывает long-context тир провайдера, поэтому повторно
-    зажимать его через context*0.6 нельзя (иначе 400K для deepseek при
-    context=1M превращался бы в 300K, а 180K для модели с 200K контекста —
-    в 120K).
-    """
-    s = _mk_session("openai/gpt-5.6-luna")
-    monkeypatch.setattr(config, "MAX_HISTORY_TOKENS", 90_000)
-    monkeypatch.setattr(config, "MODEL_HISTORY_TOKEN_LIMITS", {s.model: 180_000})
-    assert soft_limit(s) == 180_000
-
+def test_soft_limit_per_model_override_cannot_exceed_safe_limit(monkeypatch):
+    """Ручной override может уменьшать, но не увеличивать предел."""
     from agent_coder.model_catalog import catalog
+
+    s = _mk_session("test/small")
 
     class _SmallModel:
         id = s.model
         context = 200_000
+        max_output = 20_000
+        tier_threshold = 0
         name = "Small"
 
     monkeypatch.setattr(catalog, "get", lambda mid: _SmallModel())
-    assert soft_limit(s) == 180_000
+    monkeypatch.setattr(config, "MAX_HISTORY_TOKENS", 90_000)
+
+    for configured, expected in (
+        (180_000, 162_000),
+        (120_000, 120_000),
+        (50_000, 50_000),
+    ):
+        monkeypatch.setattr(config, "MODEL_HISTORY_TOKEN_LIMITS", {s.model: configured})
+        assert soft_limit(s) == expected
+
+    _SmallModel.tier_threshold = 100_000
+    monkeypatch.setattr(config, "MODEL_HISTORY_TOKEN_LIMITS", {s.model: 180_000})
+    assert soft_limit(s) == 95_000
 
 
 def test_soft_limit_unknown_model_uses_global_fallback(monkeypatch):
@@ -747,6 +753,9 @@ async def test_compression_cost_uses_tier_above_threshold(monkeypatch):
         tier_output_factor=5.0,
     )
     monkeypatch.setattr(catalog, "get", lambda mid: priced)
+
+    # Проверяем расчёт стоимости, а не защиту от ценового тира.
+    monkeypatch.setattr(compression, "tier_safe_limit", lambda _: None)
 
     s1 = _session_for_compress()
     low = await compression.compress(s1, _ZeroCostClient(reply="СЖАТО"))

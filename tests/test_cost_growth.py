@@ -208,22 +208,36 @@ def test_no_jump_at_soft_limit_boundary(model):
 
 @pytest.mark.parametrize("model", config.CURATED_MODEL_IDS)
 def test_soft_limit_formula(model):
-    """Порог: явный per-model лимит не зажимается, иначе min(0.6*ctx, MAX).
-
-    Per-model override из MODEL_HISTORY_TOKEN_LIMITS — готовое решение
-    (учитывает long-context тир), поэтому возвращается как есть.
-    Для моделей без override — fallback min(0.6 * context, MAX_HISTORY_TOKENS).
-    """
+    """Динамический порог тира с сохранением ручных ограничений."""
     info = catalog.get(model)
     assert info is not None
+    contexts = [v for v in (info.context, info.endpoint_context_length) if v > 0]
+    outputs = [
+        v
+        for v in (
+            info.max_completion_tokens,
+            info.max_output,
+            info.max_output_tokens,
+        )
+        if v > 0
+    ]
+    available = max(1, min(contexts) - (min(outputs) if outputs else 4096))
+    if info.max_prompt_tokens > 0:
+        available = min(available, info.max_prompt_tokens)
+
+    limits = [max(1, available * 9 // 10)]
+
+    if info.tier_threshold is None:
+        limits.append(config.MAX_HISTORY_TOKENS)
+    elif info.tier_threshold > 0:
+        threshold = info.tier_threshold
+        limits.append(threshold - max(4096, (threshold + 19) // 20))
+
     configured = config.MODEL_HISTORY_TOKEN_LIMITS.get(model)
     if configured is not None:
-        expected = configured
-    elif info.context:
-        expected = min(int(info.context * 0.6), config.MAX_HISTORY_TOKENS)
-    else:
-        expected = config.MAX_HISTORY_TOKENS
-    assert soft_limit(type("S", (), {"model": model})()) == expected
+        limits.append(configured)
+
+    assert soft_limit(type("S", (), {"model": model})()) == min(limits)
 
 
 # ---------------------------------------------------------------------------

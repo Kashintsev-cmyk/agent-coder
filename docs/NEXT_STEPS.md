@@ -187,7 +187,7 @@
   из него, `docs/TOOLS.md` для инструментов.
 - Кэш: стабильный prefix, компакция на границе хода, `CacheGuard`,
   `docs/CACHE.md`.
-- Суммаризация: tier-aware, `SUMMARY_MODEL` env-override,
+- Суммаризация: tier-aware, фиксированные маршруты Haiku/Luna/Sol,
   `docs/MODEL_PARAMS.md`.
 - Цикл: калибровка токенов, `new_files_read` как прогресс,
   автопродолжение (`MAX_AUTO_CONTINUE=3`), `docs/LOOP.md`.

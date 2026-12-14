@@ -96,7 +96,7 @@ async def test_precompress_triggers_on_delta(monkeypatch) -> None:
 
     compressed = {"count": 0}
 
-    async def fake_compress(session, client):
+    async def fake_compress(session, client, *, tools=None):
         compressed["count"] += 1
 
     monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
@@ -124,7 +124,7 @@ async def test_precompress_not_triggered_without_delta(monkeypatch) -> None:
 
     compressed = {"count": 0}
 
-    async def fake_compress(session, client):
+    async def fake_compress(session, client, *, tools=None):
         compressed["count"] += 1
 
     monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
@@ -171,7 +171,7 @@ async def test_delta_scaled_by_measured_ratio(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 3000)
     compressed = {"count": 0}
 
-    async def fake_compress(session, client):
+    async def fake_compress(session, client, *, tools=None):
         compressed["count"] += 1
 
     monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
@@ -202,7 +202,7 @@ async def test_delta_clamped_by_ceiling(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 100_000)
     compressed = {"count": 0}
 
-    async def fake_compress(session, client):
+    async def fake_compress(session, client, *, tools=None):
         compressed["count"] += 1
 
     monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
@@ -240,7 +240,7 @@ async def test_no_ratio_without_previous_fact(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 100)
     compressed = {"count": 0}
 
-    async def fake_compress(session, client):
+    async def fake_compress(session, client, *, tools=None):
         compressed["count"] += 1
 
     monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
@@ -303,7 +303,7 @@ async def test_resume_does_not_double_count_history(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 100_000)
     compressed = {"count": 0}
 
-    async def fake_compress(session, client):
+    async def fake_compress(session, client, *, tools=None):
         compressed["count"] += 1
 
     monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
@@ -394,7 +394,7 @@ async def test_precompress_uses_actual_projection(
     events = []
     sent = []
 
-    async def fake_compress(session, client):
+    async def fake_compress(session, client, *, tools=None):
         events.append("compress")
         return None
 
@@ -463,7 +463,15 @@ async def test_precompress_uses_actual_projection(
     ).run("Новая независимая задача")
 
     # Проверяем не только число вызовов, но и их порядок.
-    assert events == ["compress"] * expected + ["chat"]
+    if expected:
+        assert events == ["compress"]
+        assert not sent
+        assert s.messages[3]["content"] == original_result
+        assert s.last_input_tokens == previous_input
+        assert s.last_estimate_tokens == previous_estimate
+        return
+
+    assert events == ["chat"]
     assert len(sent) == 1
 
     messages, kwargs = sent[0]
@@ -561,7 +569,7 @@ def _isolated_precompress_policy(monkeypatch):
     [
         ("anthropic/claude-haiku-5.5", "anthropic/claude-haiku-5.5"),
         ("openai/gpt-6-luna", "openai/gpt-6-luna"),
-        ("openai/gpt-6.2-sol", None),
+        ("openai/gpt-6.2-sol", "openai/gpt-6-luna"),
         ("unknown/model", None),
     ],
 )
@@ -572,6 +580,7 @@ def test_summary_model_policy(monkeypatch, model, expected):
         {
             "anthropic/claude-haiku-5.5": "anthropic/claude-haiku-5.5",
             "openai/gpt-6-luna": "openai/gpt-6-luna",
+            "openai/gpt-6.2-sol": "openai/gpt-6-luna",
         },
     )
     assert loop_mod.compression._summary_model_for(model) == expected
@@ -601,3 +610,131 @@ async def test_disabled_summary_never_calls_llm(monkeypatch):
     assert await loop_mod.compression.compress(s, _ForbiddenClient()) is None
     assert s.messages == original
     assert s.summary_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("large_schemas", [False, True])
+async def test_context_guard_without_summary(monkeypatch, large_schemas):
+    monkeypatch.setattr(loop_mod.compression._models, "SUMMARY_MODELS", {})
+    monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 60_000)
+
+    class Registry(_Registry):
+        def openai_schemas(self):
+            if not large_schemas:
+                return []
+            return [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "test",
+                        "description": "x" * 400_000,
+                        "parameters": {"type": "object"},
+                    },
+                }
+            ]
+
+    class ForbiddenClient:
+        async def chat(self, *args, **kwargs):
+            pytest.fail("Запрос выше безопасного порога отправлен")
+
+    async def forbidden_compress(*args, **kwargs):
+        pytest.fail("Компрессия для модели отключена")
+
+    monkeypatch.setattr(loop_mod.compression, "compress", forbidden_compress)
+
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT, model_manual=True)
+    original = "x" * (100 if large_schemas else 400_000)
+    s.messages = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": original},
+        {"role": "assistant", "content": "Ответ"},
+    ]
+
+    result = await AgentLoop(
+        client=ForbiddenClient(),
+        registry=Registry(),
+        session=s,
+        events=_events(),
+    ).run("Новая задача")
+
+    assert result.error_message
+    assert s.messages[1]["content"] == original
+    assert s.summary_count == 0
+
+
+@pytest.mark.asyncio
+async def test_resume_after_successful_compression(monkeypatch):
+    monkeypatch.setattr(loop_mod.compression, "soft_limit", lambda s: 60_000)
+    events = []
+
+    async def fake_compress(session, client, *, tools=None):
+        events.append("compress")
+        session.messages = [
+            session.messages[0],
+            {"role": "user", "content": "Резюме истории"},
+            session.messages[-1],
+        ]
+        session.reset_context_calibration()
+        session.summary_count += 1
+        return loop_mod.compression.CompressionResult(
+            messages_before=4,
+            messages_after=3,
+            tokens_before=100_000,
+            tokens_after=100,
+            summary_count=1,
+        )
+
+    monkeypatch.setattr(loop_mod.compression, "compress", fake_compress)
+
+    class Client:
+        async def chat(self, messages, **kwargs):
+            events.append("chat")
+            assert kwargs["context_estimate_tokens"] < 60_000
+            return ChatResponse(
+                message=AssistantMessage(content="готово", tool_calls=[]),
+                usage=Usage(input_tokens=4000, output_tokens=5),
+            )
+
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.ACT, model_manual=True)
+    s.messages = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "x" * 400_000},
+        {"role": "assistant", "content": "Ответ"},
+    ]
+
+    result = await AgentLoop(
+        client=Client(),
+        registry=_Registry(),
+        session=s,
+        events=_events(),
+    ).run("Новая задача")
+
+    assert events == ["compress", "chat"]
+    assert not result.error_message
+    assert s.summary_count == 1
+    assert s.last_input_tokens == 4000
+
+
+@pytest.mark.parametrize("version", [None, 1, 2])
+def test_context_calibration_migration(version):
+    s = Session.new(workspace="/tmp", model="m", mode=Mode.PLAN)
+    s.messages = [{"role": "user", "content": "Исходная история"}]
+    s.last_input_tokens = 80_000
+    s.last_estimate_tokens = 40_000
+    data = s.to_dict()
+
+    if version is None:
+        data.pop("context_estimate_version", None)
+    else:
+        data["context_estimate_version"] = version
+
+    restored = Session.from_dict(data)
+
+    expected = (80_000, 40_000) if version == 2 else (0, 0)
+    assert restored.context_estimate_version == 2
+    assert (
+        restored.last_input_tokens,
+        restored.last_estimate_tokens,
+    ) == expected
+    assert restored.messages == s.messages
+    assert restored.total_usage == s.total_usage

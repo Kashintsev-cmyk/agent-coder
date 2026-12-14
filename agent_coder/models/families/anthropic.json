@@ -90,8 +90,7 @@
         "include_reasoning": true
       },
       "default_reasoning": "medium",
-      "mode_fit": ["plan"],
-      "history_token_limit": 90000
+      "mode_fit": ["plan"]
     },
     "anthropic/claude-sonnet-5.5": {
       "info": {
@@ -146,8 +145,7 @@
         "include_reasoning": true
       },
       "default_reasoning": "high",
-      "mode_fit": ["plan"],
-      "history_token_limit": 250000
+      "mode_fit": ["plan"]
     },
     "anthropic/claude-opus-5.5": {
       "info": {
@@ -202,8 +200,7 @@
         "include_reasoning": true
       },
       "default_reasoning": "high",
-      "mode_fit": ["plan"],
-      "history_token_limit": 250000
+      "mode_fit": ["plan"]
     },
     "anthropic/claude-fable-5.2": {
       "info": {
@@ -258,8 +255,7 @@
         "include_reasoning": true
       },
       "default_reasoning": "high",
-      "mode_fit": ["plan"],
-      "history_token_limit": 250000
+      "mode_fit": ["plan"]
     }
   }
 }
