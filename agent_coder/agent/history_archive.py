@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,31 @@ def append_messages(session_id: str, messages: list[dict[str, Any]]) -> int:
                 rollback_error,
             )
         return 0
+
+
+def iter_messages(session_id: str) -> Iterator[dict[str, Any]]:
+    """Читать архив построчно, не загружая его целиком в память.
+
+    Ошибки чтения пробрасываются: поиск не должен выдавать
+    неполный результат за отсутствие совпадений.
+    """
+    path = archive_path(session_id)
+    try:
+        stream = path.open("r", encoding="utf-8")
+    except FileNotFoundError:
+        return
+
+    with stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                logger.warning("history_archive: invalid JSONL record")
+                continue
+            if isinstance(message, dict):
+                yield message
 
 
 def load(session_id: str) -> list[dict[str, Any]]:

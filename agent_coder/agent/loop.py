@@ -1880,6 +1880,9 @@ class AgentLoop:
             model=self.session.model,
             on_usage=self._report_nested_usage,
             task_id=str(self.session.task_state.get("id", "")),
+            history_messages=(
+                tuple(self.session.messages) if tc.name == "search_history" else None
+            ),
         )
         safe_read_only_command = False
         if tc.name == "run_command":
@@ -1973,6 +1976,29 @@ class AgentLoop:
     ) -> None:
         """Append a fitted result; the loop can save it with the mutation state."""
         fitted = self._fit_tool_result(tc, result)
+
+        if fitted != result and tc.name != "search_history":
+            from agent_coder.agent import history_archive
+            from agent_coder.agent.history_search import message_id
+
+            original = {
+                "role": "tool",
+                "tool_call_id": tc.id,
+                "content": self._wrap_tool_result(tc, result),
+            }
+            identifier = message_id(original)
+
+            if history_archive.append_messages(self.session.id, [original]) == 1:
+                fitted += (
+                    f"\n[Полный полученный результат сохранён: "
+                    f"search_history message_id={identifier}]"
+                )
+            else:
+                logger.warning(
+                    "Не удалось сохранить полный результат инструмента %s",
+                    tc.name,
+                )
+
         content = self._wrap_tool_result(tc, fitted)
         full_msg = {"role": "tool", "tool_call_id": tc.id, "content": content}
         self.session.add_message(full_msg)

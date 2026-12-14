@@ -90,6 +90,8 @@ class ToolContext:
     # Учёт usage вложенных вызовов LLM (например, web_search).
     on_usage: Callable[[Usage], Any] | None = None
     task_id: str = ""
+    # Снимок списка сообщений текущей сессии для search_history.
+    history_messages: tuple[dict[str, Any], ...] | None = None
 
 
 @dataclass
