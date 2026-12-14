@@ -127,10 +127,9 @@ def test_format_appends_numbered_sources():
     assert "2. B — https://b" in out
 
 
-def test_format_truncates_long_answer():
-    out = ws._format("q", "x" * (ws.MAX_ANSWER_CHARS + 100), [])
-    assert len(out) < ws.MAX_ANSWER_CHARS + 100
-    assert "обрезан" in out
+def test_format_preserves_long_answer():
+    answer = "x" * 100_000
+    assert ws._format("q", answer, []) == answer
 
 
 def test_format_empty_answer_suggests_reformulation():
@@ -161,7 +160,7 @@ async def test_execute_requires_api_key(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_execute_formats_search_result(monkeypatch):
-    """Поиск запускается активной моделью, а tool возвращает факты и ссылки."""
+    """Поиск запускается настроенной моделью, а tool возвращает факты и ссылки."""
     monkeypatch.setattr(ws.config, "ROUTERAI_API_KEY", "test-key")
 
     seen: dict[str, Any] = {}
@@ -205,7 +204,7 @@ async def test_execute_formats_search_result(monkeypatch):
 
     assert seen["started"] and seen["closed"]
     assert seen["kwargs"]["web_search"] is True
-    assert seen["kwargs"]["model"] == "active/model"
+    assert seen["kwargs"]["model"] == ws.config.WEB_SEARCH_MODEL
     # sticky-роутинг: поиск идёт под session_id основной сессии
     assert seen["kwargs"]["session_id"] == "sess-123"
     assert "версия python" in seen["messages"][0]["content"]
@@ -248,7 +247,8 @@ async def test_execute_reports_usage_even_if_citation_parsing_fails(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_execute_requires_active_model():
+async def test_execute_requires_configured_model(monkeypatch):
+    monkeypatch.setattr(ws.config, "WEB_SEARCH_MODEL", "")
     ctx = ws.ToolContext(workspace="/tmp", mode=None)  # type: ignore[arg-type]
     assert "модель" in await ws._execute({"query": "python"}, ctx)
 

@@ -234,6 +234,11 @@ def _build_request_kwargs(
             kwargs.setdefault("extra_body", {})["reasoning"] = {"effort": effort}
 
     if web_search:
+        if model == "openai/gpt-6-luna":
+            kwargs.setdefault("extra_body", {})["provider"] = {
+                "order": ["OpenAI"],
+                "allow_fallbacks": False,
+            }
         # plugins — расширение RouterAI, которого нет в сигнатуре
         # AsyncCompletions.create. В top-level kwargs SDK падает с
         # «unexpected keyword argument 'plugins'» (живой прогон 2026-11-21:

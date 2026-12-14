@@ -1,7 +1,7 @@
 """Инструмент: поиск в интернете через встроенный web search RouterAI.
 
 Активная модель вызывает этот инструмент по необходимости. Tool делает отдельный
-вызов той же модели с RouterAI web plugin и возвращает краткие факты со ссылками;
+вызов независимой поисковой модели с RouterAI web plugin и возвращает краткие факты со ссылками;
 агент продолжает диалог и формирует итоговый ответ пользователю сам.
 Источники приходят в ``message.annotations`` (``type="url_citation"``).
 
@@ -9,12 +9,9 @@
 файл, этому — сеть. Инструмент не ходит по ссылкам и не парсит HTML: поиск
 выполняет RouterAI через выбранный engine.
 
-Замер на haiku-5.5 (запрос «последняя версия Python», 2026-11-21):
-engine=``native`` → 20 329 input-токенов (~0.26₽), ``exa`` → 818 (~0.04₽),
-``web_search_options`` → 1 284 (~0.05₽). Ответ по существу во всех трёх
-случаях одинаковый — native в 16 раз дороже, потому что тянет полные
-страницы в контекст. Поэтому ``WEB_SEARCH_ENGINE`` по умолчанию лучше
-держать ``exa``.
+По умолчанию используется GPT-6 Luna с engine=native.
+Провайдер OpenAI закреплён без fallback.
+Текст ответа передаётся агенту без обрезки.
 """
 
 from __future__ import annotations
@@ -33,10 +30,7 @@ from agent_coder.tools.registry import (
 
 logger = logging.getLogger(__name__)
 
-# Сколько символов ответа отдавать модели. Провайдер пишет развёрнуто; в
-# контекст агента длинная простыня не нужна — она уже оплачена, но занимает
-# окно и мешает следующему шагу.
-MAX_ANSWER_CHARS = 4000
+# Максимальное количество структурированных источников.
 MAX_SOURCES = 10
 
 
@@ -103,8 +97,6 @@ def _format(query: str, answer: str, sources: list[dict[str, str]]) -> str:
             f"Поиск по запросу {query!r} не дал текстового ответа. "
             "Попробуй переформулировать запрос."
         )
-    if len(text) > MAX_ANSWER_CHARS:
-        text = text[:MAX_ANSWER_CHARS].rstrip() + "\n… (ответ обрезан)"
     if not sources:
         return text
     lines = ["", "Источники:"]
@@ -120,11 +112,11 @@ async def _execute_result(
     if not query:
         return ToolExecutionResult("Ошибка: пустой query", ToolStatus.ERROR)
 
-    # Явная WEB_SEARCH_MODEL (обычно дешёвая) важнее активной модели сессии.
-    model = config.WEB_SEARCH_MODEL or ctx.model
+    # Поисковая модель независима от активной модели сессии.
+    model = config.WEB_SEARCH_MODEL
     if not model:
         return ToolExecutionResult(
-            "Ошибка: web_search требует модель (WEB_SEARCH_MODEL или активная модель сессии)",
+            "Ошибка: web_search требует модель (WEB_SEARCH_MODEL)",
             ToolStatus.ERROR,
         )
     if not config.ROUTERAI_API_KEY:

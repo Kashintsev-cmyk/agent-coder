@@ -180,13 +180,11 @@ class Config:
 
     # Web search (встроенный в RouterAI, через plugins=[{id:web}])
     # engine: "native" (встроенный поиск провайдера) | "exa"
-    # Дефолт — exa: замер 2026-11-21 на haiku-5.5, один и тот же вопрос дал
-    # native 20 329 input-токенов (~0.26₽) против exa 818 (~0.04₽) при
-    # одинаковом ответе — native тянет полные страницы в контекст (×16).
-    WEB_SEARCH_ENGINE: str = os.getenv("WEB_SEARCH_ENGINE", "exa").strip().lower()
+    # Native + Luna — по результатам замеров 2026-12-14.
+    WEB_SEARCH_ENGINE: str = os.getenv("WEB_SEARCH_ENGINE", "native").strip().lower()
     WEB_SEARCH_MAX_RESULTS: int = _env_int("WEB_SEARCH_MAX_RESULTS", "5")
-    # Модель для веб-поиска. Пусто — берётся активная модель сессии.
-    WEB_SEARCH_MODEL: str = os.getenv("WEB_SEARCH_MODEL", "").strip()
+    # Независимая поисковая модель. Пустое значение запрещает поиск.
+    WEB_SEARCH_MODEL: str = os.getenv("WEB_SEARCH_MODEL", "openai/gpt-6-luna").strip()
 
     # Сжатие истории сессии
     # Верхняя граница input-токенов на один запрос (жёсткий потолок).

@@ -56,7 +56,7 @@
 
 | Инструмент | Что делает | Лимиты | Approval |
 |---|---|---|---|
-| `web_search` | Поиск в интернете через RouterAI | `MAX_ANSWER_CHARS`, `max_results` из конфига | — |
+| `web_search` | Поиск в интернете через RouterAI | `WEB_SEARCH_MODEL`, `WEB_SEARCH_ENGINE`, `WEB_SEARCH_MAX_RESULTS` | — |
 | `update_work_state` | Патч `work_state` (findings/todo) | точечные операции `+`/`-`/`=` | — |
 
 ## Как это связано с командами пользователя

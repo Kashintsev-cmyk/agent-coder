@@ -360,9 +360,7 @@ def test_reasoning_effort_empty_skipped():
 def test_web_search_on(monkeypatch):
     # plugins — расширение RouterAI, SDK его в top-level не принимает
     # (живой прогон 2026-11-21: TypeError «unexpected keyword argument").
-    # Значения фиксируем явно: дефолт WEB_SEARCH_ENGINE в config.py — "exa"
-    # (native тянет ×16 input-токенов), а .env/CI дают разное. Хардкод
-    # "native" ронял CI, где .env нет — коммит 31f90c8 сменил дефолт.
+    # Настройки фиксируем явно для независимости от .env.
     monkeypatch.setattr(config, "WEB_SEARCH_ENGINE", "native")
     monkeypatch.setattr(config, "WEB_SEARCH_MAX_RESULTS", 5)
     kw = _build_request_kwargs("m", [], web_search=True)
@@ -630,3 +628,20 @@ async def test_chat_preserves_finish_reason(monkeypatch):
     )
     response = await client.chat(messages=[], model="test/model")
     assert response.finish_reason == "length"
+
+
+def test_web_search_luna_pins_openai():
+    kw = _build_request_kwargs("openai/gpt-6-luna", [], web_search=True)
+    assert kw["extra_body"]["provider"] == {
+        "order": ["OpenAI"],
+        "allow_fallbacks": False,
+    }
+
+
+def test_web_search_does_not_change_regular_luna_provider(monkeypatch):
+    from agent_coder.llm import client
+
+    monkeypatch.setattr(client, "get_profile", lambda model: {})
+    kw = _build_request_kwargs("openai/gpt-6-luna", [], web_search=False)
+    assert "provider" not in kw.get("extra_body", {})
+    assert "plugins" not in kw.get("extra_body", {})
