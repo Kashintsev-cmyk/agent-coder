@@ -9,6 +9,14 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from agent_coder.agent.session import Session
 
 
+def home_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[_home_row()])
+
+
+def _home_row() -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton(text="🏠 Главная", callback_data="ui:home")]
+
+
 def dashboard_keyboard() -> InlineKeyboardMarkup:
     """Entry points backed by existing handlers."""
     return InlineKeyboardMarkup(
@@ -52,6 +60,7 @@ def projects_keyboard(projects: list[Path]) -> InlineKeyboardMarkup:
         ]
     )
     rows.append([InlineKeyboardButton(text="📚 Все сессии", callback_data="sessions")])
+    rows.append(_home_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -117,6 +126,7 @@ def sessions_keyboard(sessions: list[Session], page: int = 0) -> InlineKeyboardM
             )
         rows.append(nav)
     rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back")])
+    rows.append(_home_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -405,6 +415,7 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🗑 Удалить", callback_data=f"del:{sid}"),
         ]
     )
+    rows.append(_home_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

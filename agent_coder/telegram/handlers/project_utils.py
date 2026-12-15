@@ -87,6 +87,7 @@ async def _create_session(
     path_str: str,
     *,
     title: str | None = None,
+    edit: bool = False,
 ) -> None:
     """Создать сессию в указанной директории.
 
@@ -114,7 +115,8 @@ async def _create_session(
     session.save()
     tg_state.set_active_session(chat_id, session.id)
 
-    await message.answer(
+    send = message.edit_text if edit else message.answer
+    await send(
         f"✅ Сессия создана: <b>{session.title}</b>\n"
         f"   <code>{session.id}</code> · модель: {session.model}\n\n"
         f"Отправь задачу текстом.",

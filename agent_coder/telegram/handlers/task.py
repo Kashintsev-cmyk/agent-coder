@@ -328,22 +328,28 @@ async def handle_task(message: Message, bot: Bot) -> None:
 async def _run_codex(
     bot: Bot, chat_id: int, workspace: Path, prompt: str, request_id: str
 ) -> None:
+    from agent_coder.telegram.text_chunks import split_text
+
+    progress = None
     try:
+        progress = await bot.send_message(chat_id, "⚡ Codex · Read-only · Выполняется")
         await codex_runtime.select_session(chat_id, workspace)
-        await bot.send_message(chat_id, "⚡ Codex · Read-only · Выполняется")
         text, status = await codex_runtime.execute(chat_id, prompt, request_id)
-        for offset in range(0, len(text), 1800):
-            await bot.send_message(
-                chat_id, text[offset : offset + 1800], parse_mode=None
-            )
-        await bot.send_message(chat_id, f"Codex: {status}")
+        for chunk in split_text(text):
+            await bot.send_message(chat_id, chunk, parse_mode=None)
+        await progress.edit_text(f"⚡ Codex: {status}")
     except asyncio.CancelledError:
+        if progress is not None:
+            with suppress(Exception):
+                await progress.edit_text("⚡ Codex: остановка запрошена")
         raise
     except Exception:
         logger.warning("Codex task failed")
-        await bot.send_message(
-            chat_id, "Codex: ошибка. Повтор автоматически не выполняется."
-        )
+        if progress is not None:
+            with suppress(Exception):
+                await progress.edit_text("Codex: ошибка. Автоповтора нет.")
+        else:
+            await bot.send_message(chat_id, "Codex: ошибка. Автоповтора нет.")
     finally:
         if _running.get(chat_id) is asyncio.current_task():
             _running.pop(chat_id, None)
