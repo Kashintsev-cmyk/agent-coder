@@ -19,7 +19,7 @@ from agent_coder.agent.loop import summarize_result as loop_result_summary
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
-from agent_coder.telegram import keyboards
+from agent_coder.telegram import codex_runtime, executor_state, keyboards
 from agent_coder.telegram.renderer import html_escape
 from agent_coder.tools import ToolRegistry, build_registry
 
@@ -183,6 +183,9 @@ async def _collect_album_item(
 @router.message(F.photo)
 async def handle_task_photo(message: Message, bot: Bot) -> None:
     """Приём фото: одиночное — сразу задача, альбом — склейка."""
+    if executor_state.get_executor(message.chat.id) == "codex":
+        await message.answer("Codex пока принимает только текст.")
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Сначала выбери проект: /projects")
@@ -272,6 +275,9 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
         return
 
     chat_id = query.message.chat.id
+    if session.chat_id != chat_id or executor_state.get_executor(chat_id) != "agent":
+        await query.answer("Недоступная сессия или исполнитель", show_alert=True)
+        return
     if _running.get(chat_id) and not _running[chat_id].done():
         await query.answer("Другая задача уже выполняется", show_alert=True)
         return
@@ -292,7 +298,55 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_task(message: Message, bot: Bot) -> None:
+    chat_id = message.chat.id
+    if executor_state.get_executor(chat_id) == "codex":
+        if message.chat.type != "private" or chat_id != config.TELEGRAM_USER_ID:
+            return
+        if not codex_runtime.available():
+            await message.answer("Codex недоступен. Переключи исполнитель вручную.")
+            return
+        running = _running.get(chat_id)
+        if running and not running.done():
+            await message.answer("Задача уже выполняется. /cancel")
+            return
+        session = _get_active_session(chat_id)
+        if session is None or session.chat_id != chat_id:
+            await message.answer("Сначала выбери свой проект: /projects")
+            return
+        prompt = message.text or ""
+        if not prompt.strip():
+            return
+        _running[chat_id] = asyncio.create_task(
+            _run_codex(
+                bot, chat_id, Path(session.workspace), prompt, str(message.message_id)
+            )
+        )
+        return
     await _start_task(bot, message, message.text or "")
+
+
+async def _run_codex(
+    bot: Bot, chat_id: int, workspace: Path, prompt: str, request_id: str
+) -> None:
+    try:
+        await codex_runtime.select_session(chat_id, workspace)
+        await bot.send_message(chat_id, "⚡ Codex · Read-only · Выполняется")
+        text, status = await codex_runtime.execute(chat_id, prompt, request_id)
+        for offset in range(0, len(text), 1800):
+            await bot.send_message(
+                chat_id, text[offset : offset + 1800], parse_mode=None
+            )
+        await bot.send_message(chat_id, f"Codex: {status}")
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.warning("Codex task failed")
+        await bot.send_message(
+            chat_id, "Codex: ошибка. Повтор автоматически не выполняется."
+        )
+    finally:
+        if _running.get(chat_id) is asyncio.current_task():
+            _running.pop(chat_id, None)
 
 
 # Лимит размера файла-промта (байт). Telegram Bot API и сам отдаёт файлы
@@ -323,6 +377,9 @@ async def handle_task_document(message: Message, bot: Bot) -> None:
     промты удобнее отправлять документом. Подпись к файлу (caption), если
     есть, добавляется перед содержимым как инструкция.
     """
+    if executor_state.get_executor(message.chat.id) == "codex":
+        await message.answer("Codex пока принимает только текст.")
+        return
     doc = message.document
     if doc is None:
         return
@@ -421,6 +478,9 @@ async def _start_task(
 ) -> None:
     """Общая точка запуска задачи (из текста или из файла-промта)."""
     chat_id = message.chat.id
+    if executor_state.get_executor(chat_id) != "agent":
+        await message.answer("Эта задача требует Agent Coder.")
+        return
     session = _get_active_session(chat_id)
     if session is None:
         await message.answer(
@@ -480,6 +540,9 @@ async def _run_task(
     client: LLMClient | None = None
     runner: _TaskRunner | None = None
     try:
+        if executor_state.get_executor(chat_id) != "agent":
+            await bot.send_message(chat_id, "Эта задача требует Agent Coder.")
+            return
         status_msg = await bot.send_message(chat_id, "⏺ Начинаю...")
         runner = _TaskRunner(bot, chat_id, status_msg.message_id)
 

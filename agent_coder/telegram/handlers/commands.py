@@ -24,7 +24,7 @@ from agent_coder.agent.session import Session, content_to_text, format_stats
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.types import format_cost
-from agent_coder.telegram import keyboards
+from agent_coder.telegram import codex_runtime, executor_state, keyboards
 from agent_coder.telegram import state as tg_state
 from agent_coder.telegram.commands_registry import render_help_text
 from agent_coder.telegram.dashboard import render_dashboard, render_executors
@@ -72,7 +72,11 @@ def _dashboard(chat_id: int) -> str:
     if session is not None and session.chat_id != chat_id:
         session = None
     task = _running.get(chat_id)
-    return render_dashboard(session, running=task is not None and not task.done())
+    return render_dashboard(
+        session,
+        running=task is not None and not task.done(),
+        executor=executor_state.get_executor(chat_id),
+    )
 
 
 @router.message(CommandStart())
@@ -115,7 +119,11 @@ async def cb_dashboard(query: CallbackQuery) -> None:
             session = None
         await query.answer()
         await message.answer(
-            render_executors(session),
+            render_executors(
+                session,
+                executor=executor_state.get_executor(message.chat.id),
+                codex_available=codex_runtime.available(),
+            ),
             reply_markup=keyboards.executors_keyboard(),
             parse_mode="HTML",
         )
@@ -128,11 +136,21 @@ async def cb_dashboard(query: CallbackQuery) -> None:
         await query.answer()
         await message.answer("🧠 Для ручного выбора модели отправь /model")
         return
-    if action == "codex":
-        await query.answer(
-            "Codex: подключение маршрутизации ещё не завершено.",
-            show_alert=True,
-        )
+    if action in {"codex", "agent"}:
+        chat_id = message.chat.id
+        running = _running.get(chat_id)
+        if running and not running.done():
+            await query.answer("Сначала останови задачу", show_alert=True)
+            return
+        if action == "codex":
+            if not codex_runtime.available():
+                await query.answer("Codex отключён", show_alert=True)
+                return
+            executor_state.set_executor(chat_id, "codex")
+        else:
+            executor_state.set_executor(chat_id, "agent")
+        await query.answer("Исполнитель выбран")
+        await cmd_start(message)
         return
     if action in {"current", "stats"}:
         session = _get_active_session(message.chat.id)
@@ -414,8 +432,11 @@ async def cmd_yolo(message: Message) -> None:
 async def cmd_cancel(message: Message) -> None:
     task = _running.get(message.chat.id)
     if task and not task.done():
+        if task.cancelling():
+            await message.answer("⏳ Остановка уже запрошена.")
+            return
         task.cancel()
-        await message.answer("⏹ Задача отменена.")
+        await message.answer("⏹ Остановка запрошена.")
     else:
         await message.answer("Нечего отменять.")
 

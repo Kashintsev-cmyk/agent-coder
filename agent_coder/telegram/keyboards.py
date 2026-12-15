@@ -537,6 +537,7 @@ def executors_keyboard() -> InlineKeyboardMarkup:
                     text="⚡ Codex",
                     callback_data="ui:codex",
                 ),
+                InlineKeyboardButton(text="Agent Coder", callback_data="ui:agent"),
             ],
             [
                 InlineKeyboardButton(
