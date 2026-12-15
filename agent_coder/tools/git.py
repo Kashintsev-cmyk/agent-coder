@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from agent_coder import workspace_lock
 from agent_coder.tools.registry import (
     Tool,
     ToolContext,
@@ -28,7 +29,7 @@ GIT_TIMEOUT = 30
 
 
 async def _run_git(ctx: ToolContext, *args: str, timeout: int = GIT_TIMEOUT):
-    proc = await asyncio.create_subprocess_exec(
+    proc = await workspace_lock.spawn(
         "git",
         *args,
         cwd=ctx.workspace,
@@ -37,8 +38,12 @@ async def _run_git(ctx: ToolContext, *args: str, timeout: int = GIT_TIMEOUT):
     )
     try:
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.CancelledError:
+        workspace_lock.kill(proc)
+        await proc.wait()
+        raise
     except TimeoutError:
-        proc.kill()
+        workspace_lock.kill(proc)
         await proc.wait()
         return -1, "", f"git {args[0]}: таймаут {timeout}с"
     return (

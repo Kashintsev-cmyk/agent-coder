@@ -19,6 +19,7 @@ from typing import Any
 
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 
+from agent_coder import workspace_lock
 from agent_coder.agent import compression
 from agent_coder.agent.cache_guard import CacheGuard
 from agent_coder.agent.history_projection import project_history
@@ -348,9 +349,18 @@ class AgentLoop:
         status = "exception"
         result: LoopResult | None = None
         try:
-            result = await self._run_with_timeout(
-                task, images, continuation=continuation
-            )
+            try:
+                async with workspace_lock.hold(
+                    Path(self.session.workspace), timeout=0.25
+                ):
+                    result = await self._run_with_timeout(
+                        task, images, continuation=continuation
+                    )
+            except workspace_lock.WorkspaceBusy:
+                status = "workspace_busy"
+                msg = "Рабочая копия занята другим исполнителем."
+                await _maybe_await(self.events.on_error, msg)
+                return LoopResult(error_message=msg)
             status = _result_status(result)
             return result
         except asyncio.CancelledError:

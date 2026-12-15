@@ -19,6 +19,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from agent_coder import workspace_lock
 from agent_coder.tools.registry import (
     Tool,
     ToolContext,
@@ -454,8 +455,13 @@ def _collect_issues(base: Path) -> list[dict[str, Any]]:
         if ruff is not None:
             proc: subprocess.CompletedProcess[bytes] | None
             try:
+                args = (ruff, "format", "--check", "--no-cache", ".")
+                lease = workspace_lock.current_lease()
+                ruff_command, fds = lease.command(*args) if lease else (args, ())
                 proc = subprocess.run(
-                    [ruff, "format", "--check", "--no-cache", "."],
+                    ruff_command,
+                    pass_fds=fds,
+                    start_new_session=lease is not None,
                     cwd=base,
                     capture_output=True,
                     timeout=30,

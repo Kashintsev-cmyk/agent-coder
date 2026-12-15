@@ -1,13 +1,14 @@
 """One Linux process group and one JSONL connection per workspace."""
 
 import asyncio
-import fcntl
 import json
 import os
 import signal
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
+
+from agent_coder.workspace_lock import WorkspaceBusy, WorkspaceLease, acquire, spawn
 
 type Message = dict[str, Any]
 
@@ -21,7 +22,7 @@ class Transport:
         self.cwd = workspace.resolve(strict=True)
         self.binary = binary.resolve(strict=True)
         self.proc: asyncio.subprocess.Process | None = None
-        self._lock: int | None = None
+        self._lock: WorkspaceLease | None = None
         self._stderr: asyncio.Task[None] | None = None
         self.stderr_bytes = 0
         self._writer = asyncio.Lock()
@@ -29,28 +30,21 @@ class Transport:
     async def start(self) -> None:
         if self._lock is not None:
             raise CodexError("Already started")
-        # Use the nearest worktree root even when called from a subdirectory.
-        root = next(
-            (p for p in (self.cwd, *self.cwd.parents) if (p / ".git").exists()),
-            self.cwd,
-        )
-        fd = os.open(root, os.O_DIRECTORY | os.O_RDONLY)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            os.close(fd)
+            self._lock = await acquire(self.cwd, timeout=0.25)
+        except WorkspaceBusy as exc:
             raise CodexError("Workspace lock unavailable") from exc
-        self._lock = fd
         env = {
             k: os.environ[k]
             for k in ("HOME", "USER", "LANG", "PATH")
             if k in os.environ
         }
         try:
-            self.proc = await asyncio.create_subprocess_exec(
+            self.proc = await spawn(
                 str(self.binary),
                 "app-server",
                 "--stdio",
+                lease=self._lock,
                 cwd=self.cwd,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
@@ -91,7 +85,7 @@ class Transport:
 
     def _unlock(self) -> None:
         if self._lock is not None:
-            os.close(self._lock)
+            self._lock.release()
             self._lock = None
 
     async def close(self) -> None:

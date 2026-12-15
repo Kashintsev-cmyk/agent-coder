@@ -6,6 +6,7 @@ import asyncio
 import shutil
 from typing import Any
 
+from agent_coder import workspace_lock
 from agent_coder.tools._read_target import resolve_read_target
 from agent_coder.tools.list_files import SKIP_DIRS, SKIP_PREFIXES, SKIP_SUFFIXES
 from agent_coder.tools.registry import (
@@ -136,7 +137,7 @@ async def _execute_result(
     # `--` перед позиционными — защита от query/path, начинающихся с `-`
     cmd.extend(["--", query, str(target)])
 
-    proc = await asyncio.create_subprocess_exec(
+    proc = await workspace_lock.spawn(
         *cmd,
         cwd=base,
         stdout=asyncio.subprocess.PIPE,
@@ -145,9 +146,13 @@ async def _execute_result(
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=TIMEOUT_SEC)
+    except asyncio.CancelledError:
+        workspace_lock.kill(proc)
+        await proc.wait()
+        raise
     except TimeoutError:
         try:
-            proc.kill()
+            workspace_lock.kill(proc)
             await proc.wait()
         except Exception:  # nosec B110
             pass
