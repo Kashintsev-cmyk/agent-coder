@@ -14,8 +14,9 @@ from agent_coder.log_safety import mask_secrets
 from agent_coder.telegram import executor_state
 
 _manager: CodexSessionManager | None = None
-_active: dict[int, str] = {}
-_busy: set[int] = set()
+_active: dict[tuple[int, str], str] = {}
+jobs: set[asyncio.Task[None]] = set()
+_busy: set[tuple[int, str]] = set()
 
 
 def owner(chat_id: int) -> OwnerRef:
@@ -35,7 +36,7 @@ def manager() -> CodexSessionManager:
 
 
 def busy(chat_id: int) -> bool:
-    return chat_id in _busy
+    return any(c == chat_id for c, _ in _busy) or bool(jobs)
 
 
 async def startup(workspaces: list[Path]) -> None:
@@ -54,7 +55,14 @@ async def startup(workspaces: list[Path]) -> None:
     instance = CodexSessionManager(
         config.SESSIONS_DIR / "codex",
         Path(binary),
-        workspaces,
+        [
+            p.resolve()
+            for p in workspaces
+            if any(
+                root.resolve() in p.resolve().parents
+                for root in config.TELEGRAM_PROJECTS_DIRS
+            )
+        ],
         max_concurrent_tasks=2,
     )
     await instance.__aenter__()
@@ -66,6 +74,9 @@ async def shutdown() -> None:
 
     instance = _manager
     if instance is not None:
+        for job in list(jobs):
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
         await instance.shutdown()
         _manager = None
 
@@ -86,9 +97,12 @@ async def select_session(chat_id: int, workspace: Path) -> str:
     return session.id
 
 
-async def cancel(chat_id: int) -> bool:
+async def cancel(chat_id: int, target: str | None = None) -> bool:
     identity = owner(chat_id)
-    task_id = _active.get(chat_id)
+    ids = [tid for (c, _), tid in _active.items() if c == chat_id]
+    task_id = (
+        target if target in ids else ids[0] if not target and len(ids) == 1 else None
+    )
 
     if task_id is None:
         return False
@@ -114,18 +128,19 @@ async def execute(
     prompt: str,
     request_id: str,
     monitor=None,
+    *,
+    session_id: str | None = None,
 ) -> tuple[str, str]:
     identity = owner(chat_id)
     instance = manager()
 
-    if chat_id in _busy:
-        raise RuntimeError("Task already running")
-
-    session_id = executor_state.get_codex_session(chat_id)
+    session_id = session_id or executor_state.get_codex_session(chat_id)
     if not session_id:
         raise RuntimeError("Select a Codex session first")
-
-    _busy.add(chat_id)
+    key = (chat_id, session_id)
+    if key in _busy:
+        raise RuntimeError("Task already running")
+    _busy.add(key)
     handle = None
 
     try:
@@ -137,7 +152,7 @@ async def execute(
         except asyncio.CancelledError:
             handle = await admission
             raise
-        _active[chat_id] = handle.id
+        _active[key] = handle.id
         if monitor:
             monitor.task_id = handle.id
 
@@ -163,5 +178,5 @@ async def execute(
         raise
 
     finally:
-        _active.pop(chat_id, None)
-        _busy.discard(chat_id)
+        _active.pop(key, None)
+        _busy.discard(key)

@@ -71,3 +71,13 @@ def clear_codex_session(chat_id: int) -> None:
     data = _load()
     data.get(str(chat_id), {}).pop("codex_session", None)
     _save(data)
+
+
+def pref(chat: int, key: str, default: str = "") -> str:
+    return _load().get(str(chat), {}).get(key, default)
+
+
+def update(chat: int, **values: str) -> None:
+    data = _load()
+    data.setdefault(str(chat), {}).update(values)
+    _save(data)

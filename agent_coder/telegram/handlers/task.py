@@ -305,28 +305,24 @@ async def handle_task(message: Message, bot: Bot) -> None:
         if not codex_runtime.available():
             await message.answer("Codex недоступен. Переключи исполнитель вручную.")
             return
-        running = _running.get(chat_id)
-        if running and not running.done():
-            await message.answer("Задача уже выполняется. /cancel")
-            return
-        session = _get_active_session(chat_id)
-        if session is None or session.chat_id != chat_id:
-            await message.answer("Сначала выбери свой проект: /projects")
-            return
-        prompt = message.text or ""
-        if not prompt.strip():
-            return
-        _running[chat_id] = asyncio.create_task(
-            _run_codex(
-                bot, chat_id, Path(session.workspace), prompt, str(message.message_id)
+        sid = executor_state.get_codex_session(chat_id)
+        if not sid or len(codex_runtime.jobs) >= 2:
+            await message.answer(
+                "Выбери сессию в /sessions или дождись свободного места (2 задачи)."
             )
-        )
+            return
+        if message.text and message.text.strip():
+            job = asyncio.create_task(
+                _run_codex(bot, chat_id, sid, message.text, str(message.message_id))
+            )
+            codex_runtime.jobs.add(job)
+            job.add_done_callback(codex_runtime.jobs.discard)
         return
     await _start_task(bot, message, message.text or "")
 
 
 async def _run_codex(
-    bot: Bot, chat_id: int, workspace: Path, prompt: str, request_id: str
+    bot: Bot, chat_id: int, sid: str, prompt: str, request_id: str
 ) -> None:
     from agent_coder.telegram.codex_monitor import Monitor, answer
     from agent_coder.workspace_lock import WorkspaceBusy
@@ -336,10 +332,18 @@ async def _run_codex(
     status = "Ошибка запуска"
     text = ""
     try:
-        sid = await codex_runtime.select_session(chat_id, workspace)
+        session = await codex_runtime.manager().get_session(
+            codex_runtime.owner(chat_id), sid
+        )
+        if session.status.value != "ready":
+            status = "Проверь сессию в /sessions"
+            return
+        workspace = session.workspace
         monitor = Monitor(bot, chat_id, workspace.name, sid)
         publisher = asyncio.create_task(monitor.publish())
-        text, status = await codex_runtime.execute(chat_id, prompt, request_id, monitor)
+        text, status = await codex_runtime.execute(
+            chat_id, prompt, request_id, monitor, session_id=sid
+        )
     except WorkspaceBusy:
         status = "Рабочая копия занята"
     except asyncio.CancelledError:
@@ -348,8 +352,6 @@ async def _run_codex(
     except Exception:
         logger.warning("Codex task failed")
     finally:
-        if _running.get(chat_id) is asyncio.current_task():
-            _running.pop(chat_id, None)
         if monitor and publisher:
             monitor.finish(status)
             with suppress(Exception):
@@ -372,7 +374,7 @@ async def cb_codex_stop(query: CallbackQuery) -> None:
         return
     chat = message.chat.id
     target = (query.data or "").split(":")[-1]
-    if codex_runtime._active.get(chat) != target:
+    if target not in [t for (c, _), t in codex_runtime._active.items() if c == chat]:
         await query.answer("Задача уже завершена")
         return
     await query.answer("Остановка запрошена")
@@ -582,6 +584,8 @@ async def _run_task(
         if reasoning_override is not None:
             session.set_reasoning(reasoning_override, user_selected=False)
 
+        if executor_state.codex_enabled():
+            session.model_manual = True
         loop = AgentLoop(
             client=client,
             registry=registry if registry is not None else build_registry(),
@@ -674,7 +678,10 @@ async def _run_task(
                 return
 
             # Лимит достигнут, но автопродолжений ещё есть
-            if auto_continue < config.MAX_AUTO_CONTINUE:
+            if (
+                not executor_state.codex_enabled()
+                and auto_continue < config.MAX_AUTO_CONTINUE
+            ):
                 auto_continue += 1
                 session.task_state["auto_continue"] = auto_continue
                 session.save()

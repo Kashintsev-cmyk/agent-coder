@@ -134,6 +134,10 @@ class CodexSessionManager:
         stat = workspace_root(workspace).stat()
         return f"{stat.st_dev}:{stat.st_ino}"
 
+    @property
+    def workspaces(self) -> list[Path]:
+        return sorted(self._allowed)
+
     async def create_session(self, owner: OwnerRef, workspace: Path) -> CodexSession:
         self._check()
         path = workspace.resolve(strict=True)
