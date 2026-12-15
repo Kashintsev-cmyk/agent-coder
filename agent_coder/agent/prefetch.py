@@ -10,6 +10,13 @@ from contextlib import suppress
 from pathlib import Path
 
 from agent_coder.agent.work_state import make_read_digest
+from agent_coder.tools._python_ast import (
+    AstParseResult,
+    SymbolDef,
+    build_class_context_header,
+    parse_python_symbols,
+    resolve_symbol,
+)
 from agent_coder.tools.list_files import _is_skipped_dir
 
 PREFETCH_MAX_FILES = 3
@@ -26,6 +33,32 @@ _PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./-])"
     r"([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]{1,10})"
     r"(?![A-Za-z0-9_./-])"
+)
+_QUALIFIED_RE = re.compile(r"(?<![\w./])([A-Z]\w*(?:\.\w+)+)(?![\w./])")
+_FILE_SUFFIXES = frozenset(
+    [
+        "py",
+        "pyi",
+        "md",
+        "rst",
+        "txt",
+        "json",
+        "jsonl",
+        "yaml",
+        "yml",
+        "toml",
+        "ini",
+        "cfg",
+        "csv",
+        "xml",
+        "html",
+        "css",
+        "js",
+        "ts",
+        "sql",
+        "sh",
+        "log",
+    ]
 )
 _BACKTICK_SYMBOL_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_]{2,63})`")
 _CALL_SYMBOL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]{2,63})\s*\(")
@@ -138,17 +171,34 @@ def extract_explicit_paths(
     return found
 
 
-def extract_candidate_symbols(task: str) -> list[str]:
+def extract_candidate_symbols(task: str, *, paths: set[str] | None = None) -> list[str]:
     """Извлечь из текста задачи вероятные имена символов (функций/классов)."""
+
+    def mask_file(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if paths and name in paths:
+            return " "
+        if task.startswith("(", match.end()):
+            return name
+        if "/" in name or name.rsplit(".", 1)[-1].lower() in _FILE_SUFFIXES:
+            return " "
+        return name
+
+    task = _PATH_RE.sub(mask_file, task)
     candidates: list[str] = []
     seen: set[str] = set()
+    for match in _QUALIFIED_RE.finditer(task):
+        name = match.group(1)
+        if name not in seen:
+            candidates.append(name)
+            seen.update(name.split("."))
+            seen.add(name)
+            if len(candidates) >= 5:
+                return candidates
     for pattern in (_CALL_SYMBOL_RE, _BACKTICK_SYMBOL_RE, _SNAKE_SYMBOL_RE):
         for match in pattern.finditer(task):
             sym = match.group(1)
             if sym in seen or sym.lower() in _STOP_SYMBOLS:
-                continue
-            # Отсекаем имена файлов вроде foo_bar.py (они уже обрабатываются путями)
-            if "." in sym:
                 continue
             seen.add(sym)
             candidates.append(sym)
@@ -278,6 +328,61 @@ async def _find_unique_symbol_location(
 
     if len(matches) == 1:
         return matches[0]
+    return None
+
+
+def _parse_target(path: Path) -> AstParseResult | None:
+    try:
+        if path.stat().st_size > PREFETCH_MAX_SCAN_BYTES:
+            return None
+        with path.open("rb") as stream:
+            data = stream.read(PREFETCH_MAX_SCAN_BYTES)
+        if len(data) != path.stat().st_size:
+            return None
+        return parse_python_symbols(data)
+    except OSError:
+        return None
+
+
+def _format_symbol(
+    rel: str, parsed: AstParseResult, symbol: SymbolDef, max_chars: int
+) -> str | None:
+    first = max(
+        symbol.start_line, symbol.definition_line - PREFETCH_MAX_LINES_PER_FILE + 1
+    )
+    last = min(symbol.end_line, first + PREFETCH_MAX_LINES_PER_FILE - 1)
+
+    def numbered(i: int, line: str) -> str:
+        if len(line) > PREFETCH_MAX_LINE_CHARS:
+            line = line[:PREFETCH_MAX_LINE_CHARS] + " … [строка усечена]"
+        return f"{i:5d}│ {line}"
+
+    def fits(text: str) -> bool:
+        return len(text) <= max_chars and len(text.encode()) <= PREFETCH_MAX_FILE_BYTES
+
+    body = [numbered(i, parsed.lines[i - 1]) for i in range(first, last + 1)]
+    while body:
+        suffix = (
+            ", усечено" if last < symbol.end_line or first > symbol.start_line else ""
+        )
+        header = f"{rel} (строки {first}-{last} из {len(parsed.lines)}{suffix}):"
+        rendered = "\n".join([header, *body])
+        if fits(rendered):
+            context = build_class_context_header(parsed, symbol)
+            if context and len(context) + len(body) + 1 <= PREFETCH_MAX_LINES_PER_FILE:
+                extra = [numbered(i, line) for i, line in context]
+                expanded = "\n".join([header, *extra, "    …", *body])
+                if fits(expanded):
+                    return expanded
+            return rendered
+        if last > symbol.definition_line:
+            body.pop()
+            last -= 1
+        elif first < symbol.definition_line:
+            body.pop(0)
+            first += 1
+        else:
+            break
     return None
 
 
@@ -411,17 +516,45 @@ async def build_prefetch_context(
     loop = asyncio.get_running_loop()
     deadline = loop.time() + PREFETCH_TIMEOUT_SEC
 
-    for sym in extract_candidate_symbols(task):
+    indexes: dict[Path, AstParseResult | None] = {}
+
+    async def index_for(path: Path) -> AstParseResult | None:
+        if path.suffix != ".py":
+            return None
+        if path not in indexes and loop.time() < deadline:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    indexes[path] = await asyncio.to_thread(_parse_target, path)
+            except TimeoutError:
+                return None
+        return indexes.get(path)
+
+    for sym in extract_candidate_symbols(task, paths=explicit_paths):
         if len(paths) >= PREFETCH_MAX_FILES and all(
             rel in target_lines for rel in paths
         ):
             break
 
+        found = False
+        for rel in paths:
+            if rel not in explicit_paths or rel in target_lines:
+                continue
+            path = _resolve_safe_file(root, rel)
+            parsed = await index_for(path) if path else None
+            if parsed and not parsed.error:
+                lookup = resolve_symbol(parsed, sym)
+                if lookup.status == "found":
+                    target_lines[rel] = lookup.candidates[0].definition_line
+                    found = True
+        if found:
+            continue
         remaining_time = deadline - loop.time()
         if remaining_time <= 0:
             break
 
-        location = await _find_unique_symbol_location(sym, root, timeout=remaining_time)
+        location = await _find_unique_symbol_location(
+            sym.rsplit(".", 1)[-1], root, timeout=remaining_time
+        )
         if location is None:
             continue
 
@@ -430,6 +563,19 @@ async def build_prefetch_context(
         if resolved is None:
             continue
 
+        if "." in sym:
+            if resolved.suffix != ".py":
+                continue
+            parsed = await index_for(resolved)
+            if (
+                parsed
+                and not parsed.error
+                and not any(
+                    s.qualname == sym and s.definition_line == line
+                    for s in parsed.symbols
+                )
+            ):
+                continue
         existing = seen_files.get(resolved)
         if existing is not None:
             target_lines.setdefault(existing, line)
@@ -456,12 +602,20 @@ async def build_prefetch_context(
         if remaining <= 0:
             break
 
-        rendered = _format_prefetched_file(
-            root,
-            rel,
-            target_line=target_lines.get(rel),
-            max_chars=remaining,
+        target = target_lines.get(rel)
+        resolved = _resolve_safe_file(root, rel)
+        parsed = await index_for(resolved) if resolved and target else None
+        symbol = (
+            next((s for s in parsed.symbols if s.definition_line == target), None)
+            if parsed
+            else None
         )
+        if parsed and symbol and _resolve_safe_file(root, rel) == resolved:
+            rendered = _format_symbol(rel, parsed, symbol, remaining)
+        else:
+            rendered = _format_prefetched_file(
+                root, rel, target_line=target, max_chars=remaining
+            )
         if not rendered and rel in explicit_paths and rel in target_lines:
             rendered = _format_prefetched_file(root, rel, max_chars=remaining)
 

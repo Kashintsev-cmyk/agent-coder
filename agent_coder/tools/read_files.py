@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_coder.agent.work_state import make_read_digest
+from agent_coder.config import config
 from agent_coder.tools.read_file import _execute_result as _read_one
 from agent_coder.tools.registry import (
     ReadFragment,
@@ -64,6 +65,7 @@ async def _execute_result(
             ToolStatus.ERROR,
         )
 
+    ast_batch = any("symbol" in item or item.get("outline") for item in items)
     parts: list[str] = []
     fragments: list[ReadFragment] = []
     used = 0
@@ -74,6 +76,15 @@ async def _execute_result(
         # Пере-обрезаем каждую строку на уровне батча (см. MAX_BATCH_LINE_CHARS).
         output = "\n".join(_clip_batch_line(ln) for ln in result.output.splitlines())
         size = len(output.encode("utf-8", errors="replace"))
+        if (
+            ast_batch
+            and sum(len(part) + 2 for part in parts) + len(output)
+            > config.TOOL_RESULT_MAX_CHARS - 256
+        ):
+            parts.append(
+                f"… лимит ответа. Запроси элементы с №{i + 1} отдельно, используй symbol или offset/limit."
+            )
+            break
         if used + size > MAX_TOTAL_BYTES:
             skipped = ", ".join(paths[i:])
             parts.append(
@@ -111,7 +122,7 @@ read_files_tool = Tool(
         "Прочитать несколько файлов из рабочей директории за один вызов. "
         "Каждый путь — как у read_file (с нумерацией строк). "
         f"Не более {MAX_BATCH_FILES} путей за вызов. Элемент — путь или объект "
-        "с path и необязательными offset/limit для фрагмента."
+        "с path и offset/limit или для .py symbol либо outline."
     ),
     parameters={
         "type": "object",
@@ -125,6 +136,8 @@ read_files_tool = Tool(
                             "type": "object",
                             "properties": {
                                 "path": {"type": "string"},
+                                "symbol": {"type": "string"},
+                                "outline": {"type": "boolean"},
                                 "offset": {"type": "integer", "minimum": 0},
                                 "limit": {"type": "integer", "minimum": 0},
                             },

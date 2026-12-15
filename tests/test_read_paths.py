@@ -323,3 +323,8 @@ async def test_compress_resets_seen_paths(monkeypatch) -> None:
     assert any(m.get("content") == "SUMMARY_TEST_MARKER" for m in sent[1])
     assert not any(m.get("tool_call_id") == "c1" for m in sent[1])
     assert any(m.get("tool_call_id") == "c2" for m in sent[2])
+
+
+def test_ast_read_digest_keeps_range():
+    header = "a.py (строки 2-4 из 6):"
+    assert header in (make_read_digest("a.py", header + "\n    2│ @staticmethod") or "")

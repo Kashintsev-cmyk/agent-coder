@@ -37,3 +37,9 @@ def test_doc_mentions_key_limits():
         "MAX_DIFF_LINES",
     ):
         assert token in text, f"лимит {token} не упомянут в docs/TOOLS.md"
+
+
+def test_ast_arguments_documented():
+    for line in DOC.read_text().splitlines():
+        if line.startswith(("| `read_file`", "| `read_files`")):
+            assert "symbol" in line and "outline" in line

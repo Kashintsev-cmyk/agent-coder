@@ -266,7 +266,6 @@ async def test_symbol_location_skips_sensitive_file(tmp_path) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("large_file", [False, True])
 async def test_prefetch_reads_symbol_window(tmp_path, large_file) -> None:
-    from agent_coder.agent.prefetch import PREFETCH_SYMBOL_CONTEXT_BEFORE
 
     lines = ["FIRST_LINE_MARKER"]
     lines.extend(
@@ -287,11 +286,11 @@ async def test_prefetch_reads_symbol_window(tmp_path, large_file) -> None:
         "Fix target_function()", tmp_path, read_paths=read_paths
     )
 
-    start = 301 - PREFETCH_SYMBOL_CONTEXT_BEFORE
+    start = 301
 
     assert f"строки {start}-" in ctx
     if not large_file:
-        assert f"строки {start}-{start + 119}" in ctx
+        assert f"строки {start}-{start + 1}" in ctx
     assert "301│ def target_function():" in ctx
     assert "302│     return TARGET_BODY_MARKER" in ctx
     assert "FIRST_LINE_MARKER" not in ctx
@@ -323,7 +322,7 @@ async def test_prefetch_symbol_near_file_start(tmp_path) -> None:
 
     ctx = await build_prefetch_context("Fix target_function()", tmp_path)
 
-    assert "строки 1-3 из 3" in ctx
+    assert "строки 2-3 из 3" in ctx
     assert "2│ def target_function():" in ctx
 
 
@@ -335,7 +334,7 @@ async def test_prefetch_symbol_near_file_end(tmp_path) -> None:
 
     ctx = await build_prefetch_context("Fix target_function()", tmp_path)
 
-    assert "строки 286-302 из 302" in ctx
+    assert "строки 301-302 из 302" in ctx
     assert "302│     return 42" in ctx
 
 
@@ -719,3 +718,55 @@ async def test_prefetch_symbol_only_does_not_fallback(tmp_path, monkeypatch) -> 
 
     assert ctx == ""
     assert read_paths == {}
+
+
+@pytest.mark.asyncio
+async def test_ast_method_with_duplicate_name(tmp_path, monkeypatch):
+    from agent_coder.agent import prefetch
+
+    (tmp_path / "a.py").write_text(
+        "class A(Base):\n    'description'\n    @staticmethod\n    def run(): return 42\nclass B:\n    def run(): pass\n"
+    )
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("explicit symbol should not invoke rg")
+
+    monkeypatch.setattr(prefetch, "_find_unique_symbol_location", forbidden)
+    result = await build_prefetch_context("Fix A.run() in a.py", tmp_path)
+    assert "class A(Base)" in result and "@staticmethod" in result
+    assert "строки 3-4" in result and "class B" not in result
+
+
+@pytest.mark.asyncio
+async def test_ast_budget(tmp_path):
+    (tmp_path / "a.py").write_text(
+        "@decorator\ndef target_function():\n"
+        + "    print('я'*100) # "
+        + "я" * 300
+        + "\n"
+        + ("    pass # " + "я" * 300 + "\n") * 200
+    )
+    result = await build_prefetch_context("target_function() in a.py", tmp_path)
+    assert "1│ @decorator" in result and "усечено" in result
+    assert len(result.split("\n", 1)[1].encode()) <= 16000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("filename", ["a.py", "a.txt"])
+async def test_ast_fallback_window(tmp_path, filename):
+    (tmp_path / filename).write_text("# previous\ndef target_function(:\n# following\n")
+    result = await build_prefetch_context(f"target_function() in {filename}", tmp_path)
+    assert "previous" in result and "following" in result
+
+
+def test_filename_candidates():
+    assert extract_candidate_symbols("Data.custom A.run", paths={"Data.custom"}) == [
+        "A.run"
+    ]
+    files = "README.md NOTES.md LICENSE.txt CHANGELOG.md HISTORY.md"
+    assert extract_candidate_symbols(f"{files} target_function()") == [
+        "target_function"
+    ]
+    assert extract_candidate_symbols(
+        "src/foo_bar.py CONFIG.YAML A.run() Outer.Inner.method Parser.json()"
+    ) == ["A.run", "Outer.Inner.method", "Parser.json"]

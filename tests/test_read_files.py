@@ -31,6 +31,8 @@ def test_read_files_schema_serializes_for_openai_function_call() -> None:
             "type": "object",
             "properties": {
                 "path": {"type": "string"},
+                "symbol": {"type": "string"},
+                "outline": {"type": "boolean"},
                 "offset": {"type": "integer", "minimum": 0},
                 "limit": {"type": "integer", "minimum": 0},
             },

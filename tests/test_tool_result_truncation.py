@@ -201,3 +201,25 @@ def test_saved_full_result_deleted_with_session(tmp_path, monkeypatch):
     session.delete()
 
     assert not path.exists()
+
+
+def test_project_symbol_range():
+    from agent_coder.agent.history_projection import _compact_consumed_read_results
+
+    call = {
+        "id": "r",
+        "function": {
+            "name": "read_file",
+            "arguments": {"path": "a.py", "symbol": "A.run"},
+        },
+    }
+    header = "a.py (строки 2-4 из 6):"
+    messages = [
+        {"role": "assistant", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "r", "content": header + "\n" + "x" * 5000},
+        {"role": "assistant", "content": "ok"},
+    ]
+    assert _compact_consumed_read_results(messages) == 1
+    assert (
+        header in messages[1]["content"] and "search_history" in messages[1]["content"]
+    )
