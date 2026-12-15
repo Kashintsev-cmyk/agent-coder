@@ -1,18 +1,34 @@
 """One thread and one streamed turn per connection."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
 from types import TracebackType
 from typing import Self
+
+from agent_coder.workspace_lock import WorkspaceLease
 
 from .protocol import check_thread, identifier, policy, refuse
 from .transport import CodexError, Message, Transport
 
 
 class CodexClient:
-    def __init__(self, workspace: Path, binary: Path):
+    def __init__(
+        self,
+        workspace: Path,
+        binary: Path,
+        *,
+        lease: WorkspaceLease | None = None,
+        on_process_started: Callable[[int], Awaitable[None]] | None = None,
+        on_thread_ready: Callable[[str], Awaitable[None]] | None = None,
+        on_turn_started: Callable[[str], Awaitable[None]] | None = None,
+    ):
+        self._lease = lease
+        self._on_process = on_process_started
+        self._on_thread = on_thread_ready
+        self._on_turn = on_turn_started
+        self.terminal_status: str | None = None
         self._io = Transport(workspace, binary)
         self._reader: asyncio.Task[None] | None = None
         self._pending: dict[int, asyncio.Future[Message]] = {}
@@ -29,9 +45,12 @@ class CodexClient:
     async def __aenter__(self) -> Self:
         if self._reader or self._closing:
             raise CodexError("Single-use client")
-        await self._io.start()
+        await self._io.start(self._lease)
         self._reader = asyncio.create_task(self._read())
         try:
+            if self._on_process:
+                assert self._io.proc
+                await self._on_process(self._io.proc.pid)
             info = await self._call(
                 "initialize",
                 {"clientInfo": {"name": "agent_coder_telegram", "version": "0.1.0"}},
@@ -83,6 +102,7 @@ class CodexClient:
                             and params.get("threadId") == self.thread_id
                             and identifier(params, "turn") == self.turn_id
                         ):
+                            self.terminal_status = params["turn"]["status"]
                             self._finished.set()
                         self._events.put_nowait(msg)
                     continue
@@ -127,6 +147,8 @@ class CodexClient:
         self.thread_id = check_thread(result, self._io.cwd)
         if resume is not None and resume != self.thread_id:
             raise CodexError("Thread mismatch")
+        if self._on_thread:
+            await self._on_thread(self.thread_id)
         result = await self._call(
             "turn/start",
             {
@@ -137,6 +159,8 @@ class CodexClient:
             },
         )
         self.turn_id = identifier(result, "turn")
+        if self._on_turn:
+            await self._on_turn(self.turn_id)
         while True:
             if self._failure and self._events.empty():
                 raise self._failure
@@ -153,6 +177,7 @@ class CodexClient:
                     continue
                 if data["turn"]["status"] not in ("completed", "failed", "interrupted"):
                     raise CodexError("Invalid terminal status")
+                self.terminal_status = data["turn"]["status"]
                 self._finished.set()
                 yield event
                 return

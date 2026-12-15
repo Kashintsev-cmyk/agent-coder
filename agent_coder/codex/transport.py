@@ -8,7 +8,13 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from agent_coder.workspace_lock import WorkspaceBusy, WorkspaceLease, acquire, spawn
+from agent_coder.workspace_lock import (
+    WorkspaceBusy,
+    WorkspaceLease,
+    acquire,
+    spawn,
+    workspace_root,
+)
 
 type Message = dict[str, Any]
 
@@ -27,13 +33,19 @@ class Transport:
         self.stderr_bytes = 0
         self._writer = asyncio.Lock()
 
-    async def start(self) -> None:
-        if self._lock is not None:
+    async def start(self, lease: WorkspaceLease | None = None) -> None:
+        if self.proc is not None or self._lock is not None:
             raise CodexError("Already started")
-        try:
-            self._lock = await acquire(self.cwd, timeout=0.25)
-        except WorkspaceBusy as exc:
-            raise CodexError("Workspace lock unavailable") from exc
+        # A manager can reserve the workspace before admitting a request.
+        # It retains the lease until both cleanup and persistence finish.
+        if lease is None:
+            try:
+                self._lock = await acquire(self.cwd, timeout=0.25)
+            except WorkspaceBusy as exc:
+                raise CodexError("Workspace lock unavailable") from exc
+            lease = self._lock
+        elif workspace_root(self.cwd) != lease.root:
+            raise CodexError("Wrong workspace lease")
         env = {
             k: os.environ[k]
             for k in ("HOME", "USER", "LANG", "PATH")
@@ -44,7 +56,7 @@ class Transport:
                 str(self.binary),
                 "app-server",
                 "--stdio",
-                lease=self._lock,
+                lease=lease,
                 cwd=self.cwd,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,

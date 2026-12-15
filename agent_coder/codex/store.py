@@ -471,3 +471,62 @@ class SessionStore:
             return _get_task(db, owner, task_id)
 
         return await self._execute(update, write=True)
+
+    async def find_request(
+        self, owner: OwnerRef, session_id: str, request_id: str
+    ) -> CodexTask | None:
+        def find(db: sqlite3.Connection) -> CodexTask | None:
+            row = db.execute(
+                """SELECT t.* FROM codex_tasks t JOIN codex_sessions s ON t.session_id=s.id
+                WHERE s.namespace=? AND s.user_id=? AND s.scope_id=? AND t.session_id=? AND t.request_id=?""",
+                (
+                    owner.namespace,
+                    owner.user_id,
+                    owner.scope_id,
+                    session_id,
+                    request_id,
+                ),
+            ).fetchone()
+            return _task(row) if row else None
+
+        return await self._execute(find)
+
+    async def recover_default(self) -> None:
+        """Only the exclusive manager may reconcile abandoned default tasks."""
+
+        def recover(db: sqlite3.Connection) -> None:
+            now = datetime.now(UTC).isoformat()
+            for row in (
+                db.execute("""SELECT id,session_id,status FROM codex_tasks
+                WHERE profile_id='default' AND status IN
+                ('queued','starting','running','cancelling','finalizing')""").fetchall()
+            ):
+                status = (
+                    TaskStatus.CANCELLED
+                    if row["status"] == "queued"
+                    else TaskStatus.UNKNOWN
+                )
+                check_task_transition(TaskStatus(row["status"]), status)
+                db.execute(
+                    """UPDATE codex_tasks SET status=?,error_code=?,finished_at=?,revision=revision+1
+                    WHERE id=?""",
+                    (status, ErrorCode.MANAGER_RESTART, now, row["id"]),
+                )
+                db.execute(
+                    """UPDATE codex_sessions SET updated_at=?,revision=revision+1,
+                    status=CASE WHEN ? THEN 'needs_review' ELSE status END WHERE id=?""",
+                    (now, status == TaskStatus.UNKNOWN, row["session_id"]),
+                )
+
+        await self._execute(recover, write=True)
+
+    async def needs_review(self, workspace_key: str) -> bool:
+        return await self._execute(
+            lambda db: (
+                db.execute(
+                    """SELECT 1 FROM codex_sessions WHERE workspace_key=? AND status='needs_review' LIMIT 1""",
+                    (workspace_key,),
+                ).fetchone()
+                is not None
+            )
+        )

@@ -22,6 +22,8 @@ assert (
     & os.environ.keys()
 )
 mode = Path.cwd().name
+thread = "second" if mode == "wait2" else "t"
+turn = "u2" if mode == "wait2" else "u"
 if mode == "hang":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if mode == "child" and os.fork() == 0:
@@ -62,7 +64,7 @@ for line in sys.stdin:
             id=msg["id"],
             result={
                 **params,
-                "thread": {"id": "t"},
+                "thread": {"id": thread},
                 "modelProvider": "openai",
                 "sandbox": {
                     "type": "workspaceWrite" if mode == "unsafe" else "readOnly"
@@ -74,7 +76,7 @@ for line in sys.stdin:
         assert mode != "unsafe"
         assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
         assert params["input"] == [{"type": "text", "text": "hello"}]
-        send(id=msg["id"], result={"turn": {"id": "u", "status": "inProgress"}})
+        send(id=msg["id"], result={"turn": {"id": turn, "status": "inProgress"}})
         if mode == "eof":
             sys.exit()
         for kind in ("commandExecution", "fileChange", "permissions"):
@@ -87,18 +89,21 @@ for line in sys.stdin:
             }
         send(
             method="item/agentMessage/delta",
-            params={"threadId": "t", "turnId": "u", "itemId": "i", "delta": "hi"},
+            params={"threadId": thread, "turnId": turn, "itemId": "i", "delta": "hi"},
         )
-        if mode == "wait":
+        if mode in ("wait", "wait2"):
             continue
         status = "failed" if mode == "failed" else "completed"
     else:
-        assert method == "turn/interrupt" and params == {"threadId": "t", "turnId": "u"}
+        assert method == "turn/interrupt" and params == {
+            "threadId": thread,
+            "turnId": turn,
+        }
         send(id=msg["id"], result={})
         status = "interrupted"
     send(
         method="turn/completed",
-        params={"threadId": "t", "turn": {"id": "u", "status": status}},
+        params={"threadId": thread, "turn": {"id": turn, "status": status}},
     )
 
 if mode == "hang":

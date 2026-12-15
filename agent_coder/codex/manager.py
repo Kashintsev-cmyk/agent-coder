@@ -1,0 +1,397 @@
+"""Bounded read-only execution. No queue, automatic retries or replay."""
+
+import asyncio
+import fcntl
+import math
+import os
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Self
+from uuid import uuid4
+
+from agent_coder.workspace_lock import WorkspaceLease, acquire, workspace_root
+
+from .client import CodexClient
+from .errors import Conflict
+from .models import (
+    ACTIVE_STATUSES,
+    CodexSession,
+    CodexTask,
+    ErrorCode,
+    OwnerRef,
+    SessionStatus,
+    TaskStatus,
+    check_id,
+)
+from .store import SessionStore
+from .transport import CodexError, Message
+
+
+class TaskHandle:
+    """One event consumer. Waiting or disconnecting does not cancel the run."""
+
+    def __init__(self, task: CodexTask):
+        self.id = task.id
+        self.session_id = task.session_id
+        self._events: asyncio.Queue[Message | None] = asyncio.Queue(257)
+        self._result: asyncio.Future[CodexTask] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._operation: asyncio.Task[None] | None = None
+        self._cancel = False
+        self._consumed = False
+
+    def _stop(self) -> None:
+        if not self._cancel:
+            self._cancel = True
+            if self._operation:
+                self._operation.cancel()
+
+    async def wait(self) -> CodexTask:
+        return await asyncio.shield(self._result)
+
+    async def events(self) -> AsyncIterator[Message]:
+        if self._consumed:
+            raise Conflict("Stream already consumed")
+        self._consumed = True
+        while (event := await self._events.get()) is not None:
+            yield event
+        await self.wait()
+
+
+class CodexSessionManager:
+    """One manager per state directory. Only explicitly allowed worktrees."""
+
+    def __init__(
+        self,
+        state_dir: Path,
+        binary: Path,
+        allowed_workspaces: list[Path],
+        *,
+        max_concurrent_tasks: int = 2,
+        task_timeout: float = 3600,
+    ):
+        if (
+            not 1 <= max_concurrent_tasks <= 32
+            or not math.isfinite(task_timeout)
+            or task_timeout <= 0
+        ):
+            raise ValueError("Invalid execution limits")
+        self._limit = max_concurrent_tasks
+        self._timeout = task_timeout
+        self._binary = binary.resolve(strict=True)
+        self._allowed = {p.resolve(strict=True) for p in allowed_workspaces}
+        self._store = SessionStore(state_dir.resolve() / "state.sqlite3")
+        self._instance = uuid4().hex
+        self._fd: int | None = None
+        self._gate = asyncio.Lock()
+        self._active: dict[str, TaskHandle] = {}
+        self._unresolved: set[str] = set()
+        self._workers: set[asyncio.Task[None]] = set()
+        self._closing: asyncio.Task[None] | None = None
+        self._ready = False
+
+    async def __aenter__(self) -> Self:
+        if self._fd is not None or self._closing:
+            raise Conflict("Manager already used")
+        directory = self._store.path.parent
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(
+            directory / "manager.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+        )
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            raise Conflict("Manager lock unavailable") from exc
+        self._fd = fd
+        try:
+            await self._store.__aenter__()
+            try:
+                await self._store.recover_default()
+            except BaseException:
+                await self._store.__aexit__()
+                raise
+            self._ready = True
+        except BaseException:
+            os.close(fd)
+            self._fd = None
+            raise
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.shutdown()
+
+    def _check(self) -> None:
+        if not self._ready or self._closing:
+            raise Conflict("Manager unavailable")
+
+    def _identity(self, workspace: Path) -> str:
+        # Directory authorization is narrower than the shared Git lock.
+        # Allowing one subdirectory must never authorize its siblings.
+        if workspace not in self._allowed:
+            raise Conflict("Workspace not allowed")
+        stat = workspace_root(workspace).stat()
+        return f"{stat.st_dev}:{stat.st_ino}"
+
+    async def create_session(self, owner: OwnerRef, workspace: Path) -> CodexSession:
+        self._check()
+        path = workspace.resolve(strict=True)
+        return await self._store.create_session(
+            owner, path, workspace_key=self._identity(path)
+        )
+
+    async def get_session(self, owner: OwnerRef, session_id: str) -> CodexSession:
+        self._check()
+        session = await self._store.get_session(owner, session_id)
+        if session.profile_id != "default":
+            raise Conflict("Unsupported profile")
+        return session
+
+    async def list_sessions(self, owner: OwnerRef) -> list[CodexSession]:
+        self._check()
+        return [
+            s
+            for s in await self._store.list_sessions(owner)
+            if s.profile_id == "default"
+        ]
+
+    async def get_task(self, owner: OwnerRef, task_id: str) -> CodexTask:
+        self._check()
+        task = await self._store.get_task(owner, task_id)
+        await self.get_session(owner, task.session_id)
+        return task
+
+    async def submit(
+        self, owner: OwnerRef, session_id: str, prompt: str, *, request_id: str
+    ) -> TaskHandle:
+        check_id(request_id)
+        if not prompt.strip() or len(prompt.encode()) > 1024 * 1024:
+            raise ValueError("Invalid prompt size")
+        async with self._gate:
+            session = await self.get_session(owner, session_id)
+            previous = await self._store.find_request(owner, session_id, request_id)
+            if previous:
+                if previous.id in self._active:
+                    return self._active[previous.id]
+                if previous.status in ACTIVE_STATUSES:
+                    raise Conflict("Unresolved earlier request")
+                replay = TaskHandle(previous)
+                replay._result.set_result(previous)
+                replay._events.put_nowait(None)
+                return replay
+            if (
+                session.status != SessionStatus.READY
+                or len(self._active) >= self._limit
+            ):
+                raise Conflict("Session unavailable or concurrency limit reached")
+            self._verify(session)
+            # Finish admission even if the submitting waiter goes away.
+            return await _join(
+                asyncio.create_task(self._admit(session, request_id, prompt))
+            )
+
+    def _verify(self, session: CodexSession) -> None:
+        if (
+            session.workspace.resolve(strict=True) != session.workspace
+            or self._identity(session.workspace) != session.workspace_key
+        ):
+            raise Conflict("Workspace changed")
+
+    async def acknowledge_review(
+        self, owner: OwnerRef, session_id: str, *, revision: int
+    ) -> CodexSession:
+        """Explicit acknowledgement only. Never resumes a turn."""
+        async with self._gate:
+            session = await self.get_session(owner, session_id)
+            self._verify(session)
+            lease = await acquire(session.workspace)
+            try:
+                return await self._store.transition_session(
+                    owner, session_id, SessionStatus.READY, revision=revision
+                )
+            finally:
+                lease.release()
+
+    async def _admit(
+        self, session: CodexSession, request_id: str, prompt: str
+    ) -> TaskHandle:
+        lease = await acquire(session.workspace)
+        try:
+            self._verify(session)
+            if (
+                session.workspace_key in self._unresolved
+                or await self._store.needs_review(session.workspace_key)
+            ):
+                raise Conflict("Workspace needs review")
+            task = await self._store.create_task(
+                session.owner, session.id, request_id=request_id
+            )
+            if task.status != TaskStatus.QUEUED:
+                raise Conflict("Request already processed")
+            handle = TaskHandle(task)
+            self._active[task.id] = handle
+            worker = asyncio.create_task(
+                self._run(session, task, prompt, lease, handle)
+            )
+            self._workers.add(worker)
+            worker.add_done_callback(self._workers.discard)
+            return handle
+        except BaseException:
+            lease.release()
+            raise
+
+    async def cancel(self, owner: OwnerRef, task_id: str) -> CodexTask:
+        await self.get_task(owner, task_id)
+        handle = self._active.get(task_id)
+        if handle is None:
+            return await self.get_task(owner, task_id)
+        handle._stop()
+        return await handle.wait()
+
+    async def _run(
+        self,
+        session: CodexSession,
+        task: CodexTask,
+        prompt: str,
+        lease: WorkspaceLease,
+        handle: TaskHandle,
+    ) -> None:
+        owner = session.owner
+
+        async def thread_ready(thread_id: str) -> None:
+            nonlocal task
+            task = await self._store.bind_thread(
+                owner, task.id, thread_id, revision=task.revision
+            )
+
+        async def turn_started(turn_id: str) -> None:
+            nonlocal task
+            task = await self._store.transition_task(
+                owner,
+                task.id,
+                TaskStatus.RUNNING,
+                revision=task.revision,
+                turn_id=turn_id,
+            )
+
+        client: CodexClient | None = None
+
+        async def execute() -> None:
+            nonlocal client
+            self._verify(session)
+            client = CodexClient(
+                session.workspace,
+                self._binary,
+                lease=lease,
+                on_thread_ready=thread_ready,
+                on_turn_started=turn_started,
+            )
+            async with client:
+                async for event in client.stream(prompt, resume=session.thread_id):
+                    if handle._events.qsize() >= 256:
+                        raise CodexError("Consumer backlog exceeded")
+                    handle._events.put_nowait(event)
+
+        try:
+            if handle._cancel:
+                result = await self._store.transition_task(
+                    owner, task.id, TaskStatus.CANCELLED, revision=task.revision
+                )
+            else:
+                task = await self._store.transition_task(
+                    owner,
+                    task.id,
+                    TaskStatus.STARTING,
+                    revision=task.revision,
+                    manager_instance_id=self._instance,
+                )
+
+                error = None
+                if not handle._cancel:
+                    handle._operation = asyncio.create_task(execute())
+                    try:
+                        async with asyncio.timeout(self._timeout):
+                            await handle._operation
+                    except TimeoutError:
+                        error = ErrorCode.TIMEOUT
+                    except asyncio.CancelledError:
+                        if not handle._cancel:
+                            raise
+                    except OSError:
+                        error = ErrorCode.PROCESS
+                    except Exception:
+                        error = ErrorCode.PROTOCOL
+                # Cancellation may have raced a SQLite commit. Re-read before CAS.
+                task = await self._store.get_task(owner, task.id)
+                status = client.terminal_status if client else None
+                if task.status == TaskStatus.RUNNING and handle._cancel:
+                    task = await self._store.transition_task(
+                        owner, task.id, TaskStatus.CANCELLING, revision=task.revision
+                    )
+                if (
+                    status in ("completed", "failed", "interrupted")
+                    and task.turn_id
+                    and error in (None, ErrorCode.TIMEOUT)
+                ):
+                    task = await self._store.transition_task(
+                        owner, task.id, TaskStatus.FINALIZING, revision=task.revision
+                    )
+                    target = TaskStatus(status)
+                    if target == TaskStatus.COMPLETED:
+                        error = None
+                elif (
+                    handle._cancel
+                    and error is None
+                    and (not client or not client.thread_id)
+                ):
+                    target = TaskStatus.INTERRUPTED
+                else:
+                    target = TaskStatus.UNKNOWN
+                result = await self._store.transition_task(
+                    owner, task.id, target, revision=task.revision, error_code=error
+                )
+            handle._result.set_result(result)
+        except Exception as exc:
+            # A failed metadata commit must not open another session on the
+            # same workspace until startup recovery can inspect the database.
+            self._unresolved.add(session.workspace_key)
+            handle._result.set_exception(exc)
+            handle._result.exception()
+        finally:
+            lease.release()
+            self._active.pop(handle.id, None)
+            handle._events.put_nowait(None)
+
+    async def shutdown(self) -> None:
+        if self._closing is None:
+            self._closing = asyncio.create_task(self._shutdown())
+        await _join(self._closing)
+
+    async def _shutdown(self) -> None:
+        async with self._gate:
+            if not self._ready:
+                return
+            self._ready = False
+            for handle in self._active.values():
+                handle._stop()
+            await asyncio.gather(*self._workers)
+            try:
+                await self._store.__aexit__()
+            finally:
+                assert self._fd is not None
+                os.close(self._fd)
+                self._fd = None
+
+
+async def _join[R](task: asyncio.Task[R]) -> R:
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    result = task.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
