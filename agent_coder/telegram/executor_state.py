@@ -1,0 +1,99 @@
+"""Persistent executor selection, independent of Agent Coder sessions."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Literal
+
+from agent_coder.config import config
+
+Executor = Literal["agent", "codex"]
+
+STATE_PATH = config.SESSIONS_DIR / "telegram_executors.json"
+
+
+def codex_enabled() -> bool:
+    return os.getenv("TELEGRAM_CODEX_ENABLED", "0") == "1"
+
+
+def _load() -> dict[str, dict[str, str]]:
+    if not STATE_PATH.exists():
+        return {}
+    data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Invalid executor state")
+    return data
+
+
+def _save(data: dict[str, dict[str, str]]) -> None:
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_PATH.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    os.replace(tmp, STATE_PATH)
+
+
+def get_executor(chat_id: int) -> Executor:
+    value = _load().get(str(chat_id), {}).get("executor", "agent")
+    if value == "agent":
+        return "agent"
+    if value == "codex":
+        return "codex"
+    raise ValueError("Invalid executor selection")
+
+
+def set_executor(chat_id: int, executor: Executor) -> None:
+    if executor not in ("agent", "codex"):
+        raise ValueError("Invalid executor")
+    if executor == "codex" and not codex_enabled():
+        raise ValueError("Codex is disabled")
+    data = _load()
+    data.setdefault(str(chat_id), {})["executor"] = executor
+    _save(data)
+
+
+def get_codex_session(chat_id: int) -> str | None:
+    return _load().get(str(chat_id), {}).get("codex_session")
+
+
+def set_codex_session(chat_id: int, session_id: str) -> None:
+    if not session_id.strip():
+        raise ValueError("Invalid session ID")
+    data = _load()
+    data.setdefault(str(chat_id), {})["codex_session"] = session_id
+    _save(data)
+
+
+def clear_codex_session(chat_id: int) -> None:
+    data = _load()
+    data.get(str(chat_id), {}).pop("codex_session", None)
+    _save(data)
+
+
+def pref(chat: int, key: str, default: str = "") -> str:
+    return _load().get(str(chat), {}).get(key, default)
+
+
+def update(chat: int, **values: str) -> None:
+    data = _load()
+    data.setdefault(str(chat), {}).update(values)
+    _save(data)
+
+
+def get_project(chat_id: int) -> Path | None:
+    """Shared project selection, independent of the executor and its history."""
+    value = pref(chat_id, "project")
+    return Path(value) if value else None
+
+
+def set_project(chat_id: int, workspace: Path) -> None:
+    update(chat_id, project=str(workspace.resolve(strict=True)))
+
+
+def matches_project(chat_id: int, workspace: str | Path) -> bool:
+    selected = get_project(chat_id)
+    return selected is None or Path(workspace).resolve() == selected

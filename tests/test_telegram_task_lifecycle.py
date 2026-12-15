@@ -12,7 +12,7 @@ from agent_coder.telegram.handlers import task as task_handlers
 async def test_continue_callback_rejects_stale_task_and_starts_matching_task(
     monkeypatch,
 ) -> None:
-    session = SimpleNamespace(id="session-1", task_state={"id": "task-1"})
+    session = SimpleNamespace(id="session-1", chat_id=42, task_state={"id": "task-1"})
     monkeypatch.setattr(task_handlers.Session, "load", lambda sid: session)
     active_sessions: list[tuple[int, str]] = []
     monkeypatch.setattr(

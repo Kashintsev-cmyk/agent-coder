@@ -6,9 +6,9 @@ import asyncio
 import json
 import re
 import shutil
-from contextlib import suppress
 from pathlib import Path
 
+from agent_coder import workspace_lock
 from agent_coder.agent.work_state import make_read_digest
 from agent_coder.tools._python_ast import (
     AstParseResult,
@@ -248,7 +248,7 @@ async def _find_unique_symbol_location(
 
     try:
         async with asyncio.timeout(timeout):
-            proc = await asyncio.create_subprocess_exec(
+            proc = await workspace_lock.spawn(
                 *cmd,
                 cwd=str(workspace),
                 stdout=asyncio.subprocess.PIPE,
@@ -280,8 +280,7 @@ async def _find_unique_symbol_location(
 
     finally:
         if proc is not None and proc.returncode is None:
-            with suppress(ProcessLookupError):
-                proc.kill()
+            workspace_lock.kill(proc)
 
             # Освобождаем pipe без накопления остатка вывода.
             if proc.stdout is not None:

@@ -16,6 +16,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent_coder import workspace_lock
 from agent_coder.log_safety import mask_secrets
 
 logger = logging.getLogger(__name__)
@@ -97,15 +98,27 @@ async def run_shell(
     if pipefail:
         cmd = "set -o pipefail\n" + cmd
     try:
-        proc = await asyncio.create_subprocess_shell(
-            cmd,
-            executable="/bin/bash" if pipefail else None,
-            cwd=str(cwd) if cwd else None,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=start_new_session,
-            env=env,
-        )
+        if workspace_lock.current_lease() is not None:
+            proc = await workspace_lock.spawn(
+                "/bin/bash" if pipefail else "/bin/sh",
+                "-c",
+                cmd,
+                cwd=str(cwd) if cwd else None,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=env,
+            )
+            start_new_session = True
+        else:
+            proc = await asyncio.create_subprocess_shell(
+                cmd,
+                executable="/bin/bash" if pipefail else None,
+                cwd=str(cwd) if cwd else None,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=start_new_session,
+                env=env,
+            )
     except Exception as e:
         logger.warning("run_shell: не удалось запустить процесс: %s", e)
         return ShellResult(returncode=-1, stdout="", stderr="", error=str(e))

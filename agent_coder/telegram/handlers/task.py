@@ -19,7 +19,7 @@ from agent_coder.agent.loop import summarize_result as loop_result_summary
 from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
-from agent_coder.telegram import keyboards
+from agent_coder.telegram import codex_runtime, executor_state, keyboards
 from agent_coder.telegram.renderer import html_escape
 from agent_coder.tools import ToolRegistry, build_registry
 
@@ -183,6 +183,9 @@ async def _collect_album_item(
 @router.message(F.photo)
 async def handle_task_photo(message: Message, bot: Bot) -> None:
     """Приём фото: одиночное — сразу задача, альбом — склейка."""
+    if executor_state.get_executor(message.chat.id) == "codex":
+        await message.answer("Codex пока принимает только текст.")
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Сначала выбери проект: /projects")
@@ -272,6 +275,16 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
         return
 
     chat_id = query.message.chat.id
+    if (
+        session.chat_id != chat_id
+        or executor_state.get_executor(chat_id) != "agent"
+        or (
+            executor_state.get_project(chat_id) is not None
+            and not executor_state.matches_project(chat_id, session.workspace)
+        )
+    ):
+        await query.answer("Недоступная сессия или исполнитель", show_alert=True)
+        return
     if _running.get(chat_id) and not _running[chat_id].done():
         await query.answer("Другая задача уже выполняется", show_alert=True)
         return
@@ -292,7 +305,103 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_task(message: Message, bot: Bot) -> None:
+    chat_id = message.chat.id
+    if executor_state.get_executor(chat_id) == "codex":
+        if message.chat.type != "private" or chat_id != config.TELEGRAM_USER_ID:
+            return
+        if not codex_runtime.available():
+            await message.answer("Codex недоступен. Переключи исполнитель вручную.")
+            return
+        sid = executor_state.get_codex_session(chat_id)
+        if not sid or len(codex_runtime.jobs) >= 2:
+            await message.answer(
+                "Выбери сессию в /sessions или дождись свободного места (2 задачи)."
+            )
+            return
+        if message.text and message.text.strip():
+            job = asyncio.create_task(
+                _run_codex(
+                    bot,
+                    chat_id,
+                    sid,
+                    message.text,
+                    str(message.message_id),
+                    expected_workspace=executor_state.get_project(chat_id),
+                )
+            )
+            codex_runtime.jobs.add(job)
+            job.add_done_callback(codex_runtime.jobs.discard)
+        return
     await _start_task(bot, message, message.text or "")
+
+
+async def _run_codex(
+    bot: Bot,
+    chat_id: int,
+    sid: str,
+    prompt: str,
+    request_id: str,
+    *,
+    expected_workspace: Path | None = None,
+) -> None:
+    from agent_coder.telegram.codex_monitor import Monitor, answer
+    from agent_coder.workspace_lock import WorkspaceBusy
+
+    monitor = None
+    publisher = None
+    status = "Ошибка запуска"
+    text = ""
+    try:
+        session = await codex_runtime.manager().get_session(
+            codex_runtime.owner(chat_id), sid
+        )
+        if expected_workspace is not None and session.workspace != expected_workspace:
+            status = "Выбери сессию для текущего проекта в /sessions"
+            return
+        if session.status.value != "ready":
+            status = "Проверь сессию в /sessions"
+            return
+        workspace = session.workspace
+        monitor = Monitor(bot, chat_id, workspace.name, sid)
+        publisher = asyncio.create_task(monitor.publish())
+        text, status = await codex_runtime.execute(
+            chat_id, prompt, request_id, monitor, session_id=sid
+        )
+    except WorkspaceBusy:
+        status = "Рабочая копия занята"
+    except asyncio.CancelledError:
+        status = "Остановка запрошена"
+        raise
+    except Exception:
+        logger.warning("Codex task failed")
+    finally:
+        if monitor and publisher:
+            monitor.finish(status)
+            with suppress(Exception):
+                await asyncio.wait_for(publisher, 30)
+        else:
+            await bot.send_message(chat_id, status)
+    if text:
+        await answer(bot, chat_id, text)
+
+
+@router.callback_query(F.data.startswith("cxstop:"))
+async def cb_codex_stop(query: CallbackQuery) -> None:
+    message = query.message
+    if (
+        not isinstance(message, Message)
+        or message.chat.type != "private"
+        or query.from_user.id != message.chat.id
+    ):
+        await query.answer("Недоступно")
+        return
+    chat = message.chat.id
+    target = (query.data or "").split(":")[-1]
+    if target not in [t for (c, _), t in codex_runtime._active.items() if c == chat]:
+        await query.answer("Задача уже завершена")
+        return
+    await query.answer("Остановка запрошена")
+    await codex_runtime.manager().cancel(codex_runtime.owner(chat), target)
 
 
 # Лимит размера файла-промта (байт). Telegram Bot API и сам отдаёт файлы
@@ -323,6 +432,9 @@ async def handle_task_document(message: Message, bot: Bot) -> None:
     промты удобнее отправлять документом. Подпись к файлу (caption), если
     есть, добавляется перед содержимым как инструкция.
     """
+    if executor_state.get_executor(message.chat.id) == "codex":
+        await message.answer("Codex пока принимает только текст.")
+        return
     doc = message.document
     if doc is None:
         return
@@ -421,6 +533,9 @@ async def _start_task(
 ) -> None:
     """Общая точка запуска задачи (из текста или из файла-промта)."""
     chat_id = message.chat.id
+    if executor_state.get_executor(chat_id) != "agent":
+        await message.answer("Эта задача требует Agent Coder.")
+        return
     session = _get_active_session(chat_id)
     if session is None:
         await message.answer(
@@ -480,6 +595,9 @@ async def _run_task(
     client: LLMClient | None = None
     runner: _TaskRunner | None = None
     try:
+        if executor_state.get_executor(chat_id) != "agent":
+            await bot.send_message(chat_id, "Эта задача требует Agent Coder.")
+            return
         status_msg = await bot.send_message(chat_id, "⏺ Начинаю...")
         runner = _TaskRunner(bot, chat_id, status_msg.message_id)
 
@@ -489,6 +607,8 @@ async def _run_task(
         if reasoning_override is not None:
             session.set_reasoning(reasoning_override, user_selected=False)
 
+        if executor_state.codex_enabled():
+            session.model_manual = True
         loop = AgentLoop(
             client=client,
             registry=registry if registry is not None else build_registry(),
@@ -581,7 +701,10 @@ async def _run_task(
                 return
 
             # Лимит достигнут, но автопродолжений ещё есть
-            if auto_continue < config.MAX_AUTO_CONTINUE:
+            if (
+                not executor_state.codex_enabled()
+                and auto_continue < config.MAX_AUTO_CONTINUE
+            ):
                 auto_continue += 1
                 session.task_state["auto_continue"] = auto_continue
                 session.save()
@@ -636,3 +759,24 @@ async def _run_task(
             except Exception as e:
                 logger.warning("client.close() failed: %s", e)
         _running.pop(chat_id, None)
+
+
+@router.callback_query(F.data.startswith("cxapprove:"))
+async def cb_native_approval(query: CallbackQuery) -> None:
+    from agent_coder.telegram.codex_approval import resolve
+
+    msg = query.message
+    if (
+        not isinstance(msg, Message)
+        or msg.chat.type != "private"
+        or query.from_user.id != msg.chat.id
+    ):
+        await query.answer("Недоступно")
+        return
+    if (query.data or "").count(":") == 2 and resolve(
+        msg.chat.id, msg.message_id, query.data or ""
+    ):
+        await query.answer("Решение принято")
+        await msg.edit_reply_markup(reply_markup=None)
+    else:
+        await query.answer("Запрос недоступен или истёк")

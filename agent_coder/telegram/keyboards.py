@@ -9,6 +9,40 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from agent_coder.agent.session import Session
 
 
+def home_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[_home_row()])
+
+
+def _home_row() -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton(text="🏠 Главная", callback_data="ui:home")]
+
+
+def dashboard_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📂 Проекты", callback_data="ui:projects"),
+                InlineKeyboardButton(text="💬 Сессии", callback_data="ui:sessions"),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⚡ Исполнители", callback_data="ui:executors"
+                ),
+                InlineKeyboardButton(text="📋 Задачи", callback_data="ui:tasks"),
+            ],
+            [
+                InlineKeyboardButton(text="📊 Ресурсы", callback_data="ui:stats"),
+                InlineKeyboardButton(text="🔀 Git", callback_data="ui:git"),
+            ],
+            [
+                InlineKeyboardButton(text="⚙️ Настройки", callback_data="ui:settings"),
+                InlineKeyboardButton(text="❓ Помощь", callback_data="ui:help"),
+            ],
+            [InlineKeyboardButton(text="🔄 Обновить", callback_data="ui:home")],
+        ]
+    )
+
+
 def projects_keyboard(projects: list[Path]) -> InlineKeyboardMarkup:
     # callback_data ограничен 64 байтами, поэтому передаём индекс проекта
     # в детерминированно отсортированном списке _list_projects(), а не путь.
@@ -29,6 +63,7 @@ def projects_keyboard(projects: list[Path]) -> InlineKeyboardMarkup:
         ]
     )
     rows.append([InlineKeyboardButton(text="📚 Все сессии", callback_data="sessions")])
+    rows.append(_home_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -93,7 +128,9 @@ def sessions_keyboard(sessions: list[Session], page: int = 0) -> InlineKeyboardM
                 )
             )
         rows.append(nav)
-    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back")])
+    rows.append(
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back"), *_home_row()]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -382,6 +419,7 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🗑 Удалить", callback_data=f"del:{sid}"),
         ]
     )
+    rows.append(_home_row())
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -497,3 +535,28 @@ def migrate_report_keyboard(name: str) -> InlineKeyboardMarkup:
             ]
         ]
     )
+
+
+def executors_keyboard(
+    executor: str = "agent", *, codex_available: bool = True
+) -> InlineKeyboardMarkup:
+    """Manual executor selection only; model selection lives in settings."""
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=("✅ " if executor == "agent" else "") + "Agent Coder",
+                callback_data="ui:agent",
+            )
+        ]
+    ]
+    if codex_available:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=("✅ " if executor == "codex" else "") + "OpenAI Codex",
+                    callback_data="ui:codex",
+                )
+            ]
+        )
+    rows.append(_home_row())
+    return InlineKeyboardMarkup(inline_keyboard=rows)

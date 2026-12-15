@@ -106,6 +106,7 @@ def test_validate_ignores_legacy_summary_model_override():
     """Список суммаризаторов задаётся каталогом, не глобальным override."""
 
     class _Broken(Config):
+        ROUTERAI_API_KEY = "test-key-for-validation"
         SUMMARY_MODEL = "нет/такой-модели-12345"
 
     assert _Broken.validate() is True
