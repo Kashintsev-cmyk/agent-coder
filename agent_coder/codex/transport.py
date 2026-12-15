@@ -24,7 +24,14 @@ class CodexError(Exception):
 
 
 class Transport:
-    def __init__(self, workspace: Path, binary: Path, home: Path | None = None):
+    def __init__(
+        self,
+        workspace: Path,
+        binary: Path,
+        home: Path | None = None,
+        write: bool = False,
+    ):
+        self.write = write
         self.home = home
         self.cwd = workspace.resolve(strict=True)
         self.binary = binary.resolve(strict=True)
@@ -54,6 +61,15 @@ class Transport:
         }
         try:
             args = []
+            if self.write:
+                for option in (
+                    'sandbox_mode="workspace-write"',
+                    "sandbox_workspace_write.exclude_slash_tmp=true",
+                    "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                    "sandbox_workspace_write.network_access=false",
+                    "sandbox_workspace_write.writable_roots=[]",
+                ):
+                    args.extend(["-c", option])
             if self.home:
                 if self.home.resolve(strict=True) != self.home:
                     raise CodexError("Profile home changed")

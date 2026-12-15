@@ -13,12 +13,31 @@ def policy(cwd: Path) -> Message:
     }
 
 
-def check_thread(result: Message, cwd: Path) -> str:
+def sandbox_policy(write: bool) -> Message:
+    if write:
+        return {
+            "type": "workspaceWrite",
+            "networkAccess": False,
+            "excludeSlashTmp": True,
+            "excludeTmpdirEnvVar": True,
+            "writableRoots": [],
+        }
+    return {"type": "readOnly", "networkAccess": False}
+
+
+def check_thread(result: Message, cwd: Path, write: bool = False) -> str:
     sandbox = result.get("sandbox") or {}
     if (
         any(result.get(k) != v for k, v in policy(cwd).items())
         or result.get("modelProvider") != "openai"
-        or sandbox.get("type") != "readOnly"
+        or sandbox.get("type") != sandbox_policy(write)["type"]
+        or (
+            write
+            and (
+                sandbox != sandbox_policy(True)
+                or result.get("runtimeWorkspaceRoots", [str(cwd)]) != [str(cwd)]
+            )
+        )
         or sandbox.get("networkAccess", False) is not False
     ):
         raise CodexError("Unexpected provider, workspace or permissions")

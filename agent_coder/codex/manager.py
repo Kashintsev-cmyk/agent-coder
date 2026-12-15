@@ -70,6 +70,7 @@ class CodexSessionManager:
         *,
         profiles: dict[str, Path] | None = None,
         profile: str = "default",
+        writable: set[Path] | None = None,
         max_concurrent_tasks: int = 2,
         task_timeout: float = 3600,
     ):
@@ -86,6 +87,8 @@ class CodexSessionManager:
         self._timeout = task_timeout
         self._binary = binary.resolve(strict=True)
         self._allowed = {p.resolve(strict=True) for p in allowed_workspaces}
+        self.writable = frozenset((writable or set()) & self._allowed)
+        self._write_sessions: set[str] = set()
         self._store = SessionStore(state_dir.resolve() / "state.sqlite3")
         self._instance = uuid4().hex
         self._fd: int | None = None
@@ -173,6 +176,25 @@ class CodexSessionManager:
         await self.get_session(owner, task.session_id)
         return task
 
+    def writing(self, sid: str) -> bool:
+        return sid in self._write_sessions
+
+    async def set_write(self, owner: OwnerRef, sid: str, enabled: bool) -> None:
+        async with self._gate:
+            session = await self.get_session(owner, sid)
+            self._verify(session)
+            if any(h.session_id == sid for h in self._active.values()):
+                raise Conflict("Task active")
+            if not enabled:
+                self._write_sessions.discard(sid)
+                return
+            if (
+                session.workspace not in self.writable
+                or session.status != SessionStatus.READY
+            ):
+                raise Conflict("Write unavailable")
+            self._write_sessions.add(sid)
+
     def select_profile(self, name: str) -> None:
         if (
             self._gate.locked()
@@ -180,6 +202,7 @@ class CodexSessionManager:
             or name not in (list(self.profiles) or ["default"])
         ):
             raise Conflict("Profile unavailable")
+        self._write_sessions.clear()
         self.profile = name
         self.model = None
 
@@ -330,6 +353,7 @@ class CodexSessionManager:
                 binding=self._store.path.parent / f"{session.profile_id}.pin"
                 if home
                 else None,
+                write=self.writing(session.id),
                 lease=lease,
                 on_thread_ready=thread_ready,
                 on_turn_started=turn_started,

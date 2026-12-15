@@ -9,7 +9,7 @@ from typing import Self
 
 from agent_coder.workspace_lock import WorkspaceLease
 
-from .protocol import check_thread, identifier, policy, refuse
+from .protocol import check_thread, identifier, policy, refuse, sandbox_policy
 from .transport import CodexError, Message, Transport
 
 
@@ -22,6 +22,7 @@ class CodexClient:
         home: Path | None = None,
         binding: Path | None = None,
         model: str | None = None,
+        write: bool = False,
         lease: WorkspaceLease | None = None,
         on_process_started: Callable[[int], Awaitable[None]] | None = None,
         on_thread_ready: Callable[[str], Awaitable[None]] | None = None,
@@ -32,7 +33,7 @@ class CodexClient:
         self._on_thread = on_thread_ready
         self._on_turn = on_turn_started
         self.terminal_status: str | None = None
-        self._io = Transport(workspace, binary, home)
+        self._io = Transport(workspace, binary, home, write)
         self._binding = binding
         self._model = model
         self._reader: asyncio.Task[None] | None = None
@@ -150,7 +151,9 @@ class CodexClient:
             raise CodexError("Open a new client for each turn")
         self._used = True
         options = policy(self._io.cwd)
-        params = dict(options, sandbox="read-only")
+        params = dict(
+            options, sandbox="workspace-write" if self._io.write else "read-only"
+        )
         if self._model:
             params["model"] = self._model
         if resume is not None:
@@ -160,7 +163,7 @@ class CodexClient:
         )
         if self._model and result.get("model") != self._model:
             raise CodexError("Unexpected model")
-        self.thread_id = check_thread(result, self._io.cwd)
+        self.thread_id = check_thread(result, self._io.cwd, self._io.write)
         if resume is not None and resume != self.thread_id:
             raise CodexError("Thread mismatch")
         if self._on_thread:
@@ -170,7 +173,7 @@ class CodexClient:
             {
                 **options,
                 "threadId": self.thread_id,
-                "sandboxPolicy": {"type": "readOnly", "networkAccess": False},
+                "sandboxPolicy": sandbox_policy(self._io.write),
                 "input": [{"type": "text", "text": text}],
             },
         )

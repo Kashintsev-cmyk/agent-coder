@@ -70,6 +70,19 @@ async def startup(workspaces: list[Path]) -> None:
                 for root in config.TELEGRAM_PROJECTS_DIRS
             )
         ],
+        writable={
+            Path(p)
+            for p in os.environ.get("TELEGRAM_CODEX_WRITE_WORKSPACES", "").split(
+                os.pathsep
+            )
+            if p
+            and Path(p).is_absolute()
+            and not any(
+                h.is_relative_to(Path(p)) or Path(p).is_relative_to(h)
+                for h in profiles.values()
+            )
+            and not config.SESSIONS_DIR.resolve().is_relative_to(Path(p))
+        },
         profiles=profiles,
         profile=profile,
         max_concurrent_tasks=2,

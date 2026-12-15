@@ -140,6 +140,13 @@ async def screen(chat: int, action: str):
             add("→", f"{name}:{page + 1}")
     elif sid:
         s = await mgr.get_session(owner, sid)
+        if name in {"write", "readonly"} and arg == sid and not rt.busy(chat):
+            await mgr.set_write(owner, sid, name == "write")
+        if mgr.writing(sid):
+            text = text.replace("Read-only", "WORKSPACE-WRITE", 1)
+            add("Вернуть Read-only", "readonly:" + sid)
+        elif s.workspace in mgr.writable:
+            add("Разрешить запись в проект", "write:" + sid)
         text += (
             f"\n{escape(s.workspace.name)} · <code>{sid[:10]}</code> · {s.status.value}"
         )
