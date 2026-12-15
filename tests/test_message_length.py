@@ -43,10 +43,10 @@ def _make_message(text: str, chat_id: int = 42):
 
 
 @pytest.fixture
-def _stub_session(monkeypatch):
+def _stub_session(monkeypatch, tmp_path):
     """Подсунуть активную сессию без диска/state-файла."""
     session = Session.new(
-        workspace="/tmp/proj",
+        workspace=str(tmp_path),
         model="test/model",
     )
     monkeypatch.setattr(_task, "_get_active_session", lambda chat_id: session)

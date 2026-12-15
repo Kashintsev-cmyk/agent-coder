@@ -14,7 +14,7 @@ STATE_PATH = config.SESSIONS_DIR / "telegram_executors.json"
 
 
 def codex_enabled() -> bool:
-    return os.environ.get("TELEGRAM_CODEX_ENABLED", "0") == "1"
+    return os.getenv("TELEGRAM_CODEX_ENABLED", "0") == "1"
 
 
 def _load() -> dict[str, dict[str, str]]:

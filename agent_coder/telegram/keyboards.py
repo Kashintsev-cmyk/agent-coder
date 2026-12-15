@@ -125,8 +125,9 @@ def sessions_keyboard(sessions: list[Session], page: int = 0) -> InlineKeyboardM
                 )
             )
         rows.append(nav)
-    rows.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back")])
-    rows.append(_home_row())
+    rows.append(
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back"), *_home_row()]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

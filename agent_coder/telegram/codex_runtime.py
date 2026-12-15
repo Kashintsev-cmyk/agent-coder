@@ -50,13 +50,13 @@ async def startup(workspaces: list[Path], bot=None) -> None:
     if _manager is not None:
         raise RuntimeError("Codex already initialized")
 
-    binary = os.environ.get("TELEGRAM_CODEX_BINARY") or shutil.which("codex")
+    binary = os.getenv("TELEGRAM_CODEX_BINARY") or shutil.which("codex")
     if not binary:
         raise RuntimeError("Codex binary not found")
 
     from agent_coder.codex.profiles import homes
 
-    profiles = homes(os.environ.get("TELEGRAM_CODEX_PROFILES", "{}"))
+    profiles = homes(os.getenv("TELEGRAM_CODEX_PROFILES", "{}"))
     chat = config.TELEGRAM_USER_ID
     profile = executor_state.pref(chat, "profile", "default")
     from agent_coder.telegram.codex_approval import ask
@@ -75,9 +75,7 @@ async def startup(workspaces: list[Path], bot=None) -> None:
         approve=(lambda s, t, op: ask(bot, s, t, op)) if bot else None,
         writable={
             Path(p)
-            for p in os.environ.get("TELEGRAM_CODEX_WRITE_WORKSPACES", "").split(
-                os.pathsep
-            )
+            for p in os.getenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "").split(os.pathsep)
             if p
             and Path(p).is_absolute()
             and not any(
