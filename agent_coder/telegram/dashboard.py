@@ -26,3 +26,22 @@ def render_dashboard(session: Session | None, *, running: bool) -> str:
         f"📡 Статус: <b>{status}</b>\n\n"
         "Выбери проект или отправь задачу в активную сессию."
     )
+
+
+def render_executors(session: Session | None) -> str:
+    """Show executor availability and the actual selected model."""
+    model = escape(session.model[:120]) if session else "GPT-6.2 (по умолчанию)"
+    return (
+        "⚡ <b>ИСПОЛНИТЕЛИ</b>\n\n"
+        "🟢 <b>Agent Coder</b>\n"
+        "RouterAI · AgentLoop\n"
+        f"🤖 Модель: {model}\n"
+        "🎛 Выбор модели: ручной\n"
+        "Статус: активен\n\n"
+        "⚪ <b>OpenAI Codex</b>\n"
+        "ChatGPT · App Server\n"
+        "👤 Профиль: Default\n"
+        "🔒 Режим: Read-only\n"
+        "Статус: подключается\n\n"
+        "Настройки исполнителей независимы."
+    )

@@ -27,7 +27,7 @@ from agent_coder.llm.types import format_cost
 from agent_coder.telegram import keyboards
 from agent_coder.telegram import state as tg_state
 from agent_coder.telegram.commands_registry import render_help_text
-from agent_coder.telegram.dashboard import render_dashboard
+from agent_coder.telegram.dashboard import render_dashboard, render_executors
 from agent_coder.telegram.renderer import html_escape
 
 from .project_utils import (
@@ -110,8 +110,28 @@ async def cb_dashboard(query: CallbackQuery) -> None:
         await cmd_help(message)
         return
     if action == "executors":
+        session = _get_active_session(message.chat.id)
+        if session is not None and session.chat_id != message.chat.id:
+            session = None
+        await query.answer()
+        await message.answer(
+            render_executors(session),
+            reply_markup=keyboards.executors_keyboard(),
+            parse_mode="HTML",
+        )
+        return
+    if action == "model":
+        session = _get_active_session(message.chat.id)
+        if session is None or session.chat_id != message.chat.id:
+            await query.answer("Сначала выбери свою сессию", show_alert=True)
+            return
+        await query.answer()
+        await message.answer("🧠 Для ручного выбора модели отправь /model")
+        return
+    if action == "codex":
         await query.answer(
-            "Agent Coder активен. Codex ещё не подключён.", show_alert=True
+            "Codex: подключение маршрутизации ещё не завершено.",
+            show_alert=True,
         )
         return
     if action in {"current", "stats"}:

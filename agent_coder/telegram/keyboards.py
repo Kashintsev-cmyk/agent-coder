@@ -520,3 +520,29 @@ def migrate_report_keyboard(name: str) -> InlineKeyboardMarkup:
             ]
         ]
     )
+
+
+def executors_keyboard() -> InlineKeyboardMarkup:
+    """Executor controls without premature Codex activation."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🧠 Сменить модель",
+                    callback_data="ui:model",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="⚡ Codex",
+                    callback_data="ui:codex",
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🏠 Главная",
+                    callback_data="ui:home",
+                ),
+            ],
+        ]
+    )

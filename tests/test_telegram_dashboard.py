@@ -33,3 +33,32 @@ def test_dashboard_callbacks():
         "ui:home",
     }
     assert all(c is not None and len(c.encode()) <= 64 for c in callbacks)
+
+
+def test_executors_default_model():
+    from agent_coder.telegram.dashboard import render_executors
+
+    text = render_executors(None)
+    assert "GPT-6.2" in text
+    assert "ручной" in text
+    assert "Read-only" in text
+
+
+def test_executors_selected_model():
+    from agent_coder.telegram.dashboard import render_executors
+
+    session = SimpleNamespace(model="<custom-model>")
+    text = render_executors(session)
+    assert "&lt;custom-model&gt;" in text
+    assert "GPT-6.2" not in text
+
+
+def test_executors_keyboard():
+    from agent_coder.telegram.keyboards import executors_keyboard
+
+    callbacks = {
+        button.callback_data
+        for row in executors_keyboard().inline_keyboard
+        for button in row
+    }
+    assert callbacks == {"ui:model", "ui:codex", "ui:home"}
