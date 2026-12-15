@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from agent_coder.workspace_lock import WorkspaceLease, acquire, workspace_root
 
+from .changes import inspect_git
 from .client import CodexClient
 from .errors import Conflict
 from .models import (
@@ -90,6 +91,7 @@ class CodexSessionManager:
         self._allowed = {p.resolve(strict=True) for p in allowed_workspaces}
         self._approve = approve
         self.writable = frozenset((writable or set()) & self._allowed)
+        self._before: dict[str, str] = {}
         self._write_sessions: set[str] = set()
         self._store = SessionStore(state_dir.resolve() / "state.sqlite3")
         self._instance = uuid4().hex
@@ -177,6 +179,23 @@ class CodexSessionManager:
         task = await self._store.get_task(owner, task_id)
         await self.get_session(owner, task.session_id)
         return task
+
+    async def changes(self, owner: OwnerRef, sid: str, *, diff: bool = False) -> str:
+        session = await self.get_session(owner, sid)
+        self._verify(session)
+        lease = await acquire(session.workspace)
+        try:
+            self._verify(session)
+            now = await inspect_git(session.workspace, lease, diff=diff)
+            if diff:
+                return (
+                    "Git diff HEAD · все отслеживаемые изменения, кроме фильтра секретов\n"
+                    + now
+                )
+            before = self._before.get(session.last_task_id or "", "снимок недоступен")
+            return f"До последней задачи\n{before}\nСейчас · git status --short (авторство не установлено)\n{now}"
+        finally:
+            lease.release()
 
     def writing(self, sid: str) -> bool:
         return sid in self._write_sessions
@@ -346,6 +365,10 @@ class CodexSessionManager:
         async def execute() -> None:
             nonlocal client
             self._verify(session)
+            if self.writing(session.id):
+                if len(self._before) >= 10:
+                    self._before.pop(next(iter(self._before)))
+                self._before[task.id] = await inspect_git(session.workspace, lease)
             home = self.profiles.get(session.profile_id)
 
             async def approve(operation: str) -> bool:

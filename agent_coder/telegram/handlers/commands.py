@@ -139,6 +139,9 @@ async def cb_dashboard(query: CallbackQuery) -> None:
                 action == "codex" or executor_state.get_executor(chat) == "codex"
             ):
                 try:
+                    if action.startswith(("git:", "diff:")):
+                        await codex_menu.export_git(message, action)
+                        action = "home"
                     if action == "codex" and codex_runtime.available():
                         executor_state.set_executor(chat, "codex")
                     await codex_menu.show(

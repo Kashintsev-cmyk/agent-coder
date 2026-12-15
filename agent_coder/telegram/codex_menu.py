@@ -142,6 +142,8 @@ async def screen(chat: int, action: str):
         s = await mgr.get_session(owner, sid)
         if name in {"write", "readonly"} and arg == sid and not rt.busy(chat):
             await mgr.set_write(owner, sid, name == "write")
+        add("Git status · файлы", "git:" + sid)
+        add("Git diff", "diff:" + sid)
         if mgr.writing(sid):
             text = text.replace("Read-only", "WORKSPACE-WRITE", 1)
             add("Вернуть Read-only", "readonly:" + sid)
@@ -166,3 +168,29 @@ async def screen(chat: int, action: str):
     add("Обновить", "home")
     add("Перейти в Agent Coder", "agent")
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def export_git(message, action: str) -> None:
+    from aiogram.types import BufferedInputFile
+
+    from agent_coder.telegram.codex_monitor import deliver, redact
+
+    chat = message.chat.id
+    kind, sid = action.split(":", 1)
+    if state.get_codex_session(chat) != sid:
+        raise ValueError
+    content = redact(
+        await rt.manager().changes(rt.owner(chat), sid, diff=kind == "diff")
+    )
+    if len(content) > 3000:
+        await deliver(
+            message.answer_document,
+            BufferedInputFile(
+                content.encode(),
+                filename="changes.diff" if kind == "diff" else "status.txt",
+            ),
+        )
+    else:
+        await deliver(
+            message.answer, content, parse_mode=None, disable_web_page_preview=True
+        )
