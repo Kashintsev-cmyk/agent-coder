@@ -19,6 +19,7 @@ from aiogram import Bot, F, Router
 
 from agent_coder.agent.session import Session
 from agent_coder.config import config
+from agent_coder.telegram import executor_state
 from agent_coder.telegram import state as tg_state
 
 logger = logging.getLogger(__name__)
@@ -107,7 +108,15 @@ def _session_summary(s: Session) -> str:
 
 
 def _get_active_session(chat_id: int) -> Session | None:
+    if executor_state.get_executor(chat_id) != "agent":
+        return None
     sid = tg_state.get_active_session(chat_id)
     if not sid:
         return None
-    return Session.load(sid)
+    session = Session.load(sid)
+    if session is not None and (
+        session.chat_id != chat_id
+        or not executor_state.matches_project(chat_id, session.workspace)
+    ):
+        return None
+    return session

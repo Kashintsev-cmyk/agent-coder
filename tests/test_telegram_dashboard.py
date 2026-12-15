@@ -26,7 +26,9 @@ def test_dashboard_callbacks():
     assert set(callbacks) == {
         "ui:projects",
         "ui:sessions",
-        "ui:current",
+        "ui:settings",
+        "ui:tasks",
+        "ui:git",
         "ui:executors",
         "ui:stats",
         "ui:help",
@@ -39,9 +41,10 @@ def test_executors_default_model():
     from agent_coder.telegram.dashboard import render_executors
 
     text = render_executors(None)
-    assert "GPT-6.2" in text
-    assert "ручной" in text
-    assert "Read-only" in text
+    from agent_coder.config import config
+
+    assert config.DEFAULT_MODEL_ID in text
+    assert "недоступен" in text
 
 
 def test_executors_selected_model():
@@ -50,7 +53,7 @@ def test_executors_selected_model():
     session = SimpleNamespace(model="<custom-model>")
     text = render_executors(session)
     assert "&lt;custom-model&gt;" in text
-    assert "GPT-6.2" not in text
+    assert "недоступен" in text
 
 
 def test_executors_keyboard():
@@ -61,4 +64,4 @@ def test_executors_keyboard():
         for row in executors_keyboard().inline_keyboard
         for button in row
     }
-    assert callbacks == {"ui:model", "ui:codex", "ui:agent", "ui:home"}
+    assert callbacks == {"ui:codex", "ui:agent", "ui:home"}

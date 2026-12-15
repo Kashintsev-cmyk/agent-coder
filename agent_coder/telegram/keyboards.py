@@ -18,7 +18,6 @@ def _home_row() -> list[InlineKeyboardButton]:
 
 
 def dashboard_keyboard() -> InlineKeyboardMarkup:
-    """Entry points backed by existing handlers."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -26,13 +25,17 @@ def dashboard_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="💬 Сессии", callback_data="ui:sessions"),
             ],
             [
-                InlineKeyboardButton(text="📍 Контекст", callback_data="ui:current"),
                 InlineKeyboardButton(
                     text="⚡ Исполнители", callback_data="ui:executors"
                 ),
+                InlineKeyboardButton(text="📋 Задачи", callback_data="ui:tasks"),
             ],
             [
                 InlineKeyboardButton(text="📊 Ресурсы", callback_data="ui:stats"),
+                InlineKeyboardButton(text="🔀 Git", callback_data="ui:git"),
+            ],
+            [
+                InlineKeyboardButton(text="⚙️ Настройки", callback_data="ui:settings"),
                 InlineKeyboardButton(text="❓ Помощь", callback_data="ui:help"),
             ],
             [InlineKeyboardButton(text="🔄 Обновить", callback_data="ui:home")],
@@ -534,28 +537,26 @@ def migrate_report_keyboard(name: str) -> InlineKeyboardMarkup:
     )
 
 
-def executors_keyboard() -> InlineKeyboardMarkup:
-    """Executor controls without premature Codex activation."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="🧠 Сменить модель",
-                    callback_data="ui:model",
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    text="⚡ Codex",
-                    callback_data="ui:codex",
-                ),
-                InlineKeyboardButton(text="Agent Coder", callback_data="ui:agent"),
-            ],
-            [
-                InlineKeyboardButton(
-                    text="🏠 Главная",
-                    callback_data="ui:home",
-                ),
-            ],
+def executors_keyboard(
+    executor: str = "agent", *, codex_available: bool = True
+) -> InlineKeyboardMarkup:
+    """Manual executor selection only; model selection lives in settings."""
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=("✅ " if executor == "agent" else "") + "Agent Coder",
+                callback_data="ui:agent",
+            )
         ]
-    )
+    ]
+    if codex_available:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=("✅ " if executor == "codex" else "") + "OpenAI Codex",
+                    callback_data="ui:codex",
+                )
+            ]
+        )
+    rows.append(_home_row())
+    return InlineKeyboardMarkup(inline_keyboard=rows)

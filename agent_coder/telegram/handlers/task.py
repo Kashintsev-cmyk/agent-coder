@@ -275,7 +275,14 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
         return
 
     chat_id = query.message.chat.id
-    if session.chat_id != chat_id or executor_state.get_executor(chat_id) != "agent":
+    if (
+        session.chat_id != chat_id
+        or executor_state.get_executor(chat_id) != "agent"
+        or (
+            executor_state.get_project(chat_id) is not None
+            and not executor_state.matches_project(chat_id, session.workspace)
+        )
+    ):
         await query.answer("Недоступная сессия или исполнитель", show_alert=True)
         return
     if _running.get(chat_id) and not _running[chat_id].done():
@@ -313,7 +320,14 @@ async def handle_task(message: Message, bot: Bot) -> None:
             return
         if message.text and message.text.strip():
             job = asyncio.create_task(
-                _run_codex(bot, chat_id, sid, message.text, str(message.message_id))
+                _run_codex(
+                    bot,
+                    chat_id,
+                    sid,
+                    message.text,
+                    str(message.message_id),
+                    expected_workspace=executor_state.get_project(chat_id),
+                )
             )
             codex_runtime.jobs.add(job)
             job.add_done_callback(codex_runtime.jobs.discard)
@@ -322,7 +336,13 @@ async def handle_task(message: Message, bot: Bot) -> None:
 
 
 async def _run_codex(
-    bot: Bot, chat_id: int, sid: str, prompt: str, request_id: str
+    bot: Bot,
+    chat_id: int,
+    sid: str,
+    prompt: str,
+    request_id: str,
+    *,
+    expected_workspace: Path | None = None,
 ) -> None:
     from agent_coder.telegram.codex_monitor import Monitor, answer
     from agent_coder.workspace_lock import WorkspaceBusy
@@ -335,6 +355,9 @@ async def _run_codex(
         session = await codex_runtime.manager().get_session(
             codex_runtime.owner(chat_id), sid
         )
+        if expected_workspace is not None and session.workspace != expected_workspace:
+            status = "Выбери сессию для текущего проекта в /sessions"
+            return
         if session.status.value != "ready":
             status = "Проверь сессию в /sessions"
             return

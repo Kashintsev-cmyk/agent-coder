@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Literal
 
 from agent_coder.config import config
@@ -81,3 +82,18 @@ def update(chat: int, **values: str) -> None:
     data = _load()
     data.setdefault(str(chat), {}).update(values)
     _save(data)
+
+
+def get_project(chat_id: int) -> Path | None:
+    """Shared project selection, independent of the executor and its history."""
+    value = pref(chat_id, "project")
+    return Path(value) if value else None
+
+
+def set_project(chat_id: int, workspace: Path) -> None:
+    update(chat_id, project=str(workspace.resolve(strict=True)))
+
+
+def matches_project(chat_id: int, workspace: str | Path) -> bool:
+    selected = get_project(chat_id)
+    return selected is None or Path(workspace).resolve() == selected

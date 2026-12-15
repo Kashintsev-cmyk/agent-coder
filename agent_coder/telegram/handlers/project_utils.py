@@ -16,7 +16,7 @@ from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.scaffold import scaffold_project
 from agent_coder.standard import bots_dir
-from agent_coder.telegram import executor_state, keyboards
+from agent_coder.telegram import codex_menu, executor_state, keyboards
 from agent_coder.telegram import state as tg_state
 
 logger = logging.getLogger(__name__)
@@ -100,6 +100,37 @@ async def _create_session(
         )
         return
 
+    if executor_state.get_executor(chat_id) != "agent":
+        await message.answer("Сначала выбери Agent Coder.")
+        return
+    if not _workspace_allowed(workspace)[0]:
+        await message.answer("Директория вне разрешённых проектов.")
+        return
+    session = _new_agent_session(chat_id, workspace, title=title)
+    if chat_id == config.TELEGRAM_USER_ID and message.chat.type == "private":
+        from agent_coder.telegram import control_menu
+
+        async with codex_menu.lock:
+            await codex_menu.show(message, *await control_menu.screen(chat_id, "home"))
+        return
+
+    send = message.edit_text if edit else message.answer
+    await send(
+        f"✅ Сессия создана: <b>{session.title}</b>\n"
+        f"   <code>{session.id}</code> · модель: {session.model}\n\n"
+        f"Отправь задачу текстом.",
+        reply_markup=keyboards.session_menu_keyboard(session),
+        parse_mode="HTML",
+    )
+
+
+def _new_agent_session(
+    chat_id: int, workspace: Path, *, title: str | None = None
+) -> Session:
+    """Create and select an Agent Coder session without sending a message."""
+    workspace = workspace.resolve(strict=True)
+    if not workspace.is_dir() or not _workspace_allowed(workspace)[0]:
+        raise ValueError("Workspace not allowed")
     # По умолчанию используем DEFAULT_MODEL_ID.
     # Рекомендация действует только при включённом роутере.
     initial_model = config.DEFAULT_MODEL_ID
@@ -114,12 +145,5 @@ async def _create_session(
     session.title = title or f"Новая сессия в {workspace.name}"
     session.save()
     tg_state.set_active_session(chat_id, session.id)
-
-    send = message.edit_text if edit else message.answer
-    await send(
-        f"✅ Сессия создана: <b>{session.title}</b>\n"
-        f"   <code>{session.id}</code> · модель: {session.model}\n\n"
-        f"Отправь задачу текстом.",
-        reply_markup=keyboards.session_menu_keyboard(session),
-        parse_mode="HTML",
-    )
+    executor_state.set_project(chat_id, workspace)
+    return session

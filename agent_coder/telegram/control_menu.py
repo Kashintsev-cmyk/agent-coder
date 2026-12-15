@@ -1,0 +1,337 @@
+"""Common private-chat navigation; executor-specific actions stay in their adapters."""
+
+from __future__ import annotations
+
+from html import escape
+from pathlib import Path
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+from agent_coder.agent.session import Session, format_stats
+from agent_coder.telegram import codex_menu, keyboards
+from agent_coder.telegram import codex_runtime as rt
+from agent_coder.telegram import executor_state as state
+from agent_coder.telegram import state as tg_state
+from agent_coder.telegram.commands_registry import render_help_text
+from agent_coder.telegram.dashboard import render_dashboard, render_executors
+from agent_coder.telegram.handlers.project_utils import (
+    _new_agent_session,
+    _workspace_allowed,
+)
+from agent_coder.telegram.handlers.shared import (
+    _list_projects,
+    _running,
+)
+from agent_coder.telegram.renderer import html_escape
+
+PAGE_SIZE = 8
+
+
+def button(label: str, action: str) -> InlineKeyboardButton:
+    # Long/sensitive payloads are converted to short opaque capabilities by show().
+    return InlineKeyboardButton(text=label, callback_data="ui:" + action)
+
+
+def panel(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[*rows, [button("🏠 Главная", "home")]])
+
+
+def agent_running(chat: int) -> bool:
+    task = _running.get(chat)
+    return task is not None and not task.done()
+
+
+def agent_session(chat: int) -> Session | None:
+    sid = tg_state.get_active_session(chat)
+    session = Session.load(sid) if sid else None
+    return (
+        session
+        if session
+        and session.chat_id == chat
+        and state.matches_project(chat, session.workspace)
+        else None
+    )
+
+
+def projects() -> list[Path]:
+    # Preserve the manager's exact authorization, never widen it from the UI.
+    paths = _list_projects()
+    if rt.available():
+        paths += rt.manager().workspaces
+    return sorted(
+        {p.resolve() for p in paths if p.is_dir() and _workspace_allowed(p)[0]}
+    )
+
+
+def page_rows(items, page: int, name: str):
+    pages = max(1, (len(items) + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(max(0, page), pages - 1)
+    rows = [[item] for item in items[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]]
+    nav = []
+    if page:
+        nav.append(button("◀", f"{name}:{page - 1}"))
+    if page + 1 < pages:
+        nav.append(button("▶", f"{name}:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    return rows, f"{page + 1}/{pages}"
+
+
+async def context(chat: int):
+    """Restore a pre-upgrade selection from the chosen executor, once."""
+    agent = agent_session(chat)
+    codex = await codex_menu.active_session(chat) if rt.available() else None
+    project = state.get_project(chat)
+    if project is None:
+        current = codex if state.get_executor(chat) == "codex" else agent
+        if current and Path(current.workspace).is_dir():
+            state.set_project(chat, Path(current.workspace))
+            project = state.get_project(chat)
+            # A pointer retained for the other executor may refer to another project.
+            agent = agent_session(chat)
+            codex = await codex_menu.active_session(chat) if rt.available() else None
+    return project, agent, codex
+
+
+async def screen(chat: int, action: str):
+    rt.owner(chat)
+    project, agent, codex = await context(chat)
+    executor = state.get_executor(chat)
+    name, _, arg = action.partition(":")
+    if name in {"agent", "codex"}:
+        if name != executor:
+            if agent_running(chat) or rt.busy(chat):
+                raise ValueError("Task active")
+            if name == "codex" and not rt.available():
+                raise ValueError("Codex unavailable")
+            state.set_executor(chat, "codex" if name == "codex" else "agent")
+        return await screen(chat, "home")
+
+    if name == "project":
+        path = Path(arg).resolve(strict=True)
+        if path not in projects():
+            raise ValueError("Project no longer available")
+        if executor == "codex" and (
+            not rt.available() or path not in rt.manager().workspaces
+        ):
+            raise ValueError("Workspace not allowed for Codex")
+        if agent_running(chat):
+            raise ValueError("Agent task active")
+        state.set_project(chat, path)
+        return await screen(chat, "sessions")
+
+    if name == "new_session":
+        if not project or not project.is_dir() or not _workspace_allowed(project)[0]:
+            raise ValueError("Select a project first")
+        if agent_running(chat):
+            raise ValueError("Agent task active")
+        if executor == "codex":
+            manager = rt.manager()
+            if project not in manager.workspaces:
+                raise ValueError("Workspace not allowed")
+            session = await manager.create_session(rt.owner(chat), project)
+            state.set_codex_session(chat, session.id)
+        else:
+            _new_agent_session(chat, project)
+        return await screen(chat, "home")
+
+    if name == "open_agent":
+        if executor != "agent" or agent_running(chat):
+            raise ValueError("Agent unavailable")
+        local_session = Session.load(arg)
+        if (
+            local_session is None
+            or local_session.chat_id != chat
+            or not state.matches_project(chat, local_session.workspace)
+            or not Path(local_session.workspace).is_dir()
+            or not _workspace_allowed(Path(local_session.workspace))[0]
+        ):
+            raise ValueError("Session unavailable")
+        state.set_project(chat, Path(local_session.workspace))
+        tg_state.set_active_session(chat, local_session.id)
+        return await screen(chat, "home")
+
+    if name == "open_codex":
+        if executor != "codex":
+            raise ValueError("Codex not selected")
+        session = await rt.manager().get_session(rt.owner(chat), arg)
+        if (
+            not state.matches_project(chat, session.workspace)
+            or session.workspace not in rt.manager().workspaces
+            or not session.workspace.is_dir()
+        ):
+            raise ValueError("Session unavailable")
+        state.set_project(chat, session.workspace)
+        state.set_codex_session(chat, session.id)
+        return await screen(chat, "home")
+
+    if name == "home":
+        return render_dashboard(
+            agent if executor == "agent" else None,
+            project=project,
+            running=agent_running(chat) if executor == "agent" else rt.busy(chat),
+            executor=executor,
+            codex_session=codex.id[:10] if codex else None,
+            profile=state.pref(chat, "profile", "default"),
+            codex_model=state.pref(
+                chat, "model:" + state.pref(chat, "profile", "default"), "CLI"
+            ),
+            writing=bool(codex and rt.manager().writing(codex.id)),
+            codex_available=rt.available(),
+            status_detail=(
+                "Требуется проверка"
+                if executor == "codex"
+                and codex
+                and codex.status.value == "needs_review"
+                else ""
+            ),
+        ), keyboards.dashboard_keyboard()
+
+    if name == "executors":
+        return render_executors(
+            agent, executor=executor, codex_available=rt.available()
+        ), keyboards.executors_keyboard(executor, codex_available=rt.available())
+
+    if name == "projects":
+        paths = projects()
+        if executor == "codex":
+            paths = [
+                p for p in paths if rt.available() and p in rt.manager().workspaces
+            ]
+        rows, number = page_rows(
+            [
+                button(
+                    ("✅ " if p == project else "📁 ") + f"{p.parent.name}/{p.name}",
+                    "project:" + str(p),
+                )
+                for p in paths
+            ],
+            int(arg or 0),
+            "projects",
+        )
+        text = "📂 <b>Проекты</b> · " + number
+        if not paths:
+            text += "\nНет доступных каталогов."
+        if executor == "agent":
+            text += "\n\nСоздание: /new · клонирование: /clone"
+        return text, panel(rows)
+
+    if name == "sessions":
+        items = []
+        if executor == "agent":
+            for local_session in Session.list_all(chat_id=chat):
+                if not state.matches_project(chat, local_session.workspace):
+                    continue
+                items.append(
+                    button(
+                        ("✅ " if agent and agent.id == local_session.id else "💬 ")
+                        + (local_session.title or local_session.id)[:55],
+                        "open_agent:" + local_session.id,
+                    )
+                )
+        elif rt.available():
+            for session in await rt.manager().list_sessions(rt.owner(chat)):
+                if not state.matches_project(chat, session.workspace):
+                    continue
+                items.append(
+                    button(
+                        ("✅ " if codex and codex.id == session.id else "💬 ")
+                        + f"{session.workspace.name} · {session.id[:8]} · {session.status.value}",
+                        "open_codex:" + session.id,
+                    )
+                )
+        rows, number = page_rows(items, int(arg or 0), "sessions")
+        if (
+            project
+            and project.is_dir()
+            and _workspace_allowed(project)[0]
+            and (
+                executor == "agent"
+                or (rt.available() and project in rt.manager().workspaces)
+            )
+        ):
+            rows.insert(0, [button("＋ Новая сессия", "new_session")])
+        rows.append([button("📂 Выбрать проект", "projects")])
+        engine = "Codex" if executor == "codex" else "Agent Coder"
+        scope = escape(project.name) if project else "Все проекты"
+        return (
+            f"💬 <b>Сессии · {engine}</b> · {number}\n📂 {scope}"
+            + ("\nСессий пока нет." if not items else ""),
+            panel(rows),
+        )
+
+    if name == "help":
+        return (
+            "❓ <b>Справка</b>\n\nПроект → сессия → задача.\n"
+            "Исполнитель выбирается вручную. Истории независимы.\n"
+            "Codex: текстовые задачи, лимиты и подтверждения в Telegram.\n\n"
+            + render_help_text(),
+            panel([]),
+        )
+
+    if name == "tasks":
+        rows = []
+        text = "📋 <b>Задачи</b>"
+        if agent_running(chat):
+            text += "\nAgent Coder · выполняется"
+            rows.append([button("⏹ Остановить Agent Coder", "stop_agent")])
+        if rt.available():
+            for (owner, sid), tid in list(rt._active.items()):
+                if owner == chat:
+                    rows.append([button(f"⏹ Codex · {sid[:8]}", "stop:" + tid)])
+        if not rows:
+            text += "\n" + (
+                "Codex · запуск/завершение" if rt.busy(chat) else "Нет активных задач"
+            )
+        rows.append([button("🔄 Обновить", "tasks")])
+        return text, panel(rows)
+
+    if name == "stop_agent":
+        task = _running.get(chat)
+        if task and not task.done() and not task.cancelling():
+            task.cancel()
+        return await screen(chat, "tasks")
+    if name == "stop":
+        await rt.cancel(chat, arg)
+        return await screen(chat, "tasks")
+
+    if executor == "codex":
+        if not rt.available():
+            return "Codex недоступен. Переключи исполнитель вручную.", panel([])
+        return await codex_menu.screen(chat, action)
+    if name == "stats":
+        return (
+            "📊 <b>Ресурсы · Agent Coder</b>\n"
+            + (
+                f"<pre>{html_escape(format_stats(agent))}</pre>"
+                if agent
+                else "Нет активной сессии."
+            ),
+            panel([]),
+        )
+    if name in {"settings", "current"}:
+        if agent:
+            return (
+                f"⚙️ <b>Настройки · Agent Coder</b>\n"
+                f"💬 {escape(agent.title or agent.id)}",
+                keyboards.session_menu_keyboard(agent),
+            )
+        return "⚙️ <b>Настройки</b>\nСначала выбери сессию.", panel(
+            [[button("💬 Сессии", "sessions")]]
+        )
+    if name == "git":
+        return (
+            "🔀 <b>Git · Agent Coder</b>\n"
+            + (f"📂 {escape(project.name)}" if project else "Сначала выбери проект."),
+            panel(
+                [
+                    [
+                        button("Git status", "agent_git:status"),
+                        button("Git diff", "agent_git:diff"),
+                    ]
+                ]
+                if agent
+                else [[button("💬 Сессии", "sessions")]]
+            ),
+        )
+    raise ValueError("Unknown menu action")

@@ -24,10 +24,15 @@ from agent_coder.agent.session import Session, content_to_text, format_stats
 from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.types import format_cost
-from agent_coder.telegram import codex_menu, codex_runtime, executor_state, keyboards
+from agent_coder.telegram import (
+    codex_menu,
+    codex_runtime,
+    control_menu,
+    executor_state,
+    keyboards,
+)
 from agent_coder.telegram import state as tg_state
 from agent_coder.telegram.commands_registry import render_help_text
-from agent_coder.telegram.dashboard import render_dashboard, render_executors
 from agent_coder.telegram.renderer import html_escape
 
 from .project_utils import (
@@ -71,171 +76,106 @@ def _apply_recommended_model(session) -> None:
         session.set_model(recommended, user_selected=False)
 
 
-def _dashboard(chat_id: int) -> str:
-    session = _get_active_session(chat_id)
-    if session is not None and session.chat_id != chat_id:
-        session = None
-    task = _running.get(chat_id)
-    return render_dashboard(
-        session,
-        running=task is not None and not task.done(),
-        executor=executor_state.get_executor(chat_id),
-    )
+def _private_control(message: Message) -> bool:
+    return message.chat.id == config.TELEGRAM_USER_ID and message.chat.type == "private"
 
 
-async def _edit_screen(message: Message, text: str, **kwargs) -> None:
-    """Keep inline navigation in the message that owns the buttons."""
-    from aiogram.exceptions import TelegramBadRequest
-
-    try:
-        await message.edit_text(text, **kwargs)
-    except TelegramBadRequest as exc:
-        if "message is not modified" not in str(exc).lower():
-            raise
+async def _open_control(message: Message, action: str, *, reopen: bool = False) -> bool:
+    if not _private_control(message):
+        return False
+    async with codex_menu.lock:
+        await codex_menu.show(
+            message, *await control_menu.screen(message.chat.id, action), reopen=reopen
+        )
+    return True
 
 
 @router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
-    if message.chat.type != "private":
-        return
-    if executor_state.codex_enabled():
-        async with codex_menu.lock:
-            chat = message.chat.id
-            codex_runtime.owner(chat)
-            if (
-                executor_state.get_executor(chat) == "codex"
-                and codex_runtime.available()
-            ):
-                await codex_menu.show(message, *await codex_menu.screen(chat, "home"))
-            else:
-                await codex_menu.show(
-                    message, _dashboard(chat), keyboards.dashboard_keyboard()
-                )
-        return
-    await message.answer(
-        _dashboard(message.chat.id),
-        reply_markup=keyboards.dashboard_keyboard(),
-        parse_mode="HTML",
-    )
+    await _open_control(message, "home", reopen=True)
 
 
 @router.callback_query(F.data.startswith("ui:"))
 async def cb_dashboard(query: CallbackQuery) -> None:
     message = query.message
-    if not isinstance(message, Message) or message.chat.type != "private":
+    if (
+        not isinstance(message, Message)
+        or not _private_control(message)
+        or query.from_user.id != message.chat.id
+    ):
         await query.answer("Открой личный чат с ботом", show_alert=True)
         return
     async with codex_menu.lock:
-        action = (query.data or "").removeprefix("ui:")
         chat = message.chat.id
-        if executor_state.codex_enabled():
-            if query.from_user.id != chat or chat != config.TELEGRAM_USER_ID:
-                return
-            # Legacy Agent Coder screens can only navigate back to the current home.
-            if action != "home":
-                action = codex_menu.consume(chat, message.message_id, query.data or "")
-            if not action:
-                await query.answer("Меню устарело · /start")
-                return
-            if action != "agent" and (
-                action == "codex" or executor_state.get_executor(chat) == "codex"
-            ):
+        raw = query.data or ""
+        # Legacy session screens retain a harmless navigation-only Home button.
+        action = (
+            "home"
+            if raw == "ui:home"
+            else codex_menu.consume(chat, message.message_id, raw)
+        )
+        if not action:
+            await query.answer("Меню устарело · /start")
+            return
+        try:
+            if action.startswith(("git:", "diff:")):
+                if executor_state.get_executor(chat) != "codex":
+                    raise ValueError("Codex not selected")
+                await codex_menu.export_git(message, action)
+                action = "git"
+            elif action.startswith("agent_git:"):
+                if executor_state.get_executor(chat) != "agent":
+                    raise ValueError("Agent not selected")
+                session = control_menu.agent_session(chat)
+                if not session:
+                    raise ValueError("No selected session")
+                from agent_coder.codex.changes import inspect_git
+                from agent_coder.telegram.codex_monitor import redact
+                from agent_coder.workspace_lock import acquire
+
+                kind = action.split(":", 1)[1]
+                if kind not in {"status", "diff"}:
+                    raise ValueError("Unknown git action")
+                workspace = Path(session.workspace).resolve(strict=True)
+                if not _workspace_allowed(workspace)[0]:
+                    raise ValueError("Workspace not allowed")
+                lease = await acquire(workspace)
                 try:
-                    if action.startswith(("git:", "diff:")):
-                        await codex_menu.export_git(message, action)
-                        action = "home"
-                    if (
-                        action == "codex"
-                        and _running.get(chat)
-                        and not _running[chat].done()
-                    ):
-                        raise ValueError("Agent busy")
-                    if action == "codex" and codex_runtime.available():
-                        executor_state.set_executor(chat, "codex")
-                    await codex_menu.show(
-                        message, *await codex_menu.screen(chat, action)
+                    content = redact(
+                        await inspect_git(workspace, lease, diff=kind == "diff")
                     )
-                except Exception:
-                    await query.answer(
-                        "Недоступно или состояние изменилось · /start", show_alert=True
+                finally:
+                    lease.release()
+                from aiogram.types import BufferedInputFile
+
+                if len(content) > 3000:
+                    await message.answer_document(
+                        BufferedInputFile(
+                            content.encode(),
+                            filename="changes.diff" if kind == "diff" else "status.txt",
+                        )
                     )
-                    return
-                await query.answer()
-                return
-        await _dashboard_action(query, message, action)
-
-
-async def _dashboard_action(
-    query: CallbackQuery, message: Message, action: str
-) -> None:
-    chat_id = message.chat.id
-    session = _get_active_session(chat_id)
-    if session is not None and session.chat_id != chat_id:
-        session = None
-    markup = keyboards.home_keyboard()
-    if action == "home":
-        text, markup = _dashboard(chat_id), keyboards.dashboard_keyboard()
-    elif action == "projects":
-        projects = _list_projects()
-        text = (
-            "📂 <b>Проекты:</b>\n\nВыбери проект:"
-            if projects
-            else "Проекты не найдены."
-        )
-        markup = keyboards.projects_keyboard(projects)
-    elif action == "sessions":
-        sessions = Session.list_all(chat_id=chat_id)
-        text = (
-            "📚 <b>Последние сессии:</b>\n\nВыбери:" if sessions else "Сессий пока нет."
-        )
-        markup = keyboards.sessions_keyboard(sessions)
-    elif action == "help":
-        text = render_help_text()
-    elif action == "executors":
-        text = render_executors(
-            session,
-            executor=executor_state.get_executor(chat_id),
-            codex_available=codex_runtime.available(),
-        )
-        markup = keyboards.executors_keyboard()
-    elif action == "model":
-        if session is None:
-            await query.answer("Сначала выбери свою сессию", show_alert=True)
+                else:
+                    await message.answer(content or "Нет изменений.", parse_mode=None)
+                action = "git"
+            await codex_menu.show(message, *await control_menu.screen(chat, action))
+        except Exception:
+            # A consumed button cannot be replayed after a failed action. Redraw
+            # without repeating any mutation or revealing exception details.
+            logger.warning("Dashboard action failed")
+            with suppress(Exception):
+                await codex_menu.show(message, *await control_menu.screen(chat, "home"))
+            await query.answer(
+                "Недоступно или состояние изменилось · /start", show_alert=True
+            )
             return
-        text = "🧠 Для ручного выбора модели отправь /model"
-        markup = keyboards.executors_keyboard()
-    elif action in {"codex", "agent"}:
-        running = _running.get(chat_id)
-        if running and not running.done():
-            await query.answer("Сначала останови задачу", show_alert=True)
-            return
-        if action == "codex" and not codex_runtime.available():
-            await query.answer("Codex отключён", show_alert=True)
-            return
-        executor_state.set_executor(chat_id, "codex" if action == "codex" else "agent")
-        text, markup = _dashboard(chat_id), keyboards.dashboard_keyboard()
-    elif action in {"current", "stats"}:
-        if session is None:
-            await query.answer("Выбери свою сессию", show_alert=True)
-            return
-        if action == "current":
-            text = f"Текущая сессия:\n{_session_summary(session)}"
-            markup = keyboards.session_menu_keyboard(session)
-        else:
-            text = f"📊 <b>Статистика Agent Coder</b>\n<pre>{html_escape(format_stats(session))}</pre>"
-    else:
-        await query.answer("Неизвестное действие", show_alert=True)
-        return
-    await query.answer()
-    if executor_state.codex_enabled():
-        await codex_menu.show(message, text, markup)
-    else:
-        await _edit_screen(message, text, reply_markup=markup, parse_mode="HTML")
-    return
+        await query.answer()
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
+    if await _open_control(message, "help"):
+        return
     await message.answer(render_help_text(), parse_mode="HTML")
 
 
@@ -244,26 +184,11 @@ async def cmd_help(message: Message) -> None:
 
 @router.message(Command("projects"))
 async def cmd_projects(message: Message) -> None:
-    if (
-        codex_runtime.available()
-        and executor_state.get_executor(message.chat.id) == "codex"
-    ):
-        async with codex_menu.lock:
-            await codex_menu.show(
-                message, *await codex_menu.screen(message.chat.id, "projects")
-            )
+    if await _open_control(message, "projects"):
         return
     projects = _list_projects()
     if not projects:
         await message.answer("Не нашёл проектов в настроенных папках.")
-        return
-    if executor_state.codex_enabled() and message.chat.id == config.TELEGRAM_USER_ID:
-        async with codex_menu.lock:
-            await codex_menu.show(
-                message,
-                "📂 <b>Проекты:</b>\n\nВыбери проект:",
-                keyboards.projects_keyboard(projects),
-            )
         return
     await message.answer(
         "📂 <b>Проекты:</b>\n\nВыбери проект:",
@@ -277,6 +202,9 @@ async def cmd_projects(message: Message) -> None:
 
 async def _fork_session(message: Message, source_id: str) -> None:
     chat_id = message.chat.id
+    if executor_state.get_executor(chat_id) != "agent":
+        await message.answer("Для продолжения Agent Coder выбери его в меню.")
+        return
     running = _running.get(chat_id)
     if running and not running.done():
         await message.answer(
@@ -291,7 +219,10 @@ async def _fork_session(message: Message, source_id: str) -> None:
     if session is None:
         await message.answer("Исходная сессия или её workspace недоступны.")
         return
+    executor_state.set_project(chat_id, Path(session.workspace))
     tg_state.set_active_session(chat_id, session.id)
+    if await _open_control(message, "home"):
+        return
     await message.answer(
         f"✅ Продолжение в новой сессии:\n{_session_summary(session)}",
         reply_markup=keyboards.session_menu_keyboard(session),
@@ -325,14 +256,11 @@ async def cmd_new(message: Message) -> None:
       /new <name>     → ~/bots/<name> (создаст, если нет)
       /new /abs/path  → открыть существующий по пути
     """
-    if (
-        codex_runtime.available()
-        and executor_state.get_executor(message.chat.id) == "codex"
-    ):
-        async with codex_menu.lock:
-            await codex_menu.show(
-                message, *await codex_menu.screen(message.chat.id, "projects")
-            )
+    if executor_state.get_executor(message.chat.id) == "codex":
+        if not codex_runtime.available():
+            await message.answer("Codex недоступен. Переключи исполнитель вручную.")
+            return
+        await _open_control(message, "projects")
         return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
@@ -395,26 +323,11 @@ async def cmd_new(message: Message) -> None:
 
 @router.message(Command("sessions"))
 async def cmd_sessions(message: Message) -> None:
-    if (
-        codex_runtime.available()
-        and executor_state.get_executor(message.chat.id) == "codex"
-    ):
-        async with codex_menu.lock:
-            await codex_menu.show(
-                message, *await codex_menu.screen(message.chat.id, "sessions")
-            )
+    if await _open_control(message, "sessions"):
         return
     sessions = Session.list_all(chat_id=message.chat.id)
     if not sessions:
         await message.answer("Сессий пока нет. /projects — выбрать проект.")
-        return
-    if executor_state.codex_enabled() and message.chat.id == config.TELEGRAM_USER_ID:
-        async with codex_menu.lock:
-            await codex_menu.show(
-                message,
-                "📚 <b>Последние сессии:</b>\n\nВыбери:",
-                keyboards.sessions_keyboard(sessions),
-            )
         return
     await message.answer(
         "📚 <b>Последние сессии:</b>\n\nВыбери:",
@@ -428,26 +341,11 @@ async def cmd_sessions(message: Message) -> None:
 
 @router.message(Command("current"))
 async def cmd_current(message: Message) -> None:
-    if (
-        codex_runtime.available()
-        and executor_state.get_executor(message.chat.id) == "codex"
-    ):
-        async with codex_menu.lock:
-            await codex_menu.show(
-                message, *await codex_menu.screen(message.chat.id, "current")
-            )
+    if await _open_control(message, "settings"):
         return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии. /projects — выбрать проект.")
-        return
-    if executor_state.codex_enabled() and message.chat.id == config.TELEGRAM_USER_ID:
-        async with codex_menu.lock:
-            await codex_menu.show(
-                message,
-                f"Текущая сессия:\n{_session_summary(session)}",
-                keyboards.session_menu_keyboard(session),
-            )
         return
     await message.answer(
         f"Текущая сессия:\n{_session_summary(session)}",
@@ -476,6 +374,8 @@ async def cmd_cost(message: Message) -> None:
 @router.message(Command("stats"))
 async def cmd_stats(message: Message) -> None:
     """Агрегаты сессии: токены, стоимость и статистика по инструментам."""
+    if await _open_control(message, "stats"):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии.")
@@ -662,6 +562,9 @@ async def cb_new_project_hint(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("new:"))
 async def cb_new(query: CallbackQuery, bot: Bot) -> None:
+    if executor_state.get_executor(query.message.chat.id) != "agent":
+        await query.answer("Выбери Agent Coder в меню", show_alert=True)
+        return
     raw = query.data.split(":", 1)[1]
     try:
         idx = int(raw)
@@ -691,6 +594,11 @@ async def cb_new(query: CallbackQuery, bot: Bot) -> None:
 
 @router.callback_query(F.data == "sessions")
 async def cb_sessions(query: CallbackQuery) -> None:
+    if isinstance(query.message, Message) and await _open_control(
+        query.message, "sessions"
+    ):
+        await query.answer()
+        return
     sessions = Session.list_all(chat_id=query.message.chat.id)
     if not sessions:
         await query.message.edit_text("Сессий пока нет. /projects — выбрать проект.")
@@ -728,16 +636,30 @@ async def cb_sessions_page(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("open:"))
 async def cb_open(query: CallbackQuery) -> None:
+    if executor_state.get_executor(query.message.chat.id) != "agent":
+        await query.answer("Выбери Agent Coder в меню", show_alert=True)
+        return
     sid = query.data.split(":", 1)[1]
     session = Session.load(sid)
-    if session is None or session.chat_id != query.message.chat.id:
+    if (
+        session is None
+        or session.chat_id != query.message.chat.id
+        or not Path(session.workspace).is_dir()
+        or not _workspace_allowed(Path(session.workspace))[0]
+    ):
         await query.answer("Сессия не найдена", show_alert=True)
         return
     running = _running.get(query.message.chat.id)
     if running and not running.done():
         await query.answer("Сначала останови задачу", show_alert=True)
         return
+    executor_state.set_project(query.message.chat.id, Path(session.workspace))
     tg_state.set_active_session(query.message.chat.id, sid)
+    if isinstance(query.message, Message) and await _open_control(
+        query.message, "home"
+    ):
+        await query.answer()
+        return
     await query.message.edit_text(
         f"✅ Активная сессия:\n{_session_summary(session)}",
         reply_markup=keyboards.session_menu_keyboard(session),
@@ -781,6 +703,11 @@ async def cb_cost(query: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "back")
 async def cb_back(query: CallbackQuery) -> None:
+    if isinstance(query.message, Message) and await _open_control(
+        query.message, "projects"
+    ):
+        await query.answer()
+        return
     projects = _list_projects()
     await query.message.edit_text(
         "📂 <b>Проекты:</b>\n\nВыбери проект:",
@@ -817,13 +744,13 @@ async def cmd_reasoning(message: Message) -> None:
         if "none" in levels
         else ""
     )
-    await message.answer(
-        f"💭 <b>Reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>{note}",
-        reply_markup=keyboards.reasoning_keyboard(
-            session.reasoning_effort, levels=levels
-        ),
-        parse_mode="HTML",
-    )
+    text = f"💭 <b>Reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>{note}"
+    markup = keyboards.reasoning_keyboard(session.reasoning_effort, levels=levels)
+    if _private_control(message):
+        async with codex_menu.lock:
+            await codex_menu.show(message, text, markup)
+    else:
+        await message.answer(text, reply_markup=markup, parse_mode="HTML")
 
 
 @router.message(Command("balance"))
@@ -1124,14 +1051,8 @@ async def cb_history_md(query: CallbackQuery) -> None:
 @router.message(Command("model"))
 async def cmd_model(message: Message) -> None:
     """Показать меню выбора модели."""
-    if (
-        codex_runtime.available()
-        and executor_state.get_executor(message.chat.id) == "codex"
-    ):
-        async with codex_menu.lock:
-            await codex_menu.show(
-                message, *await codex_menu.screen(message.chat.id, "profiles")
-            )
+    if executor_state.get_executor(message.chat.id) == "codex":
+        await _open_control(message, "models")
         return
     session = _get_active_session(message.chat.id)
     if not session:
@@ -1139,11 +1060,14 @@ async def cmd_model(message: Message) -> None:
         return
     from agent_coder.models import get_model_name
 
-    await message.answer(
+    text = (
         f"🧠 <b>Модель</b>\n\n"
         f"Текущая: <b>{get_model_name(session.model)}</b>\n"
-        f"<code>{session.model}</code>\n\n"
-        f"<i>Выбор модели вручную — приоритет над автороутером.</i>",
-        reply_markup=keyboards.models_keyboard(session.model),
-        parse_mode="HTML",
+        f"<code>{session.model}</code>"
     )
+    markup = keyboards.models_keyboard(session.model)
+    if _private_control(message):
+        async with codex_menu.lock:
+            await codex_menu.show(message, text, markup)
+    else:
+        await message.answer(text, reply_markup=markup, parse_mode="HTML")

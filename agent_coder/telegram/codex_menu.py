@@ -4,10 +4,10 @@ import asyncio
 import os
 import re
 import secrets
+from contextlib import suppress
 from html import escape
-from pathlib import Path
 
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agent_coder.telegram import codex_runtime as rt
@@ -25,9 +25,10 @@ def consume(chat: int, mid: int, data: str) -> str:
     return action
 
 
-async def show(message, text, markup):
+async def show(message, text, markup, *, reopen: bool = False):
     chat = message.chat.id
-    mid = state.pref(chat, "menu")
+    old_mid = state.pref(chat, "menu")
+    mid = "" if reopen else old_mid
     mapping = {}
     for row in markup.inline_keyboard:
         for button in row:
@@ -42,20 +43,59 @@ async def show(message, text, markup):
                 text, chat_id=chat, message_id=int(mid), **kwargs
             )
         except TelegramBadRequest as exc:
-            if "not found" not in str(exc) and "can't be edited" not in str(exc):
+            error = str(exc).lower()
+            if "message is not modified" in error:
+                pass
+            elif "not found" in error or "can't be edited" in error:
+                mid = ""
+            else:
                 raise
-            mid = ""
     if not mid:
         sent = await message.answer(text, **kwargs)
         state.update(chat, menu=str(sent.message_id))
     actions.clear()
     actions.update(mapping)
 
+    # /start should be visible at the bottom of the chat, not silently edit
+    # a menu far above it. Retire only the previous tracked menu after the
+    # replacement was successfully sent and persisted.
+    if reopen and old_mid and old_mid != state.pref(chat, "menu"):
+        try:
+            await message.bot.delete_message(chat_id=chat, message_id=int(old_mid))
+        except TelegramAPIError:
+            # Telegram can reject deletion of older messages. Disable its
+            # buttons if possible; the old capabilities are already invalid.
+            with suppress(TelegramAPIError):
+                await message.bot.edit_message_reply_markup(
+                    chat_id=chat, message_id=int(old_mid), reply_markup=None
+                )
+
+
+async def active_session(chat: int):
+    """Never use a thread from another owner, profile or selected workspace."""
+    from agent_coder.codex.errors import Conflict, NotFound
+
+    sid = state.get_codex_session(chat)
+    if not sid:
+        return None
+    try:
+        session = await rt.manager().get_session(rt.owner(chat), sid)
+    except (Conflict, NotFound):
+        return None
+    if not state.matches_project(chat, session.workspace):
+        return None
+    if (
+        session.workspace not in rt.manager().workspaces
+        or not session.workspace.is_dir()
+    ):
+        return None
+    return session
+
 
 async def screen(chat: int, action: str):
+    """Codex-specific settings, resources and Git inside the common dashboard."""
     mgr = rt.manager()
     owner = rt.owner(chat)
-    sid = state.get_codex_session(chat)
     rows = []
 
     def add(label, cmd):
@@ -70,14 +110,13 @@ async def screen(chat: int, action: str):
     ]
     if name in {"profile", "model"}:
         if rt.busy(chat):
-            raise ValueError
+            raise ValueError("Task active")
         if name == "profile":
             mgr.select_profile(arg)
-            sid = state.pref(chat, "sid:" + arg)
             state.update(
                 chat,
                 profile=arg,
-                codex_session=sid,
+                codex_session=state.pref(chat, "sid:" + arg),
                 **{"sid:" + profile: state.get_codex_session(chat) or ""},
             )
             profile = arg
@@ -85,90 +124,96 @@ async def screen(chat: int, action: str):
         elif arg in models:
             state.update(chat, **{"model:" + profile: arg})
             mgr.model = arg
-    text = f"Codex · Read-only · {escape(profile)} · {escape(state.pref(chat, 'model:' + profile, 'CLI'))}"
-    if name == "profiles":
-        for key in mgr.profiles:
-            if key != profile:
-                add(key, "profile:" + key)
-        for model in models:
-            add(model, "model:" + model)
-        try:
-            await mgr.read_limits(auth_only=True)
-            text += "\nChatGPT · вход подтверждён"
-        except Exception:
-            text += "\nВход не подтверждён или клиент занят. Используй CLI login."
-
-    if name == "limits":
-        try:
-            text += "\n" + rt.report_limits(chat, await mgr.read_limits())
-        except Exception:
-            text += "\nЛимиты недоступны. Обнови после завершения задач."
-    if name == "create":
-        session = await mgr.create_session(owner, Path(arg))
-        sid = session.id
-        state.set_codex_session(chat, sid)
-    if name == "open":
-        sid = (await mgr.get_session(owner, arg)).id
-        state.set_codex_session(chat, sid)
-    if name == "review":
-        target, revision = arg.split(":")
-        if target != sid:
-            raise ValueError
-        await mgr.acknowledge_review(owner, target, revision=int(revision))
-    if name == "stop":
-        await rt.cancel(chat, arg)
-    if name in {"projects", "sessions"}:
-        page = int(arg or 0)
-        start = page * 9
-        if name == "projects":
-            text += " · Новая сессия"
-            paths = mgr.workspaces
-            for path in paths[start : start + 9]:
-                add(f"＋ {path.parent.name}/{path.name}", "create:" + str(path))
-            total = len(paths)
         else:
-            sessions = await mgr.list_sessions(owner)
-            for s in sessions[start : start + 9]:
-                add(
-                    f"{'✓ ' if sid == s.id else ''}{s.workspace.name} · {s.id[:8]} · {s.status.value}",
-                    "open:" + s.id,
-                )
-            total = len(sessions)
-        if page:
-            add("←", f"{name}:{page - 1}")
-        if start + 9 < total:
-            add("→", f"{name}:{page + 1}")
-    elif sid:
-        s = await mgr.get_session(owner, sid)
-        if name in {"write", "readonly"} and rt.busy(chat):
-            raise ValueError
-        if name in {"write", "readonly"} and arg == sid:
+            raise ValueError("Unknown model")
+        name = "settings"
+
+    session = await active_session(chat)
+    sid = session.id if session else ""
+    mode = "Workspace-write" if sid and mgr.writing(sid) else "Read-only"
+    model = state.pref(chat, "model:" + profile, "CLI")
+    context = f"👤 {escape(profile)} · {escape(model)} · {mode}"
+    if name in {"stats", "limits"}:
+        text = f"📊 <b>Ресурсы · Codex</b>\n{context}\n\n"
+        try:
+            text += escape(rt.report_limits(chat, await mgr.read_limits()))
+        except Exception:
+            text += "Лимиты недоступны. Обнови после завершения задач."
+        add("🔄 Обновить лимиты", "stats")
+    elif name == "git":
+        text = "🔀 <b>Git · Codex</b>"
+        if session:
+            text += f"\n📂 {escape(session.workspace.name)}"
+            add("Git status", "git:" + sid)
+            add("Git diff", "diff:" + sid)
+        else:
+            text += "\nСначала выбери сессию."
+            add("💬 Сессии", "sessions")
+    elif name in {
+        "settings",
+        "current",
+        "profiles",
+        "write",
+        "readonly",
+        "review",
+        "models",
+    }:
+        if name in {"write", "readonly"}:
+            if rt.busy(chat) or not sid or arg != sid:
+                raise ValueError("Session unavailable")
             await mgr.set_write(owner, sid, name == "write")
-        add("Git status · файлы", "git:" + sid)
-        add("Git diff", "diff:" + sid)
-        if mgr.writing(sid):
-            text = text.replace("Read-only", "WORKSPACE-WRITE", 1)
-            add("Вернуть Read-only", "readonly:" + sid)
-        elif s.workspace in mgr.writable:
-            add("Разрешить запись в проект", "write:" + sid)
-        text += (
-            f"\n{escape(s.workspace.name)} · <code>{sid[:10]}</code> · {s.status.value}"
-        )
-        if s.last_task_id:
-            last = await mgr.get_task(owner, s.last_task_id)
-            text += f"\nПоследняя задача · {last.status.value}"
-        if s.status.value == "needs_review":
-            text += "\nПроверь файлы и результат прерванной задачи. Повтора не будет."
-            add("Проверено, разблокировать", f"review:{sid}:{s.revision}")
-    for (c, key), tid in list(rt._active.items()):
-        if c == chat:
-            add(f"⏹ {key[:8]} · задача {tid[:10]}", "stop:" + tid)
-    add("📚 Сессии Codex", "sessions")
-    add("＋ Новая сессия", "projects")
-    add("Профиль и модель", "profiles")
-    add("Лимиты Codex", "limits")
-    add("Обновить", "home")
-    add("Перейти в Agent Coder", "agent")
+            return await screen(chat, "settings")
+        if name == "review":
+            target, revision = arg.split(":")
+            if not sid or target != sid:
+                raise ValueError("Session unavailable")
+            await mgr.acknowledge_review(owner, target, revision=int(revision))
+            return await screen(chat, "settings")
+
+        text = f"⚙️ <b>Настройки · Codex</b>\n{context}"
+        if name == "profiles":
+            for key in mgr.profiles:
+                add(
+                    ("✅ " if key == profile else "") + key,
+                    "settings" if key == profile else "profile:" + key,
+                )
+            try:
+                await mgr.read_limits(auth_only=True)
+                text += "\nChatGPT · вход подтверждён"
+            except Exception:
+                text += "\nВход не подтверждён или клиент занят. Используй CLI login."
+            add("⬅️ Настройки", "settings")
+        elif name == "models":
+            for item in models:
+                add(("✅ " if item == model else "") + item, "model:" + item)
+            if not models:
+                text += (
+                    "\nМодели задаются в TELEGRAM_CODEX_MODELS; сейчас настройки CLI."
+                )
+            add("⬅️ Настройки", "settings")
+        else:
+            add("👤 Профиль", "profiles")
+            add("🤖 Модель", "models")
+            if session:
+                text += f"\n📂 {escape(session.workspace.name)} · <code>{sid[:10]}</code> · {session.status.value}"
+                if session.last_task_id:
+                    last = await mgr.get_task(owner, session.last_task_id)
+                    text += f"\nПоследняя задача · {last.status.value}"
+                if mgr.writing(sid):
+                    add("🔒 Вернуть Read-only", "readonly:" + sid)
+                elif (
+                    session.workspace in mgr.writable
+                    and session.status.value == "ready"
+                ):
+                    add("Разрешить запись в проект", "write:" + sid)
+                if session.status.value == "needs_review":
+                    text += "\nПроверь файлы и результат прерванной задачи. Повтора не будет."
+                    add("Проверено, разблокировать", f"review:{sid}:{session.revision}")
+            else:
+                add("💬 Сессии", "sessions")
+    else:
+        raise ValueError("Unknown Codex screen")
+    add("🏠 Главная", "home")
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -179,7 +224,8 @@ async def export_git(message, action: str) -> None:
 
     chat = message.chat.id
     kind, sid = action.split(":", 1)
-    if state.get_codex_session(chat) != sid:
+    session = await active_session(chat)
+    if not session or session.id != sid:
         raise ValueError
     content = redact(
         await rt.manager().changes(rt.owner(chat), sid, diff=kind == "diff")
