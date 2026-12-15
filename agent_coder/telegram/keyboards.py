@@ -9,6 +9,29 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from agent_coder.agent.session import Session
 
 
+def dashboard_keyboard() -> InlineKeyboardMarkup:
+    """Entry points backed by existing handlers."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📂 Проекты", callback_data="ui:projects"),
+                InlineKeyboardButton(text="💬 Сессии", callback_data="ui:sessions"),
+            ],
+            [
+                InlineKeyboardButton(text="📍 Контекст", callback_data="ui:current"),
+                InlineKeyboardButton(
+                    text="⚡ Исполнители", callback_data="ui:executors"
+                ),
+            ],
+            [
+                InlineKeyboardButton(text="📊 Ресурсы", callback_data="ui:stats"),
+                InlineKeyboardButton(text="❓ Помощь", callback_data="ui:help"),
+            ],
+            [InlineKeyboardButton(text="🔄 Обновить", callback_data="ui:home")],
+        ]
+    )
+
+
 def projects_keyboard(projects: list[Path]) -> InlineKeyboardMarkup:
     # callback_data ограничен 64 байтами, поэтому передаём индекс проекта
     # в детерминированно отсортированном списке _list_projects(), а не путь.

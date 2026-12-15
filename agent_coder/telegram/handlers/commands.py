@@ -27,6 +27,7 @@ from agent_coder.llm.types import format_cost
 from agent_coder.telegram import keyboards
 from agent_coder.telegram import state as tg_state
 from agent_coder.telegram.commands_registry import render_help_text
+from agent_coder.telegram.dashboard import render_dashboard
 from agent_coder.telegram.renderer import html_escape
 
 from .project_utils import (
@@ -66,22 +67,65 @@ def _apply_recommended_model(session) -> None:
         session.set_model(recommended, user_selected=False)
 
 
+def _dashboard(chat_id: int) -> str:
+    session = _get_active_session(chat_id)
+    if session is not None and session.chat_id != chat_id:
+        session = None
+    task = _running.get(chat_id)
+    return render_dashboard(session, running=task is not None and not task.done())
+
+
 @router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
-    projects = _list_projects()
-    text = (
-        "👋 <b>agent-coder</b>\n\n"
-        "AI-агент для работы с кодом на сервере.\n\n"
-        "📝 <b>Задача:</b>\n"
-        "  Отправь текст, файл (.txt/.md) или фото.\n"
-        "  Сообщение с <code>?</code> в конце — быстрый вопрос "
-        "без изменений.\n\n"
-    ) + render_help_text()
+    if message.chat.type != "private":
+        return
     await message.answer(
-        text,
-        reply_markup=keyboards.projects_keyboard(projects),
+        _dashboard(message.chat.id),
+        reply_markup=keyboards.dashboard_keyboard(),
         parse_mode="HTML",
     )
+
+
+@router.callback_query(F.data.startswith("ui:"))
+async def cb_dashboard(query: CallbackQuery) -> None:
+    message = query.message
+    if not isinstance(message, Message) or message.chat.type != "private":
+        await query.answer("Открой личный чат с ботом", show_alert=True)
+        return
+    action = (query.data or "").removeprefix("ui:")
+    if action == "home":
+        await query.answer()
+        await cmd_start(message)
+        return
+    if action == "projects":
+        await query.answer()
+        await cmd_projects(message)
+        return
+    if action == "sessions":
+        await query.answer()
+        await cmd_sessions(message)
+        return
+    if action == "help":
+        await query.answer()
+        await cmd_help(message)
+        return
+    if action == "executors":
+        await query.answer(
+            "Agent Coder активен. Codex ещё не подключён.", show_alert=True
+        )
+        return
+    if action in {"current", "stats"}:
+        session = _get_active_session(message.chat.id)
+        if session is None or session.chat_id != message.chat.id:
+            await query.answer("Выбери свою сессию", show_alert=True)
+            return
+        await query.answer()
+        if action == "current":
+            await cmd_current(message)
+        else:
+            await cmd_stats(message)
+        return
+    await query.answer("Неизвестное действие", show_alert=True)
 
 
 @router.message(Command("help"))
