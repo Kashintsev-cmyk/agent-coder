@@ -328,31 +328,55 @@ async def handle_task(message: Message, bot: Bot) -> None:
 async def _run_codex(
     bot: Bot, chat_id: int, workspace: Path, prompt: str, request_id: str
 ) -> None:
-    from agent_coder.telegram.text_chunks import split_text
+    from agent_coder.telegram.codex_monitor import Monitor, answer
+    from agent_coder.workspace_lock import WorkspaceBusy
 
-    progress = None
+    monitor = None
+    publisher = None
+    status = "Ошибка запуска"
+    text = ""
     try:
-        progress = await bot.send_message(chat_id, "⚡ Codex · Read-only · Выполняется")
-        await codex_runtime.select_session(chat_id, workspace)
-        text, status = await codex_runtime.execute(chat_id, prompt, request_id)
-        for chunk in split_text(text):
-            await bot.send_message(chat_id, chunk, parse_mode=None)
-        await progress.edit_text(f"⚡ Codex: {status}")
+        sid = await codex_runtime.select_session(chat_id, workspace)
+        monitor = Monitor(bot, chat_id, workspace.name, sid)
+        publisher = asyncio.create_task(monitor.publish())
+        text, status = await codex_runtime.execute(chat_id, prompt, request_id, monitor)
+    except WorkspaceBusy:
+        status = "Рабочая копия занята"
     except asyncio.CancelledError:
-        if progress is not None:
-            with suppress(Exception):
-                await progress.edit_text("⚡ Codex: остановка запрошена")
+        status = "Остановка запрошена"
         raise
     except Exception:
         logger.warning("Codex task failed")
-        if progress is not None:
-            with suppress(Exception):
-                await progress.edit_text("Codex: ошибка. Автоповтора нет.")
-        else:
-            await bot.send_message(chat_id, "Codex: ошибка. Автоповтора нет.")
     finally:
         if _running.get(chat_id) is asyncio.current_task():
             _running.pop(chat_id, None)
+        if monitor and publisher:
+            monitor.finish(status)
+            with suppress(Exception):
+                await asyncio.wait_for(publisher, 30)
+        else:
+            await bot.send_message(chat_id, status)
+    if text:
+        await answer(bot, chat_id, text)
+
+
+@router.callback_query(F.data.startswith("cxstop:"))
+async def cb_codex_stop(query: CallbackQuery) -> None:
+    message = query.message
+    if (
+        not isinstance(message, Message)
+        or message.chat.type != "private"
+        or query.from_user.id != message.chat.id
+    ):
+        await query.answer("Недоступно")
+        return
+    chat = message.chat.id
+    target = (query.data or "").split(":")[-1]
+    if codex_runtime._active.get(chat) != target:
+        await query.answer("Задача уже завершена")
+        return
+    await query.answer("Остановка запрошена")
+    await codex_runtime.manager().cancel(codex_runtime.owner(chat), target)
 
 
 # Лимит размера файла-промта (байт). Telegram Bot API и сам отдаёт файлы

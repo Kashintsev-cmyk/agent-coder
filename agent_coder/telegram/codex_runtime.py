@@ -113,6 +113,7 @@ async def execute(
     chat_id: int,
     prompt: str,
     request_id: str,
+    monitor=None,
 ) -> tuple[str, str]:
     identity = owner(chat_id)
     instance = manager()
@@ -137,10 +138,14 @@ async def execute(
             handle = await admission
             raise
         _active[chat_id] = handle.id
+        if monitor:
+            monitor.task_id = handle.id
 
         chunks: list[str] = []
-        remaining = 24000
+        remaining = 1024 * 1024
         async for event in handle.events():
+            if monitor:
+                monitor.observe(event)
             delta = extract_delta(event)
             if delta and remaining:
                 chunks.append(delta[:remaining])
@@ -149,7 +154,7 @@ async def execute(
         result = await handle.wait()
         text = mask_secrets("".join(chunks))
         if not remaining:
-            text += "\n[Ответ ограничен 24000 символами]"
+            text += "\n[Ответ ограничен 1 Ми символов]"
         return text, result.status.value
 
     except asyncio.CancelledError:
