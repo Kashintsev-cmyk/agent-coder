@@ -19,6 +19,9 @@ class CodexClient:
         workspace: Path,
         binary: Path,
         *,
+        home: Path | None = None,
+        binding: Path | None = None,
+        model: str | None = None,
         lease: WorkspaceLease | None = None,
         on_process_started: Callable[[int], Awaitable[None]] | None = None,
         on_thread_ready: Callable[[str], Awaitable[None]] | None = None,
@@ -29,7 +32,9 @@ class CodexClient:
         self._on_thread = on_thread_ready
         self._on_turn = on_turn_started
         self.terminal_status: str | None = None
-        self._io = Transport(workspace, binary)
+        self._io = Transport(workspace, binary, home)
+        self._binding = binding
+        self._model = model
         self._reader: asyncio.Task[None] | None = None
         self._pending: dict[int, asyncio.Future[Message]] = {}
         self._events: asyncio.Queue[Message] = asyncio.Queue(256)
@@ -60,6 +65,10 @@ class CodexClient:
             account = await self._call("account/read", {"refreshToken": False})
             if (account.get("account") or {}).get("type") != "chatgpt":
                 raise CodexError("ChatGPT login required")
+            if self._binding and self._io.home:
+                from .profiles import pin
+
+                pin(self._binding, self._io.home, account)
         except BaseException:
             await self.close()
             raise
@@ -142,11 +151,15 @@ class CodexClient:
         self._used = True
         options = policy(self._io.cwd)
         params = dict(options, sandbox="read-only")
+        if self._model:
+            params["model"] = self._model
         if resume is not None:
             params["threadId"] = resume
         result = await self._call(
             "thread/resume" if resume is not None else "thread/start", params
         )
+        if self._model and result.get("model") != self._model:
+            raise CodexError("Unexpected model")
         self.thread_id = check_thread(result, self._io.cwd)
         if resume is not None and resume != self.thread_id:
             raise CodexError("Thread mismatch")

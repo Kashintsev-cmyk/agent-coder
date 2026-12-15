@@ -54,6 +54,11 @@ async def startup(workspaces: list[Path]) -> None:
     if not binary:
         raise RuntimeError("Codex binary not found")
 
+    from agent_coder.codex.profiles import homes
+
+    profiles = homes(os.environ.get("TELEGRAM_CODEX_PROFILES", "{}"))
+    chat = config.TELEGRAM_USER_ID
+    profile = executor_state.pref(chat, "profile", "default")
     instance = CodexSessionManager(
         config.SESSIONS_DIR / "codex",
         Path(binary),
@@ -65,8 +70,11 @@ async def startup(workspaces: list[Path]) -> None:
                 for root in config.TELEGRAM_PROJECTS_DIRS
             )
         ],
+        profiles=profiles,
+        profile=profile,
         max_concurrent_tasks=2,
     )
+    instance.model = executor_state.pref(chat, "model:" + profile) or None
     await instance.__aenter__()
     _manager = instance
 

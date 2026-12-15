@@ -1,6 +1,8 @@
 """Private, single-message navigation. Button capabilities expire on redraw."""
 
 import asyncio
+import os
+import re
 import secrets
 from html import escape
 from pathlib import Path
@@ -60,7 +62,42 @@ async def screen(chat: int, action: str):
         rows.append([InlineKeyboardButton(text=label, callback_data="ui:" + cmd)])
 
     name, _, arg = action.partition(":")
-    text = "Codex · Read-only"
+    profile = state.pref(chat, "profile", "default")
+    models = [
+        m
+        for m in os.getenv("TELEGRAM_CODEX_MODELS", "").split(",")
+        if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", m)
+    ]
+    if name in {"profile", "model"}:
+        if rt.busy(chat):
+            raise ValueError
+        if name == "profile":
+            mgr.select_profile(arg)
+            sid = state.pref(chat, "sid:" + arg)
+            state.update(
+                chat,
+                profile=arg,
+                codex_session=sid,
+                **{"sid:" + profile: state.get_codex_session(chat) or ""},
+            )
+            profile = arg
+            mgr.model = state.pref(chat, "model:" + profile) or None
+        elif arg in models:
+            state.update(chat, **{"model:" + profile: arg})
+            mgr.model = arg
+    text = f"Codex · Read-only · {escape(profile)} · {escape(state.pref(chat, 'model:' + profile, 'CLI'))}"
+    if name == "profiles":
+        for key in mgr.profiles:
+            if key != profile:
+                add(key, "profile:" + key)
+        for model in models:
+            add(model, "model:" + model)
+        try:
+            await mgr.read_limits(auth_only=True)
+            text += "\nChatGPT · вход подтверждён"
+        except Exception:
+            text += "\nВход не подтверждён или клиент занят. Используй CLI login."
+
     if name == "limits":
         try:
             text += "\n" + rt.report_limits(chat, await mgr.read_limits())
@@ -117,6 +154,7 @@ async def screen(chat: int, action: str):
             add(f"⏹ {key[:8]} · задача {tid[:10]}", "stop:" + tid)
     add("📚 Сессии Codex", "sessions")
     add("＋ Новая сессия", "projects")
+    add("Профиль и модель", "profiles")
     add("Лимиты Codex", "limits")
     add("Обновить", "home")
     add("Перейти в Agent Coder", "agent")

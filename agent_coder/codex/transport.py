@@ -24,7 +24,8 @@ class CodexError(Exception):
 
 
 class Transport:
-    def __init__(self, workspace: Path, binary: Path):
+    def __init__(self, workspace: Path, binary: Path, home: Path | None = None):
+        self.home = home
         self.cwd = workspace.resolve(strict=True)
         self.binary = binary.resolve(strict=True)
         self.proc: asyncio.subprocess.Process | None = None
@@ -52,10 +53,17 @@ class Transport:
             if k in os.environ
         }
         try:
+            args = []
+            if self.home:
+                if self.home.resolve(strict=True) != self.home:
+                    raise CodexError("Profile home changed")
+                env["CODEX_HOME"] = str(self.home)
+                args.extend(["-c", 'cli_auth_credentials_store="file"'])
             self.proc = await spawn(
                 str(self.binary),
                 "app-server",
                 "--stdio",
+                *args,
                 lease=lease,
                 cwd=self.cwd,
                 stdin=asyncio.subprocess.PIPE,

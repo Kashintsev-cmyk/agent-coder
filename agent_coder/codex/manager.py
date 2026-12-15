@@ -68,6 +68,8 @@ class CodexSessionManager:
         binary: Path,
         allowed_workspaces: list[Path],
         *,
+        profiles: dict[str, Path] | None = None,
+        profile: str = "default",
         max_concurrent_tasks: int = 2,
         task_timeout: float = 3600,
     ):
@@ -77,6 +79,9 @@ class CodexSessionManager:
             or task_timeout <= 0
         ):
             raise ValueError("Invalid execution limits")
+        self.profiles = profiles or {}
+        self.profile = "default"
+        self.model: str | None = None
         self._limit = max_concurrent_tasks
         self._timeout = task_timeout
         self._binary = binary.resolve(strict=True)
@@ -90,6 +95,7 @@ class CodexSessionManager:
         self._workers: set[asyncio.Task[None]] = set()
         self._closing: asyncio.Task[None] | None = None
         self._ready = False
+        self.select_profile(profile)
 
     async def __aenter__(self) -> Self:
         if self._fd is not None or self._closing:
@@ -108,7 +114,8 @@ class CodexSessionManager:
         try:
             await self._store.__aenter__()
             try:
-                await self._store.recover_default()
+                for name in list(self.profiles) or ["default"]:
+                    await self._store.recover_default(name)
             except BaseException:
                 await self._store.__aexit__()
                 raise
@@ -142,13 +149,13 @@ class CodexSessionManager:
         self._check()
         path = workspace.resolve(strict=True)
         return await self._store.create_session(
-            owner, path, workspace_key=self._identity(path)
+            owner, path, workspace_key=self._identity(path), profile_id=self.profile
         )
 
     async def get_session(self, owner: OwnerRef, session_id: str) -> CodexSession:
         self._check()
         session = await self._store.get_session(owner, session_id)
-        if session.profile_id != "default":
+        if session.profile_id != self.profile:
             raise Conflict("Unsupported profile")
         return session
 
@@ -157,7 +164,7 @@ class CodexSessionManager:
         return [
             s
             for s in await self._store.list_sessions(owner)
-            if s.profile_id == "default"
+            if s.profile_id == self.profile
         ]
 
     async def get_task(self, owner: OwnerRef, task_id: str) -> CodexTask:
@@ -166,7 +173,24 @@ class CodexSessionManager:
         await self.get_session(owner, task.session_id)
         return task
 
-    async def read_limits(self) -> Message:
+    def select_profile(self, name: str) -> None:
+        if (
+            self._gate.locked()
+            or self._active
+            or name not in (list(self.profiles) or ["default"])
+        ):
+            raise Conflict("Profile unavailable")
+        self.profile = name
+        self.model = None
+
+    def _client(self, path: Path) -> CodexClient:
+        home = self.profiles.get(self.profile)
+        binding = self._store.path.parent / f"{self.profile}.pin" if home else None
+        return CodexClient(
+            path, self._binary, home=home, binding=binding, model=self.model
+        )
+
+    async def read_limits(self, *, auth_only: bool = False) -> Message:
         self._check()
         if self._active:
             raise Conflict("Busy")
@@ -174,7 +198,9 @@ class CodexSessionManager:
             self._check()
             if self._active or not self.workspaces:
                 raise Conflict("Unavailable")
-            async with CodexClient(self.workspaces[0], self._binary) as client:
+            async with self._client(self.workspaces[0]) as client:
+                if auth_only:
+                    return {}
                 return await client.limits()
 
     async def submit(
@@ -295,9 +321,15 @@ class CodexSessionManager:
         async def execute() -> None:
             nonlocal client
             self._verify(session)
+            home = self.profiles.get(session.profile_id)
             client = CodexClient(
                 session.workspace,
                 self._binary,
+                model=self.model,
+                home=home,
+                binding=self._store.path.parent / f"{session.profile_id}.pin"
+                if home
+                else None,
                 lease=lease,
                 on_thread_ready=thread_ready,
                 on_turn_started=turn_started,

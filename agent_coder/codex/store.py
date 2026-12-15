@@ -491,16 +491,17 @@ class SessionStore:
 
         return await self._execute(find)
 
-    async def recover_default(self) -> None:
-        """Only the exclusive manager may reconcile abandoned default tasks."""
+    async def recover_default(self, profile: str = "default") -> None:
+        """Only the exclusive manager may reconcile abandoned profile tasks."""
 
         def recover(db: sqlite3.Connection) -> None:
             now = datetime.now(UTC).isoformat()
-            for row in (
-                db.execute("""SELECT id,session_id,status FROM codex_tasks
-                WHERE profile_id='default' AND status IN
-                ('queued','starting','running','cancelling','finalizing')""").fetchall()
-            ):
+            for row in db.execute(
+                """SELECT id,session_id,status FROM codex_tasks
+                WHERE profile_id=? AND status IN
+                ('queued','starting','running','cancelling','finalizing')""",
+                (profile,),
+            ).fetchall():
                 status = (
                     TaskStatus.CANCELLED
                     if row["status"] == "queued"
