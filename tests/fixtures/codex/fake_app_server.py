@@ -16,7 +16,10 @@ def receive():
     return json.loads(input())
 
 
-assert sys.argv[1:] == ["app-server", "--stdio"]
+writing = Path.cwd().name in {"allow", "pending"}
+assert sys.argv[1:3] == ["app-server", "--stdio"]
+if not writing:
+    assert len(sys.argv) == 3
 assert (
     not {"OPENAI_API_KEY", "CODEX_API_KEY", "TELEGRAM_TOKEN", "ROUTERAI_API_KEY"}
     & os.environ.keys()
@@ -55,7 +58,7 @@ for line in sys.stdin:
     msg = json.loads(line)
     method, params = msg["method"], msg["params"]
     if method in ("thread/start", "thread/resume"):
-        assert params["sandbox"] == "read-only"
+        assert params["sandbox"] == ("workspace-write" if writing else "read-only")
         assert params["approvalPolicy"] == "on-request"
         assert params["approvalsReviewer"] == "user"
         if mode == "resume":
@@ -67,13 +70,48 @@ for line in sys.stdin:
                 "thread": {"id": thread},
                 "modelProvider": "openai",
                 "sandbox": {
-                    "type": "workspaceWrite" if mode == "unsafe" else "readOnly"
-                },
+                    "type": "workspaceWrite",
+                    "excludeSlashTmp": True,
+                    "excludeTmpdirEnvVar": True,
+                    "writableRoots": [],
+                    "networkAccess": False,
+                }
+                if writing
+                else {"type": "workspaceWrite" if mode == "unsafe" else "readOnly"},
             },
         )
         continue
     elif method == "turn/start":
         assert mode != "unsafe"
+        if writing:
+            assert params["sandboxPolicy"]["excludeSlashTmp"]
+            send(id=msg["id"], result={"turn": {"id": turn, "status": "inProgress"}})
+            send(
+                id="native",
+                method="item/commandExecution/requestApproval",
+                params={
+                    "threadId": thread,
+                    "turnId": turn,
+                    "itemId": "x",
+                    "cwd": str(Path.cwd()),
+                    "command": "/bin/pwd",
+                },
+            )
+            reply = receive()
+            assert reply == {
+                "id": "native",
+                "result": {"decision": "accept" if mode == "allow" else "decline"},
+            }
+            if mode == "pending":
+                continue
+            send(
+                method="turn/completed",
+                params={
+                    "threadId": thread,
+                    "turn": {"id": turn, "status": "completed"},
+                },
+            )
+            continue
         assert params["sandboxPolicy"] == {"type": "readOnly", "networkAccess": False}
         assert params["input"] == [{"type": "text", "text": "hello"}]
         send(id=msg["id"], result={"turn": {"id": turn, "status": "inProgress"}})

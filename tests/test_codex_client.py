@@ -192,3 +192,37 @@ async def test_repeated_cancel_and_close(tmp_path, binary, monkeypatch):
         await other
         await client.close()
         assert_closed(client, proc)
+
+
+@pytest.mark.parametrize("mode", ["allow", "pending"])
+async def test_native(tmp_path, binary, mode):
+    work = tmp_path / mode
+    work.mkdir()
+    ready = asyncio.Event()
+
+    async def ask(op):
+        assert "/bin/pwd" in op
+        ready.set()
+        if mode == "pending":
+            await asyncio.Event().wait()
+        return True
+
+    client = CodexClient(work, binary, write=True, approve=ask)
+
+    async def run():
+        async with client:
+            async for _ in client.stream("hello"):
+                pass
+
+    async with asyncio.timeout(6):
+        job = asyncio.create_task(run())
+        await ready.wait()
+        if mode == "pending":
+            job.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await job
+            assert client.terminal_status == "interrupted"
+        else:
+            await job
+            assert client.terminal_status == "completed"
+        assert not client._decisions and client._io.proc is None

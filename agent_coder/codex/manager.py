@@ -4,7 +4,7 @@ import asyncio
 import fcntl
 import math
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Self
 from uuid import uuid4
@@ -70,6 +70,7 @@ class CodexSessionManager:
         *,
         profiles: dict[str, Path] | None = None,
         profile: str = "default",
+        approve: Callable[[CodexSession, str, str], Awaitable[bool]] | None = None,
         writable: set[Path] | None = None,
         max_concurrent_tasks: int = 2,
         task_timeout: float = 3600,
@@ -87,6 +88,7 @@ class CodexSessionManager:
         self._timeout = task_timeout
         self._binary = binary.resolve(strict=True)
         self._allowed = {p.resolve(strict=True) for p in allowed_workspaces}
+        self._approve = approve
         self.writable = frozenset((writable or set()) & self._allowed)
         self._write_sessions: set[str] = set()
         self._store = SessionStore(state_dir.resolve() / "state.sqlite3")
@@ -345,10 +347,20 @@ class CodexSessionManager:
             nonlocal client
             self._verify(session)
             home = self.profiles.get(session.profile_id)
+
+            async def approve(operation: str) -> bool:
+                if not self._approve or handle._cancel:
+                    return False
+                return (
+                    await self._approve(session, task.id, operation)
+                    and not handle._cancel
+                )
+
             client = CodexClient(
                 session.workspace,
                 self._binary,
                 model=self.model,
+                approve=approve if self._approve else None,
                 home=home,
                 binding=self._store.path.parent / f"{session.profile_id}.pin"
                 if home

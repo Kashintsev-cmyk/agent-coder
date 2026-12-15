@@ -9,6 +9,7 @@ from typing import Self
 
 from agent_coder.workspace_lock import WorkspaceLease
 
+from .approvals import describe
 from .protocol import check_thread, identifier, policy, refuse, sandbox_policy
 from .transport import CodexError, Message, Transport
 
@@ -23,11 +24,17 @@ class CodexClient:
         binding: Path | None = None,
         model: str | None = None,
         write: bool = False,
+        approve: Callable[[str], Awaitable[bool]] | None = None,
         lease: WorkspaceLease | None = None,
         on_process_started: Callable[[int], Awaitable[None]] | None = None,
         on_thread_ready: Callable[[str], Awaitable[None]] | None = None,
         on_turn_started: Callable[[str], Awaitable[None]] | None = None,
     ):
+        self._approve = approve
+        self._decisions: set[asyncio.Task[None]] = set()
+        self._requested: set[str] = set()
+        self._changes: dict[tuple[str, str, str], list[Message]] = {}
+        self._ready = asyncio.Event()
         self._lease = lease
         self._on_process = on_process_started
         self._on_thread = on_thread_ready
@@ -97,6 +104,36 @@ class CodexClient:
         finally:
             self._pending.pop(key, None)
 
+    async def _decide(self, msg: Message) -> None:
+        response = refuse(msg)
+        try:
+            async with asyncio.timeout(90):
+                p = msg["params"]
+                await self._ready.wait()
+                key = (p["threadId"], p["turnId"], p["itemId"])
+                if (
+                    not self._closing
+                    and not self._finished.is_set()
+                    and self._approve
+                    and key[:2] == (self.thread_id, self.turn_id)
+                    and key[2]
+                ):
+                    changes = self._changes.pop(key, [])
+                    operation = describe(msg, self._io.cwd, changes)
+                    if (
+                        operation
+                        and await self._approve(operation)
+                        and not self._closing
+                        and not self._finished.is_set()
+                        and describe(msg, self._io.cwd, changes) == operation
+                    ):
+                        response = {"id": msg["id"], "result": {"decision": "accept"}}
+        except (Exception, asyncio.CancelledError):
+            pass
+        with suppress(Exception):
+            async with asyncio.timeout(2):
+                await self._io.send(response)
+
     async def _read(self) -> None:
         failure = CodexError("Client closed")
         try:
@@ -104,9 +141,49 @@ class CodexClient:
                 msg = await self._io.receive()
                 if "method" in msg:
                     if "id" in msg:
-                        await self._io.send(refuse(msg))
+                        key = str(msg["id"])
+                        if (
+                            self._approve
+                            and self._io.write
+                            and not self._closing
+                            and self.thread_id
+                            and msg["method"]
+                            in {
+                                "item/commandExecution/requestApproval",
+                                "item/fileChange/requestApproval",
+                            }
+                            and key not in self._requested
+                            and len(self._requested) < 100
+                            and not self._decisions
+                        ):
+                            self._requested.add(key)
+                            decision = asyncio.create_task(self._decide(msg))
+                            self._decisions.add(decision)
+                            decision.add_done_callback(self._decisions.discard)
+                        else:
+                            await self._io.send(refuse(msg))
                     else:
                         params = msg.get("params", {})
+                        if (
+                            msg["method"] == "item/started"
+                            and self._approve
+                            and self._io.write
+                        ):
+                            item = params.get("item") or {}
+                            if (
+                                item.get("type") == "fileChange"
+                                and len(self._changes) < 32
+                            ):
+                                self._changes[
+                                    (params["threadId"], params["turnId"], item["id"])
+                                ] = (
+                                    [
+                                        {"kind": change["kind"], "path": change["path"]}
+                                        for change in item["changes"][:101]
+                                    ]
+                                    if len(item["changes"]) <= 100
+                                    else []
+                                )
                         if (
                             msg["method"] == "turn/completed"
                             and params.get("threadId") == self.thread_id
@@ -180,6 +257,7 @@ class CodexClient:
         self.turn_id = identifier(result, "turn")
         if self._on_turn:
             await self._on_turn(self.turn_id)
+        self._ready.set()
         while True:
             if self._failure and self._events.empty():
                 raise self._failure
@@ -230,6 +308,10 @@ class CodexClient:
 
     async def _close(self) -> None:
         try:
+            decisions = list(self._decisions)
+            for decision in decisions:
+                decision.cancel()
+            await asyncio.gather(*decisions, return_exceptions=True)
             if self._reader and not self._reader.done():
                 with suppress(CodexError, TimeoutError, OSError):
                     await self.interrupt()

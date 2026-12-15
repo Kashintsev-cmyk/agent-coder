@@ -219,7 +219,7 @@ async def _run() -> None:
     # Non-blocking: не ждём refresh, бот отвечает из fallback/cache.
 
     try:
-        await codex_runtime.startup(_list_projects())
+        await codex_runtime.startup(_list_projects(), bot)
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
     finally:

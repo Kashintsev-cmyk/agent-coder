@@ -736,3 +736,24 @@ async def _run_task(
             except Exception as e:
                 logger.warning("client.close() failed: %s", e)
         _running.pop(chat_id, None)
+
+
+@router.callback_query(F.data.startswith("cxapprove:"))
+async def cb_native_approval(query: CallbackQuery) -> None:
+    from agent_coder.telegram.codex_approval import resolve
+
+    msg = query.message
+    if (
+        not isinstance(msg, Message)
+        or msg.chat.type != "private"
+        or query.from_user.id != msg.chat.id
+    ):
+        await query.answer("Недоступно")
+        return
+    if (query.data or "").count(":") == 2 and resolve(
+        msg.chat.id, msg.message_id, query.data or ""
+    ):
+        await query.answer("Решение принято")
+        await msg.edit_reply_markup(reply_markup=None)
+    else:
+        await query.answer("Запрос недоступен или истёк")
