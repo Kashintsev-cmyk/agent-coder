@@ -7,6 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
+from agent_coder.codex.limits import crossing, windows
 from agent_coder.codex.manager import CodexSessionManager
 from agent_coder.codex.models import OwnerRef
 from agent_coder.config import config
@@ -15,6 +16,7 @@ from agent_coder.telegram import executor_state
 
 _manager: CodexSessionManager | None = None
 _active: dict[tuple[int, str], str] = {}
+alerts: set[asyncio.Task[None]] = set()
 jobs: set[asyncio.Task[None]] = set()
 _busy: set[tuple[int, str]] = set()
 
@@ -77,6 +79,9 @@ async def shutdown() -> None:
         for job in list(jobs):
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
+        for alert in list(alerts):
+            alert.cancel()
+        await asyncio.gather(*alerts, return_exceptions=True)
         await instance.shutdown()
         _manager = None
 
@@ -160,6 +165,9 @@ async def execute(
         remaining = 1024 * 1024
         async for event in handle.events():
             if monitor:
+                if event["method"] == "account/rateLimits/updated":
+                    report_limits(chat_id, event["params"], monitor.bot)
+                    continue
                 monitor.observe(event)
             delta = extract_delta(event)
             if delta and remaining:
@@ -180,3 +188,39 @@ async def execute(
     finally:
         _active.pop(key, None)
         _busy.discard(key)
+
+
+def report_limits(chat: int, data: dict, bot=None) -> str:
+    from contextlib import suppress
+
+    from agent_coder.telegram.codex_monitor import deliver
+
+    owner(chat)
+    lines = []
+    notices = []
+    changes = {}
+    profile = executor_state.pref(chat, "profile", "default")
+    for label, (remaining, reset) in windows(data).items():
+        key = f"quota:{profile}:{label}"
+        before = int(executor_state.pref(chat, key, "101"))
+        line = f"{label} · {remaining}% · сброс {reset}"
+        lines.append(line)
+        title = crossing(before, remaining)
+        if title:
+            notices.append(f"{title} · {profile} · {line}")
+        if before != remaining:
+            changes[key] = str(remaining)
+    if changes:
+        executor_state.update(chat, **changes)
+    if bot and notices:
+
+        async def send() -> None:
+            with suppress(Exception):
+                await deliver(
+                    bot.send_message, chat, "\n".join(notices)[:3900], parse_mode=None
+                )
+
+        alert = asyncio.create_task(send())
+        alerts.add(alert)
+        alert.add_done_callback(alerts.discard)
+    return "\n".join(notices + lines)[:3000] or "Данные лимитов недоступны"

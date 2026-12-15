@@ -130,6 +130,9 @@ class CodexClient:
             with suppress(asyncio.QueueFull):
                 self._events.put_nowait({})
 
+    async def limits(self) -> Message:
+        return await self._call("account/rateLimits/read", {})
+
     async def stream(
         self, text: str, *, resume: str | None = None
     ) -> AsyncIterator[Message]:
@@ -168,6 +171,9 @@ class CodexClient:
             if not event:
                 raise self._failure or CodexError("Stream closed")
             data = event.get("params", {})
+            if event["method"] == "account/rateLimits/updated":
+                yield event
+                continue
             if data.get("threadId") != self.thread_id:
                 continue
             if data.get("turnId") not in (None, self.turn_id):

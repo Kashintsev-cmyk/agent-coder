@@ -61,6 +61,11 @@ async def screen(chat: int, action: str):
 
     name, _, arg = action.partition(":")
     text = "Codex · Read-only"
+    if name == "limits":
+        try:
+            text += "\n" + rt.report_limits(chat, await mgr.read_limits())
+        except Exception:
+            text += "\nЛимиты недоступны. Обнови после завершения задач."
     if name == "create":
         session = await mgr.create_session(owner, Path(arg))
         sid = session.id
@@ -112,6 +117,7 @@ async def screen(chat: int, action: str):
             add(f"⏹ {key[:8]} · задача {tid[:10]}", "stop:" + tid)
     add("📚 Сессии Codex", "sessions")
     add("＋ Новая сессия", "projects")
+    add("Лимиты Codex", "limits")
     add("Обновить", "home")
     add("Перейти в Agent Coder", "agent")
     return text, InlineKeyboardMarkup(inline_keyboard=rows)

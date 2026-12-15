@@ -166,6 +166,17 @@ class CodexSessionManager:
         await self.get_session(owner, task.session_id)
         return task
 
+    async def read_limits(self) -> Message:
+        self._check()
+        if self._active:
+            raise Conflict("Busy")
+        async with asyncio.timeout(15), self._gate:
+            self._check()
+            if self._active or not self.workspaces:
+                raise Conflict("Unavailable")
+            async with CodexClient(self.workspaces[0], self._binary) as client:
+                return await client.limits()
+
     async def submit(
         self, owner: OwnerRef, session_id: str, prompt: str, *, request_id: str
     ) -> TaskHandle:
