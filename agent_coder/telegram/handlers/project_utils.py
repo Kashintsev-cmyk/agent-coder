@@ -16,7 +16,7 @@ from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.scaffold import scaffold_project
 from agent_coder.standard import bots_dir
-from agent_coder.telegram import keyboards
+from agent_coder.telegram import executor_state, keyboards
 from agent_coder.telegram import state as tg_state
 
 logger = logging.getLogger(__name__)
@@ -103,7 +103,7 @@ async def _create_session(
     # По умолчанию используем DEFAULT_MODEL_ID.
     # Рекомендация действует только при включённом роутере.
     initial_model = config.DEFAULT_MODEL_ID
-    if config.MODEL_ROUTER_ENABLED:
+    if config.MODEL_ROUTER_ENABLED and not executor_state.codex_enabled():
         initial_model = config.RECOMMENDED_MODEL_ID
     session = Session.new(
         workspace=str(workspace),

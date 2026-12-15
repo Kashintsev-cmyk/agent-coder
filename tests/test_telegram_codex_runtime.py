@@ -124,6 +124,8 @@ async def test_cancel_during_admission(fake_manager):
     task = asyncio.create_task(runtime.execute(100, "prompt", "123"))
     await asyncio.wait_for(entered.wait(), 2)
     task.cancel()
+    await asyncio.sleep(0)
+    task.cancel()
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, 2)

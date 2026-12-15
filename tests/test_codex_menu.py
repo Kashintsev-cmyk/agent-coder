@@ -40,3 +40,18 @@ async def test_cancel_specific(monkeypatch):
     assert not await menu.rt.cancel(1, "z")
     assert await menu.rt.cancel(1, "y")
     mgr.cancel.assert_awaited_once_with(menu.rt.owner(1), "y")
+
+
+@pytest.mark.asyncio
+async def test_busy_profile_and_write(monkeypatch, tmp_path):
+    monkeypatch.setattr(menu.state, "STATE_PATH", tmp_path / "menu")
+    monkeypatch.setattr(menu.rt.config, "TELEGRAM_USER_ID", 1)
+    mgr = AsyncMock()
+    monkeypatch.setattr(menu.rt, "manager", lambda: mgr)
+    monkeypatch.setattr(menu.rt, "busy", lambda c: True)
+    menu.state.set_codex_session(1, "a")
+    for action in ["profile:b", "write:a"]:
+        with pytest.raises(ValueError):
+            await menu.screen(1, action)
+    mgr.select_profile.assert_not_called()
+    mgr.set_write.assert_not_called()

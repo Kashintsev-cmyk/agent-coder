@@ -45,3 +45,9 @@ async def test_answer():
     await answer(bot, 1, "x" * 13000)
     assert bot.send_document.await_count == 1
     assert "hiddenvalue" not in redact('{"access_token":"hiddenvalue"}')
+
+
+def test_long_secret_filter():
+    text = "z" * 250000
+    assert redact(text) == text
+    assert "private-value" not in redact("API_KEY=private-value")

@@ -30,7 +30,7 @@ def redact(text: str) -> str:
         text,
     )
     text = re.sub(
-        r"(?i)(?:bearer\s+|[\w.-]*(?:token|password|secret|api[_-]?key|authorization)[\"']?\s*[:=]\s*)[^\n]+",
+        r"(?i)(?:bearer\s+|(?:token|password|secret|api[_-]?key|authorization)[\"']?\s*[:=]\s*)[^\n]+",
         "[скрыто]",
         text,
     )

@@ -140,7 +140,9 @@ async def screen(chat: int, action: str):
             add("→", f"{name}:{page + 1}")
     elif sid:
         s = await mgr.get_session(owner, sid)
-        if name in {"write", "readonly"} and arg == sid and not rt.busy(chat):
+        if name in {"write", "readonly"} and rt.busy(chat):
+            raise ValueError
+        if name in {"write", "readonly"} and arg == sid:
             await mgr.set_write(owner, sid, name == "write")
         add("Git status · файлы", "git:" + sid)
         add("Git diff", "diff:" + sid)

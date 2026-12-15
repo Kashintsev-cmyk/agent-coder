@@ -1,10 +1,11 @@
-"""Telegram adapter for the read-only Codex session manager."""
+"""Telegram adapter for the Codex session manager."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 import shutil
+from contextlib import suppress
 from pathlib import Path
 
 from agent_coder.codex.limits import crossing, windows
@@ -177,7 +178,10 @@ async def execute(
         try:
             handle = await asyncio.shield(admission)
         except asyncio.CancelledError:
-            handle = await admission
+            while not admission.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.shield(admission)
+            handle = admission.result()
             raise
         _active[key] = handle.id
         if monitor:
@@ -188,7 +192,8 @@ async def execute(
         async for event in handle.events():
             if monitor:
                 if event["method"] == "account/rateLimits/updated":
-                    report_limits(chat_id, event["params"], monitor.bot)
+                    with suppress(OSError, ValueError, TypeError):
+                        report_limits(chat_id, event["params"], monitor.bot)
                     continue
                 monitor.observe(event)
             delta = extract_delta(event)
@@ -202,9 +207,13 @@ async def execute(
             text += "\n[Ответ ограничен 1 Ми символов]"
         return text, result.status.value
 
-    except asyncio.CancelledError:
+    except (Exception, asyncio.CancelledError):
         if handle is not None:
-            await instance.cancel(identity, handle.id)
+            cleanup = asyncio.create_task(instance.cancel(identity, handle.id))
+            while not cleanup.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.shield(cleanup)
+            cleanup.result()
         raise
 
     finally:
@@ -213,7 +222,6 @@ async def execute(
 
 
 def report_limits(chat: int, data: dict, bot=None) -> str:
-    from contextlib import suppress
 
     from agent_coder.telegram.codex_monitor import deliver
 

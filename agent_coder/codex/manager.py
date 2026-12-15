@@ -1,4 +1,4 @@
-"""Bounded read-only execution. No queue, automatic retries or replay."""
+"""Bounded execution. No queue, automatic retries or replay."""
 
 import asyncio
 import fcntl
@@ -240,9 +240,13 @@ class CodexSessionManager:
             raise Conflict("Busy")
         async with asyncio.timeout(15), self._gate:
             self._check()
-            if self._active or not self.workspaces:
+            if self._active:
                 raise Conflict("Unavailable")
-            async with self._client(self.workspaces[0]) as client:
+            probe = self._store.path.parent / "account-check"
+            probe.mkdir(mode=0o700, exist_ok=True)
+            if probe.resolve(strict=True) != probe:
+                raise Conflict("Unexpected profile inspection workspace")
+            async with self._client(probe) as client:
                 if auth_only:
                     return {}
                 return await client.limits()
