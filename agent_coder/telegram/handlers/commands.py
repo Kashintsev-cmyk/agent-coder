@@ -522,9 +522,13 @@ async def cmd_cancel(message: Message) -> None:
     if executor_state.get_executor(message.chat.id) == "codex":
         target = (message.text or "").partition(" ")[2].strip()
         ok = await codex_runtime.cancel(message.chat.id, target)
-        await message.answer(
-            "Остановка запрошена" if ok else "Выбери задачу в /start → Задачи"
-        )
+        if ok:
+            text = "Остановка запрошена"
+        elif codex_runtime.busy(message.chat.id):
+            text = "Выбери задачу в /start → Задачи"
+        else:
+            text = "Нечего отменять."
+        await message.answer(text)
         return
     task = _running.get(message.chat.id)
     if task and not task.done():

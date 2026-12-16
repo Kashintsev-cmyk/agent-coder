@@ -1,9 +1,8 @@
-"""One Linux process group and one JSONL connection per workspace."""
+"""One supervised Linux process tree and one JSONL connection per workspace."""
 
 import asyncio
 import json
 import os
-import signal
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -76,24 +75,44 @@ class Transport:
                 cwd = lease.checked_cwd(self.cwd)
             except (OSError, RuntimeError) as exc:
                 raise CodexError("Wrong workspace lease") from exc
-            self.proc = await spawn(
-                str(self.binary),
-                "app-server",
-                "--stdio",
-                *args,
-                lease=lease,
-                cwd=cwd,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                env=env,
-                start_new_session=True,
-                limit=8 * 1024 * 1024,
+            launch = asyncio.create_task(
+                spawn(
+                    str(self.binary),
+                    "app-server",
+                    "--stdio",
+                    *args,
+                    lease=lease,
+                    managed=True,
+                    cwd=cwd,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=env,
+                    start_new_session=True,
+                    limit=8 * 1024 * 1024,
+                )
             )
+            try:
+                self.proc = await asyncio.shield(launch)
+            except asyncio.CancelledError:
+                # A subprocess may already exist when its creator is cancelled.
+                # Retain its handle and stop it before returning.
+                while not launch.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.shield(launch)
+                self.proc = launch.result()
+                raise
             assert self.proc.stderr
             self._stderr = asyncio.create_task(self._drain(self.proc.stderr))
         except BaseException:
-            self._unlock()
+            if self.proc is None:
+                self._unlock()
+            else:
+                cleanup = asyncio.create_task(self.close())
+                while not cleanup.done():
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.shield(cleanup)
+                cleanup.result()
             raise
 
     async def _drain(self, stream: asyncio.StreamReader) -> None:
@@ -129,41 +148,47 @@ class Transport:
         proc = self.proc
         if not proc:
             return
-        assert proc.stdin and proc.stdout
+
+        assert proc.stdin and proc.stdout and proc.stderr
         proc.stdin.close()
-        # Keep draining both pipes until all writers in the group have exited.
         drain = asyncio.create_task(self._discard(proc.stdout))
-        readers = [drain] + ([self._stderr] if self._stderr else [])
+        stderr = self._stderr or asyncio.create_task(self._drain(proc.stderr))
+        readers = [drain, stderr]
         stopped = False
         try:
-            for sig in (None, signal.SIGTERM, signal.SIGKILL):
-                if sig:
-                    with suppress(ProcessLookupError):
-                        os.killpg(proc.pid, sig)
+            # Give the app server a chance to exit on EOF. If it does not,
+            # request termination from the launcher, not a guessed process
+            # group. The subreaper escalates and reaps adopted descendants.
+            try:
+                await asyncio.wait_for(proc.wait(), 2)
+            except TimeoutError:
+                with suppress(ProcessLookupError):
+                    proc.terminate()
                 try:
-                    async with asyncio.timeout(2):
-                        await proc.wait()
-                        # The leader can exit before a child holding no pipes.
-                        while True:
-                            os.killpg(proc.pid, 0)
-                            await asyncio.sleep(0.05)
-                except ProcessLookupError:
-                    stopped = True
-                    break
-                except TimeoutError:
-                    continue
-            if not stopped:
-                raise CodexError("Process group did not stop")
+                    await asyncio.wait_for(proc.wait(), 8)
+                except TimeoutError as exc:
+                    raise CodexError("Managed Codex tree still stopping") from exc
+            stopped = True
             async with asyncio.timeout(2):
                 with suppress(BrokenPipeError, ConnectionResetError):
                     await proc.stdin.wait_closed()
                 await asyncio.gather(*readers)
         finally:
-            for task in readers:
-                task.cancel()
-            await asyncio.gather(*readers, return_exceptions=True)
-            if stopped:
-                self.proc = None
+            try:
+                if not stopped:
+                    # Cancellation or a cleanup deadline must not leave the
+                    # managed launcher waiting indefinitely for an EOF.
+                    with suppress(ProcessLookupError):
+                        proc.terminate()
+                for task in readers:
+                    task.cancel()
+                await asyncio.gather(*readers, return_exceptions=True)
+            finally:
+                if stopped:
+                    self.proc = None
+                self._stderr = stderr if stopped else None
+                # The supervisor inherited the same flock and keeps it until
+                # its last descendant exits. Never unlock the description.
                 self._unlock()
 
     @staticmethod

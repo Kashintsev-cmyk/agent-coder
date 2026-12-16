@@ -19,6 +19,7 @@ from agent_coder.telegram import executor_state
 
 _manager: CodexSessionManager | None = None
 _active: dict[tuple[int, str], str] = {}
+_admitting: dict[tuple[int, str], asyncio.Task[object]] = {}
 alerts: set[asyncio.Task[None]] = set()
 jobs: set[asyncio.Task[None]] = set()
 _busy: set[tuple[int, str]] = set()
@@ -141,15 +142,39 @@ async def select_session(chat_id: int, workspace: Path) -> str:
 
 async def cancel(chat_id: int, target: str | None = None) -> bool:
     identity = owner(chat_id)
-    ids = [tid for (c, _), tid in _active.items() if c == chat_id]
-    task_id = (
-        target if target in ids else ids[0] if not target and len(ids) == 1 else None
-    )
+    active = {key: tid for key, tid in _active.items() if key[0] == chat_id}
+    pending = {
+        key: task
+        for key, task in _admitting.items()
+        if key[0] == chat_id and not task.done()
+    }
 
-    if task_id is None:
+    if target:
+        # Explicit task IDs retain their original meaning; never use another
+        # user's task or guess an ID from a partial match.
+        key = next((key for key, tid in active.items() if tid == target), None)
+    else:
+        selected_id = executor_state.get_codex_session(chat_id)
+        selected = (chat_id, selected_id) if selected_id else None
+        keys = set(active) | set(pending)
+        key = (
+            selected
+            if selected is not None and selected in keys
+            else next(iter(keys))
+            if len(keys) == 1
+            else None
+        )
+    if key is None:
         return False
 
-    await manager().cancel(identity, task_id)
+    if key in active:
+        await manager().cancel(identity, active[key])
+        return True
+    task = pending.get(key)
+    if task is None:
+        return False
+    if not task.cancelling():
+        task.cancel()
     return True
 
 
@@ -183,7 +208,10 @@ async def execute(
     key = (chat_id, session_id)
     if key in _busy:
         raise RuntimeError("Task already running")
+    running = asyncio.current_task()
+    assert running is not None
     _busy.add(key)
+    _admitting[key] = running
     handle = None
 
     try:
@@ -199,6 +227,7 @@ async def execute(
             handle = admission.result()
             raise
         _active[key] = handle.id
+        _admitting.pop(key, None)
         if monitor:
             monitor.task_id = handle.id
 
@@ -247,6 +276,7 @@ async def execute(
         raise
 
     finally:
+        _admitting.pop(key, None)
         _active.pop(key, None)
         _busy.discard(key)
 

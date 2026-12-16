@@ -146,7 +146,8 @@ async def test_child_survives_leader(tmp_path, binary):
             assert os.getpgid(child) == proc.pid
             proc.stdin.close()
             assert await proc.wait() == 0
-            os.kill(child, 0)
+            with pytest.raises(ProcessLookupError):
+                os.kill(child, 0)
         with pytest.raises(ProcessLookupError):
             os.kill(child, 0)
         assert_closed(client, proc)

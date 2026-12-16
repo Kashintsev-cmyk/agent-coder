@@ -122,11 +122,16 @@ class WorkspaceLease:
             os.close(self._fd)
             self._fd = None
 
-    def command(self, *argv: str) -> tuple[tuple[str, ...], tuple[int, ...]]:
+    def command(
+        self, *argv: str, managed: bool = False
+    ) -> tuple[tuple[str, ...], tuple[int, ...]]:
         if self._fd is None:
             raise RuntimeError("Workspace lease expired")
-        guard = Path(__file__).with_name("_workspace_guard.py")
-        return (sys.executable, "-I", "-S", str(guard), *argv), (self._fd,)
+        guard = Path(__file__).with_name(
+            "_codex_guard.py" if managed else "_workspace_guard.py"
+        )
+        parent = (str(os.getpid()),) if managed else ()
+        return (sys.executable, "-I", "-S", str(guard), *parent, *argv), (self._fd,)
 
 
 _current: ContextVar[WorkspaceLease | None] = ContextVar(
@@ -178,12 +183,19 @@ def current_lease() -> WorkspaceLease | None:
 
 
 async def spawn(
-    *argv: str, lease: WorkspaceLease | None = None, **kwargs: Any
+    *argv: str,
+    lease: WorkspaceLease | None = None,
+    managed: bool = False,
+    **kwargs: Any,
 ) -> asyncio.subprocess.Process:
     """Use a separate group for subprocesses participating in a lease."""
     lease = lease or current_lease()
+    if managed and lease is None:
+        raise RuntimeError("Managed Codex requires a workspace lease")
     if lease is not None:
-        argv, fds = lease.command(*argv)
+        argv, fds = (
+            lease.command(*argv, managed=True) if managed else lease.command(*argv)
+        )
         kwargs.update(pass_fds=fds, start_new_session=True)
     return await asyncio.create_subprocess_exec(*argv, **kwargs)
 
