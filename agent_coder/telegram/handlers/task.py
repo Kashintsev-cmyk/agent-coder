@@ -515,7 +515,8 @@ async def handle_task_document(message: Message, bot: Bot) -> None:
         await _start_codex_task(bot, message, task_text)
         return
 
-    assert session is not None
+    if not (session is not None):
+        raise RuntimeError("Session unavailable")
 
     # Альбом документов: копим и запускаем ОДНУ задачу со всеми файлами —
     # юзер прислал пачку логов/конфигов, это одна проблема, а не N задач.

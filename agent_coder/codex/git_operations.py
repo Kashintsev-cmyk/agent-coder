@@ -108,7 +108,8 @@ async def run_git(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
-    assert proc.stdout is not None
+    if not (proc.stdout is not None):
+        raise RuntimeError("Git stdout unavailable")
     result = bytearray()
     try:
         async with asyncio.timeout(60):

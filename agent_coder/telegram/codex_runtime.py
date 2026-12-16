@@ -209,7 +209,8 @@ async def execute(
     if key in _busy:
         raise RuntimeError("Task already running")
     running = asyncio.current_task()
-    assert running is not None
+    if not (running is not None):
+        raise RuntimeError("Current task unavailable")
     _busy.add(key)
     _admitting[key] = running
     handle = None

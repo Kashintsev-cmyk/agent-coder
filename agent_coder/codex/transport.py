@@ -102,7 +102,8 @@ class Transport:
                         await asyncio.shield(launch)
                 self.proc = launch.result()
                 raise
-            assert self.proc.stderr
+            if not (self.proc.stderr):
+                raise RuntimeError("Codex stderr unavailable")
             self._stderr = asyncio.create_task(self._drain(self.proc.stderr))
         except BaseException:
             if self.proc is None:
@@ -127,7 +128,8 @@ class Transport:
             await self.proc.stdin.drain()
 
     async def receive(self) -> Message:
-        assert self.proc and self.proc.stdout
+        if not (self.proc and self.proc.stdout):
+            raise RuntimeError("Codex stdout unavailable")
         try:
             line = await self.proc.stdout.readline()
             if not line:
@@ -149,7 +151,8 @@ class Transport:
         if not proc:
             return
 
-        assert proc.stdin and proc.stdout and proc.stderr
+        if not (proc.stdin and proc.stdout and proc.stderr):
+            raise RuntimeError("Codex process pipes unavailable")
         proc.stdin.close()
         drain = asyncio.create_task(self._discard(proc.stdout))
         stderr = self._stderr or asyncio.create_task(self._drain(proc.stderr))

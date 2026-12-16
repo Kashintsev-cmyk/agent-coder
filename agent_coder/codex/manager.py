@@ -627,7 +627,8 @@ class CodexSessionManager:
             try:
                 await self._store.__aexit__()
             finally:
-                assert self._fd is not None
+                if not (self._fd is not None):
+                    raise RuntimeError("Manager lock unavailable")
                 os.close(self._fd)
                 self._fd = None
 

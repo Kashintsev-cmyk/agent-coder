@@ -62,7 +62,8 @@ class CodexClient:
         self._reader = asyncio.create_task(self._read())
         try:
             if self._on_process:
-                assert self._io.proc
+                if not (self._io.proc):
+                    raise RuntimeError("Codex process unavailable")
                 await self._on_process(self._io.proc.pid)
             info = await self._call(
                 "initialize",

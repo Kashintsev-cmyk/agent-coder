@@ -126,7 +126,8 @@ async def _inspect(path: Path, lease: WorkspaceLease, clean: Path, diff: bool) -
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
-    assert proc.stdout
+    if not (proc.stdout):
+        raise RuntimeError("Git stdout unavailable")
     output = bytearray()
     try:
         async with asyncio.timeout(6):

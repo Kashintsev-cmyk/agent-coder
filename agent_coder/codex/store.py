@@ -255,7 +255,8 @@ class SessionStore:
 
         def run() -> R:
             db = self._db
-            assert db is not None
+            if not (db is not None):
+                raise RuntimeError("Database unavailable")
             try:
                 with db:
                     if write:

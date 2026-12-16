@@ -112,7 +112,8 @@ class LocalServer:
 
     async def handle(self, reader, writer):
         current = asyncio.current_task()
-        assert current is not None
+        if not (current is not None):
+            raise RuntimeError("RPC task unavailable")
         self.clients.add(current)
         try:
             check_peer(writer)
