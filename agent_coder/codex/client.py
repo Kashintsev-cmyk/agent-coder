@@ -241,7 +241,9 @@ class CodexClient:
         )
         if self._model and result.get("model") != self._model:
             raise CodexError("Unexpected model")
-        self.thread_id = check_thread(result, self._io.cwd, self._io.write)
+        self.thread_id = check_thread(
+            result, self._io.cwd, self._io.write, self._io.network
+        )
         if resume is not None and resume != self.thread_id:
             raise CodexError("Thread mismatch")
         if self._on_thread:
@@ -251,7 +253,7 @@ class CodexClient:
             {
                 **options,
                 "threadId": self.thread_id,
-                "sandboxPolicy": sandbox_policy(self._io.write),
+                "sandboxPolicy": sandbox_policy(self._io.write, self._io.network),
                 "input": [{"type": "text", "text": text}],
             },
         )

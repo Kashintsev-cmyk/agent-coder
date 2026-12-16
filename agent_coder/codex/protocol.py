@@ -13,11 +13,11 @@ def policy(cwd: Path) -> Message:
     }
 
 
-def sandbox_policy(write: bool) -> Message:
+def sandbox_policy(write: bool, network: bool = False) -> Message:
     if write:
         return {
             "type": "workspaceWrite",
-            "networkAccess": False,
+            "networkAccess": network,
             "excludeSlashTmp": True,
             "excludeTmpdirEnvVar": True,
             "writableRoots": [],
@@ -25,20 +25,22 @@ def sandbox_policy(write: bool) -> Message:
     return {"type": "readOnly", "networkAccess": False}
 
 
-def check_thread(result: Message, cwd: Path, write: bool = False) -> str:
+def check_thread(
+    result: Message, cwd: Path, write: bool = False, network: bool = False
+) -> str:
     sandbox = result.get("sandbox") or {}
     if (
         any(result.get(k) != v for k, v in policy(cwd).items())
         or result.get("modelProvider") != "openai"
-        or sandbox.get("type") != sandbox_policy(write)["type"]
+        or sandbox.get("type") != sandbox_policy(write, network)["type"]
         or (
             write
             and (
-                sandbox != sandbox_policy(True)
+                sandbox != sandbox_policy(True, network)
                 or result.get("runtimeWorkspaceRoots", [str(cwd)]) != [str(cwd)]
             )
         )
-        or sandbox.get("networkAccess", False) is not False
+        or sandbox.get("networkAccess", False) is not (write and network)
     ):
         raise CodexError("Unexpected provider, workspace or permissions")
     return identifier(result, "thread")

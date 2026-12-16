@@ -633,7 +633,7 @@ async function loadSession(id) {
   if (session.workspace) $("project").value = session.workspace;
   $("current-session-scope").textContent =
     `${session.workspace || ""} · ${currentExecutor === "codex"
-      ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.profile || "default"} · ${session.model || "CLI"}`
+      ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${session.model || "CLI"}`
       : "Agent Coder"}`;
   $("codex-access").classList.toggle("hidden", currentExecutor !== "codex");
   $("codex-access").disabled = currentWrite ? false : !session.can_write;

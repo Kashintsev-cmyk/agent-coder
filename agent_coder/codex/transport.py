@@ -7,6 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from agent_coder.workspace_env import network_allowed, project_uv_env
 from agent_coder.workspace_lock import (
     WorkspaceBusy,
     WorkspaceLease,
@@ -32,6 +33,7 @@ class Transport:
         self.write = write
         self.home = home
         self.cwd = workspace.resolve(strict=True)
+        self.network = network_allowed(self.cwd, write)
         self.binary = binary.resolve(strict=True)
         self.proc: asyncio.subprocess.Process | None = None
         self._lock: WorkspaceLease | None = None
@@ -58,11 +60,17 @@ class Transport:
         try:
             args = []
             if self.write:
+                uv_env = project_uv_env(self.cwd)
+                uv_env["UV_PYTHON_DOWNLOADS"] = "never"
+                env.update(uv_env)
+                for key, value in uv_env.items():
+                    encoded = json.dumps(value, ensure_ascii=False)
+                    args.extend(["-c", f"shell_environment_policy.set.{key}={encoded}"])
                 for option in (
                     'sandbox_mode="workspace-write"',
                     "sandbox_workspace_write.exclude_slash_tmp=true",
                     "sandbox_workspace_write.exclude_tmpdir_env_var=true",
-                    "sandbox_workspace_write.network_access=false",
+                    f"sandbox_workspace_write.network_access={str(self.network).lower()}",
                     "sandbox_workspace_write.writable_roots=[]",
                 ):
                     args.extend(["-c", option])

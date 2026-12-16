@@ -130,8 +130,12 @@ def _target(path: Path, workspace: Path | None) -> Path:
 
 
 def _run(base: Path, args: list[str], timeout: int) -> None:
+    from agent_coder.workspace_env import project_uv_env
+
     env = clean_env()
     env.pop("PYTHONPATH", None)
+    if args[0] == "uv":
+        env.update(project_uv_env(base))
     for key in (
         "UV_CACHE_DIR",
         "UV_OFFLINE",

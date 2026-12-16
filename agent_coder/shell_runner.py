@@ -18,6 +18,7 @@ from pathlib import Path
 
 from agent_coder import workspace_lock
 from agent_coder.log_safety import mask_secrets
+from agent_coder.workspace_env import project_uv_env
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,10 @@ async def run_shell(
     if pipefail:
         cmd = "set -o pipefail\n" + cmd
     try:
-        if workspace_lock.current_lease() is not None:
+        lease = workspace_lock.current_lease()
+        if lease is not None:
+            if env is not None:
+                env = {**project_uv_env(lease.workspace), **env}
             proc = await workspace_lock.spawn(
                 "/bin/bash" if pipefail else "/bin/sh",
                 "-c",

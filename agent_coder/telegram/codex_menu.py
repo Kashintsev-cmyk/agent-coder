@@ -253,7 +253,15 @@ async def screen(chat: int, action: str):
     sid = session.id if session else ""
     mode = "Workspace-write" if sid and mgr.writing(sid) else "Read-only"
     model = state.pref(chat, "model:" + profile, "CLI")
+    from agent_coder.workspace_env import network_allowed
+
     context = f"👤 {escape(profile)} · {escape(model)} · {mode}"
+    if session and network_allowed(
+        session.workspace, mgr.writing(sid) and mgr.can_write(session.workspace)
+    ):
+        context += " · сеть разрешена"
+    else:
+        context += " · без сети"
     if session:
         context += f"\n📂 <code>{escape(str(session.workspace))}</code>"
     if name in {"stats", "limits"}:

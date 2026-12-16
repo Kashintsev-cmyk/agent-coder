@@ -120,6 +120,8 @@ class Bridge:
         )
 
     def session_json(self, mgr, session):
+        from agent_coder.workspace_env import network_allowed
+
         active = self.active_job("cx:" + session.id)
         return {
             "id": "cx:" + session.id,
@@ -131,6 +133,10 @@ class Bridge:
             "profile": session.profile_id,
             "status": session.status.value,
             "write": mgr.writing(session.id),
+            "network": network_allowed(
+                session.workspace,
+                mgr.writing(session.id) and mgr.can_write(session.workspace),
+            ),
             "can_write": mgr.can_write(session.workspace),
             "active_task_id": active.id if active else None,
         }
