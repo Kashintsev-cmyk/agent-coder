@@ -143,6 +143,13 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "/commit <message>",
         module="commands.py",
     ),
+    CommandSpec(
+        "push",
+        "git",
+        "отправить текущую ветку на GitHub после подтверждения",
+        "/push",
+        module="commands.py",
+    ),
     # inspect
     CommandSpec(
         "read",

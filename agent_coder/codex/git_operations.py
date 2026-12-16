@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 from contextlib import suppress
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -64,6 +65,7 @@ async def run_git(
     index: Path | None = None,
     worktree: Path | None = None,
     missing_ok: bool = False,
+    ssh: bool = False,
 ) -> bytes:
     env = {
         "PATH": "/usr/bin:/bin",
@@ -73,11 +75,25 @@ async def run_git(
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_ATTR_NOSYSTEM": "1",
-        "GIT_ALLOW_PROTOCOL": "",
+        "GIT_ALLOW_PROTOCOL": "ssh" if ssh else "",
+        "GIT_NO_REPLACE_OBJECTS": "1",
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_NO_LAZY_FETCH": "1",
         "GIT_LITERAL_PATHSPECS": "1",
     }
+    if ssh:
+        if not args or args[0] not in {"ls-remote", "push"}:
+            raise ValueError("Network operation not allowed")
+        env.update(
+            GIT_SSH_VARIANT="ssh",
+            GIT_SSH_COMMAND=(
+                "/usr/bin/ssh -F /dev/null -o BatchMode=yes "
+                "-o StrictHostKeyChecking=yes -o UpdateHostKeys=no "
+                "-o ConnectTimeout=10 -o ClearAllForwardings=yes "
+                "-o ForwardAgent=no -o PermitLocalCommand=no "
+                "-o IdentityAgent=none"
+            ),
+        )
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     env.update(
@@ -251,6 +267,11 @@ async def operation(
         head_digest = hashlib.sha256((clean / "HEAD").read_bytes()).hexdigest()
         fingerprint = ":".join((head, head_digest, index_digest(index)))
 
+        if kind == "push":
+            return await push_operation(
+                path, lease, clean, common, args, head, fingerprint, expected
+            )
+
         if kind == "stage":
             stage_paths(path, args)
             fingerprint += ":" + await asyncio.to_thread(stage_digest, path, args)
@@ -402,3 +423,194 @@ async def operation(
                 )
 
         return fingerprint, f"Worktree: {target}\nВетка: {branch}"
+
+
+def github_origin(value: str) -> str:
+    """Accept only a literal GitHub SSH repository, without option injection."""
+    match = re.fullmatch(
+        r"(?:git@github\.com:|ssh://git@github\.com/)"
+        r"([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9_.-]{1,100})",
+        value,
+        flags=re.ASCII,
+    )
+    if match is None:
+        raise ValueError("Push поддерживает только SSH origin на github.com")
+    owner, repo = match.groups()
+    repo = repo.removesuffix(".git")
+    if repo in {"", ".", ".."}:
+        raise ValueError("Некорректный репозиторий GitHub")
+    return f"git@github.com:{owner}/{repo}.git"
+
+
+def snapshot_config(common: Path, clean: Path) -> Path:
+    """Read a bounded regular file; never install repository config in Git."""
+    fd = os.open(common / "config", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
+            raise ValueError("Некорректная конфигурация origin")
+        data = stream.read(LIMIT + 1)
+    if len(data) > LIMIT:
+        raise ValueError("Некорректная конфигурация origin")
+    target = clean / "origin-config.snapshot"
+    target.write_bytes(data)
+    return target
+
+
+async def push_destination(
+    path: Path, lease: WorkspaceLease, clean: Path, common: Path
+) -> str:
+    config_file = await asyncio.to_thread(snapshot_config, common, clean)
+
+    async def values(key: str) -> list[str]:
+        output = await run_git(
+            path,
+            lease,
+            clean,
+            "config",
+            "--file",
+            str(config_file),
+            "--no-includes",
+            "--null",
+            "--get-all",
+            key,
+            missing_ok=True,
+        )
+        if not output:
+            return []
+        if not output.endswith(b"\0"):
+            raise ValueError("Некорректная конфигурация origin")
+        return output[:-1].decode("utf-8").split("\0")
+
+    urls = await values("remote.origin.url")
+    if len(urls) != 1:
+        raise ValueError("Нужен единственный SSH URL origin")
+    url = github_origin(urls[0])
+    pushurls = await values("remote.origin.pushurl")
+    if pushurls and (len(pushurls) != 1 or github_origin(pushurls[0]) != url):
+        raise ValueError("Отдельный или неоднозначный pushurl — только через SSH")
+    return url
+
+
+async def remote_head(
+    path: Path, lease: WorkspaceLease, clean: Path, url: str, branch: str
+) -> str:
+    output = await run_git(
+        path, lease, clean, "ls-remote", "--refs", "--", url, branch, ssh=True
+    )
+    if not output:
+        return ""
+    parts = output.decode("ascii").rstrip("\n").split("\t")
+    if (
+        len(parts) != 2
+        or parts[1] != branch
+        or not re.fullmatch(r"[0-9a-f]{40}", parts[0])
+    ):
+        raise RuntimeError("Неожиданный ответ удалённого Git")
+    return parts[0]
+
+
+async def push_operation(
+    path: Path,
+    lease: WorkspaceLease,
+    clean: Path,
+    common: Path,
+    args: list[str],
+    head: str,
+    fingerprint: str,
+    expected: str | None,
+) -> tuple[str, str]:
+    if args:
+        raise ValueError("Используй /push без аргументов")
+    if not head:
+        raise ValueError("Сначала создай commit")
+    branch = (
+        (await run_git(path, lease, clean, "symbolic-ref", "HEAD")).decode().strip()
+    )
+    if not re.fullmatch(r"refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", branch):
+        raise ValueError("Нужна обычная локальная ветка")
+    await run_git(path, lease, clean, "check-ref-format", branch)
+    url = await push_destination(path, lease, clean, common)
+    old = await remote_head(path, lease, clean, url, branch)
+    token = hashlib.sha256(
+        "\0".join((fingerprint, url, branch, head, old)).encode()
+    ).hexdigest()
+    if expected is not None and expected != token:
+        raise RuntimeError(
+            "HEAD, индекс, origin или удалённая ветка изменились. Повтори /push"
+        )
+
+    if old == head:
+        return token, f"Ветка уже синхронизирована: {url}\n{branch}\n{head}"
+
+    if old:
+        base = (
+            (
+                await run_git(
+                    path, lease, clean, "merge-base", old, head, missing_ok=True
+                )
+            )
+            .decode()
+            .strip()
+        )
+        if base != old:
+            raise RuntimeError(
+                "Не fast-forward или удалённый commit отсутствует локально. Проверь через SSH."
+            )
+
+    range_args = [head, "^" + old] if old else [head]
+    count = (
+        (await run_git(path, lease, clean, "rev-list", "--count", *range_args))
+        .decode()
+        .strip()
+    )
+    names = await run_git(
+        path,
+        lease,
+        clean,
+        "log",
+        "--format=",
+        "--name-only",
+        "-z",
+        "--root",
+        "-m",
+        "--no-renames",
+        *range_args,
+    )
+    files = sorted({name for name in names.decode("utf-8").split("\0") if name})
+    if any(
+        secret_path(name) or any(ord(c) < 32 or ord(c) == 127 for c in name)
+        for name in files
+    ):
+        raise ValueError(
+            "Исходящие коммиты содержат потенциально секретные или небезопасные пути"
+        )
+    if expected is not None:
+        # The refspec uses the confirmed object, not a mutable local branch.
+        await run_git(
+            path,
+            lease,
+            clean,
+            "push",
+            "--porcelain",
+            "--no-force",
+            "--no-follow-tags",
+            "--no-verify",
+            "--recurse-submodules=no",
+            "--",
+            url,
+            f"{head}:{branch}",
+            ssh=True,
+        )
+        return token, f"Push выполнен: {url}\n{branch}\n{head}"
+
+    shown = "\n".join(files[:12])
+    if len(files) > 12:
+        shown += f"\n… ещё {len(files) - 12} путей"
+    return token, (
+        f"Push в {url}\nВетка: {branch}\nCommit: {head}\n"
+        f"Удалённый HEAD: {old or 'новая ветка'}\n"
+        f"Коммитов: {count}; путей: {len(files)}\n{shown}\n"
+        "Отправляется история коммитов, не незакоммиченные файлы. "
+        "Проверка имён файлов не гарантирует отсутствие секретов в содержимом."
+    )

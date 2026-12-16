@@ -51,6 +51,7 @@
 | `/worktree <name> <branch>` | создать рабочее дерево и ветку | — | `commands.py` |
 | `/stage <file1> [file2 ...]` | добавить выбранные файлы в индекс | — | `commands.py` |
 | `/commit <message>` | создать локальный коммит | — | `commands.py` |
+| `/push` | отправить текущую ветку на GitHub после подтверждения | — | `commands.py` |
 
 ## 🔍 Просмотр кода
 

@@ -124,6 +124,13 @@ async def cmd_commit(message: Message) -> None:
     await prompt_operation(message, "commit")
 
 
+@router.message(Command("push"))
+async def cmd_push(message: Message) -> None:
+    from agent_coder.telegram.git_operations import prompt_operation
+
+    await prompt_operation(message, "push")
+
+
 @router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
     await _open_control(message, "home")
