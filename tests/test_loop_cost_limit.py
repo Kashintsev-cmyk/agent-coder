@@ -38,7 +38,7 @@ def _events() -> LoopEvents:
 
 
 def _session() -> Session:
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     return s
 
@@ -184,3 +184,14 @@ async def test_truncated_response_stops_without_retry(monkeypatch):
     assert s.total_usage.cost == pytest.approx(0.5)
     assert "лимита генерации" in res.error_message
     assert not any(m.get("tool_calls") for m in s.messages)
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))

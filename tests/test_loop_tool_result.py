@@ -1,5 +1,7 @@
 """Tool results are preserved losslessly in the live session history."""
 
+import pytest
+
 from agent_coder.agent.history_projection import _compact_consumed_read_results
 from agent_coder.agent.loop import AgentLoop, LoopEvents
 from agent_coder.agent.session import Session
@@ -29,7 +31,7 @@ class _EmptyRegistry:
 
 
 def test_append_tool_result_keeps_short_result_unchanged(monkeypatch) -> None:
-    session = Session(id="test-tool-result", workspace="/tmp", model="m")
+    session = Session(id="test-tool-result", workspace=_LOOP_TEST_WORKSPACE, model="m")
 
     async def request_approval(tc):
         return True
@@ -64,7 +66,7 @@ def test_append_tool_result_keeps_short_result_unchanged(monkeypatch) -> None:
 
 
 def test_read_result_is_kept_in_session_for_compression(monkeypatch) -> None:
-    session = Session(id="test-read-result", workspace="/tmp", model="m")
+    session = Session(id="test-read-result", workspace=_LOOP_TEST_WORKSPACE, model="m")
     loop = AgentLoop(
         session=session,
         client=None,  # type: ignore[arg-type]
@@ -115,3 +117,14 @@ def test_consumed_read_result_is_compacted_but_unconsumed_is_kept() -> None:
     assert "src/a.py" in messages[-2]["content"]
     assert "строки 12-18 из 40" in messages[-2]["content"]
     assert "FULL_FILE_CONTENT" not in messages[-2]["content"]
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))

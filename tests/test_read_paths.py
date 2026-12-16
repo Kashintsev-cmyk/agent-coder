@@ -101,7 +101,7 @@ def test_prompt_without_read_paths_no_block() -> None:
 
 
 def test_read_paths_roundtrip() -> None:
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.read_paths = {"x.py": "x.py (5): def foo"}
     s2 = Session.from_dict(s.to_dict())
     assert s2.read_paths == {"x.py": "x.py (5): def foo"}
@@ -206,7 +206,7 @@ def test_read_paths_keys_for_read_files() -> None:
 @pytest.mark.asyncio
 async def test_loop_records_read_paths() -> None:
     """После read_file в session.read_paths появляется digest."""
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     loop = AgentLoop(
         client=_ReadOnceClient(), registry=_Registry(), session=s, events=_events()
@@ -301,7 +301,7 @@ async def test_compress_resets_seen_paths(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.compression, "effective_context_tokens", effective)
 
     s = Session.new(
-        workspace="/tmp",
+        workspace=_LOOP_TEST_WORKSPACE,
         model="m",
         model_manual=True,
     )
@@ -328,3 +328,14 @@ async def test_compress_resets_seen_paths(monkeypatch) -> None:
 def test_ast_read_digest_keeps_range():
     header = "a.py (строки 2-4 из 6):"
     assert header in (make_read_digest("a.py", header + "\n    2│ @staticmethod") or "")
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))

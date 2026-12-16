@@ -78,7 +78,10 @@ def _events() -> LoopEvents:
 
 
 def _session(workspace: str = "/tmp") -> Session:
-    session = Session.new(workspace=workspace, model="test")
+    session = Session.new(
+        workspace=(_LOOP_TEST_WORKSPACE if workspace == "/tmp" else workspace),
+        model="test",
+    )
     session.messages = [{"role": "system", "content": "system"}]
     return session
 
@@ -151,3 +154,14 @@ async def test_check_before_mutation_does_not_close_the_gate() -> None:
         "ПРОВЕРКА ИЗМЕНЕНИЙ" in str(message.get("content", ""))
         for message in session.messages
     )
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))

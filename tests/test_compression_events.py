@@ -23,7 +23,7 @@ class _EmptyRegistry:
 
 
 def _mk_session(**kw) -> Session:
-    s = Session.new(workspace="/tmp", model="openai/gpt-6-luna")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="openai/gpt-6-luna")
     s.model_manual = True
     s.messages = [{"role": "system", "content": "SYS"}]
     for i in range(14):
@@ -162,3 +162,14 @@ def test_on_compression_defaults_to_none():
         request_approval=request_approval,
     )
     assert events.on_compression is None
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))

@@ -102,7 +102,7 @@ def _events() -> LoopEvents:
 
 
 def _session() -> Session:
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     return s
 
@@ -215,3 +215,14 @@ def test_stops_immediately_on_catastrophic_cache_reset() -> None:
     # Почти весь следующий большой запрос записан заново:
     # аварийная защита срабатывает сразу, не дожидаясь второго промаха.
     assert g.observe(117_624, 8_352, 109_269) is True
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))

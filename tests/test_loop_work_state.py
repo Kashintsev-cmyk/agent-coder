@@ -33,7 +33,7 @@ def _events() -> LoopEvents:
 
 
 def _session() -> Session:
-    return Session(id="test-ws", workspace="/tmp", model="m")
+    return Session(id="test-ws", workspace=_LOOP_TEST_WORKSPACE, model="m")
 
 
 def _loop(session: Session) -> AgentLoop:
@@ -219,13 +219,13 @@ class _ScriptedClient:
 
 
 def _audit_session() -> Session:
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     return s
 
 
 def _act_session() -> Session:
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     return s
 
@@ -265,7 +265,7 @@ async def test_plan_guard_not_triggered(monkeypatch) -> None:
     ]
     client = _ScriptedClient(responses, fallback=_update({"todo+": ["bug"]}))
 
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     loop = AgentLoop(client=client, registry=_WsRegistry(), session=s, events=_events())
     res = await loop.run("план")
@@ -273,3 +273,14 @@ async def test_plan_guard_not_triggered(monkeypatch) -> None:
     # 2 read + 1 done = 3; guard не для PLAN → 4-го вызова нет
     assert client.calls == 3
     assert res.work_state_updates == 0
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))

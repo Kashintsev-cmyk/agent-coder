@@ -75,7 +75,7 @@ async def test_no_progress_stops_read_loop(monkeypatch) -> None:
     monkeypatch.setattr(loop_mod.config, "MAX_ITERATIONS_NO_PROGRESS", 5)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_TASK", 10_000.0)
     monkeypatch.setattr(loop_mod.config, "MAX_COST_PER_SESSION", 10_000.0)
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _AlwaysReadClient()
     loop = AgentLoop(
@@ -146,7 +146,7 @@ async def test_work_state_distinct_facts_not_a_loop(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -216,7 +216,7 @@ async def test_unique_paths_are_progress_in_plan(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -366,7 +366,7 @@ async def test_user_rejection_not_progress(monkeypatch) -> None:
         request_approval=_reject,
     )
 
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _AlwaysWriteClient()
     loop = AgentLoop(client=client, registry=_WriteRegistry(), session=s, events=events)
@@ -491,7 +491,7 @@ async def test_identical_calls_with_different_results_not_stopped(monkeypatch) -
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -553,7 +553,7 @@ async def test_distinct_files_continue_despite_legacy_read_limit(monkeypatch) ->
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    session = Session.new(workspace="/tmp", model="m")
+    session = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     session.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     agent_loop = AgentLoop(
@@ -610,7 +610,7 @@ async def test_identical_calls_stopped_by_detector() -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())
@@ -678,7 +678,7 @@ async def test_different_failed_shell_commands_trigger_watchdog(monkeypatch) -> 
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    session = Session.new(workspace="/tmp", model="m")
+    session = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     session.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     agent_loop = AgentLoop(
@@ -707,3 +707,14 @@ def _structured_read(args):
         ToolStatus.SUCCESS_NO_CHANGE,
         read_fragments=(ReadFragment(str(args["path"]), 0, 1, "test-content"),),
     )
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))

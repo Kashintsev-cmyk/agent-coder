@@ -65,7 +65,7 @@ def _events() -> LoopEvents:
 
 
 def _session() -> Session:
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=_LOOP_TEST_WORKSPACE, model="m")
     s.messages = [{"role": "system", "content": "S"}]
     return s
 
@@ -189,3 +189,14 @@ async def test_tool_stats_and_task_metrics_are_recorded(monkeypatch, caplog) -> 
     assert "task_active=false" in endings[0]
     assert "revision=" in endings[0]
     assert "duration_ms=" in endings[0]
+
+
+# A separate real workspace per test. Keep production locking enabled.
+_LOOP_TEST_WORKSPACE = ""
+
+
+@pytest.fixture(autouse=True)
+def _isolate_loop_test_workspace(tmp_path, monkeypatch):
+    workspace = tmp_path / "loop-workspace"
+    workspace.mkdir()
+    monkeypatch.setitem(globals(), "_LOOP_TEST_WORKSPACE", str(workspace))
