@@ -1,0 +1,24 @@
+[telegram]
+dependencies = ["aiogram>=3.13,<4"]
+env = "BOT_TOKEN="
+run = "Экспортируй BOT_TOKEN в окружение процесса."
+
+[web]
+dependencies = ["aiohttp>=3.12,<4"]
+run = "Проверка API через GET http://127.0.0.1:8080/health."
+docker_env = "ENV HOST=0.0.0.0\nEXPOSE 8080\n"
+
+[postgresql]
+dependencies = ["psycopg[binary]>=3.2"]
+env = "DATABASE_URL="
+storage = "Экспортируй DATABASE_URL для PostgreSQL. Базу и роли подготовь отдельно."
+
+[sqlite]
+docker_data = " && mkdir -p data && chown 10001:10001 data"
+storage = "Используй sqlite3 из стандартной библиотеки. Создай data/ перед первой записью в data/app.sqlite3."
+
+[systemd]
+deployment = "Проверь пользователя, группу и пути в deploy/@project@.service. Для разрешённых служб используй botctl status @project@ и botctl logs @project@. Журналы доступны через journald."
+
+[docker]
+deployment = "Собери образ из корня проекта через docker build -f deploy/Dockerfile . после создания uv.lock. Передай переменные при запуске. Для SQLite подключи постоянный том /app/data с правом записи для UID 10001."

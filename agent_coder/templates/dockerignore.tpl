@@ -1,0 +1,9 @@
+*
+!pyproject.toml
+!uv.lock
+!src/
+!src/**
+**/.env*
+**/*.db*
+**/*.sqlite*
+**/__pycache__/

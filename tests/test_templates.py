@@ -31,9 +31,9 @@ def test_templates_nonempty() -> None:
 def test_snippet_targets_py312_and_uv() -> None:
     files = importlib.resources.files("agent_coder.templates")
     snippet = files.joinpath("pyproject-snippet.toml").read_text(encoding="utf-8")
-    assert "py312" in snippet or ">=3.12" in snippet, "snippet must target py312"
+    assert "@target@" in snippet and ">=@python@" in snippet
     ci = files.joinpath("ci-template.yml").read_text(encoding="utf-8")
-    assert "3.12" in ci and "3.13" in ci, "ci matrix must be 3.12/3.13"
+    assert "@matrix@" in ci and "uv sync --locked" in ci
     reqs = files.joinpath("requirements-dev-base.in").read_text(encoding="utf-8")
     assert "uv" in reqs.lower() or "pip-tools" not in reqs, "reqs must be uv-based"
 
@@ -42,8 +42,11 @@ def test_templates_include_mypy() -> None:
     """mypy — часть базы: секция в сниппете, зависимость и шаг CI."""
     files = importlib.resources.files("agent_coder.templates")
     snippet = files.joinpath("pyproject-snippet.toml").read_text(encoding="utf-8")
+    assert "[dependency-groups]" in snippet
     assert "[tool.mypy]" in snippet, "snippet must define [tool.mypy]"
-    assert 'files = ["app"]' in snippet, "snippet must set mypy files placeholder"
+    assert 'files = ["src/@package@"]' in snippet, (
+        "snippet must set mypy files placeholder"
+    )
     reqs = files.joinpath("requirements-dev-base.in").read_text(encoding="utf-8")
     assert "mypy" in reqs, "requirements-dev-base.in must list mypy"
     ci = files.joinpath("ci-template.yml").read_text(encoding="utf-8")

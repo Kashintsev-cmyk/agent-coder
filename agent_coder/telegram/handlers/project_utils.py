@@ -8,13 +8,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from dataclasses import asdict
 from pathlib import Path
 
 from aiogram.types import Message
 
 from agent_coder.agent.session import Session
 from agent_coder.config import config
-from agent_coder.scaffold import scaffold_project
+from agent_coder.scaffold import OPTIONS, ProjectProfile, scaffold_project
 from agent_coder.standard import bots_dir
 from agent_coder.telegram import codex_menu, executor_state, keyboards
 from agent_coder.telegram import state as tg_state
@@ -63,20 +64,46 @@ def _validate_project_name(name: str) -> str | None:
     return None
 
 
-async def _create_project_on_disk(name: str) -> Path:
-    """Создать проект по стандарту bots/ через scaffold_project.
+def _parse_project(text: str) -> tuple[str, str]:
+    """Pack choices into Telegram's 64-byte callback limit."""
+    name, *args = text.split()
+    if err := _validate_project_name(name):
+        raise ValueError(err)
+    kwargs = {}
+    for arg in args:
+        key, _, value = arg.partition("=")
+        if key not in OPTIONS or key in kwargs:
+            raise ValueError("Используй key=value: " + ", ".join(OPTIONS))
+        kwargs[key] = value
+    profile = ProjectProfile(**kwargs)
+    code = "".join(
+        str(OPTIONS[key].index(value)) for key, value in asdict(profile).items()
+    )
+    return name, f"{name}:{code}" if args else name
 
-    Единый путь: Telegram /new и GitHub-репо (ghnew) используют scaffold
-    из agent_coder/templates/. Возвращает Path, бросает при ошибке.
-    """
-    default_dir = _PROJECTS_DEFAULT_DIR
-    target = (default_dir / name).resolve()
+
+def _unpack_project(data: str) -> tuple[str, ProjectProfile]:
+    name, _, code = data.partition(":")
+    if not code:
+        return name, ProjectProfile()
     try:
-        target.relative_to(default_dir.resolve())
-    except ValueError:
-        raise ValueError(f"путь вне {default_dir}") from None
+        return name, ProjectProfile(
+            **{
+                key: choices[int(index)]
+                for (key, choices), index in zip(OPTIONS.items(), code, strict=True)
+            }
+        )
+    except (IndexError, ValueError) as exc:
+        raise ValueError("Неверный профиль") from exc
 
-    report = await asyncio.to_thread(scaffold_project, name, target=target)
+
+async def _create_project_on_disk(
+    name: str, profile: ProjectProfile | None = None
+) -> Path:
+    target = _PROJECTS_DEFAULT_DIR / name
+    report = await asyncio.to_thread(
+        scaffold_project, name, workspace=_PROJECTS_DEFAULT_DIR, profile=profile
+    )
     if "error" in report:
         if report["error"] == "target_not_empty":
             raise FileExistsError(f"уже существует: {target}")

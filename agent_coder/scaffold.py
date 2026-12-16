@@ -1,51 +1,34 @@
-"""Bootstrap нового проекта из agent_coder/templates/.
-
-Core — scaffold_project(project, target=None). Не знает про UI:
-CLI (agent-coder-scaffold) и Telegram (/scaffold) — тонкие адаптеры.
-Существующие файлы не перезаписывает; непустой target -> error.
-"""
+"""Offline project creation and explicit uv bootstrap shared by all transports."""
 
 from __future__ import annotations
 
+import grp
 import importlib.resources
+import json
+import keyword
+import os
+import pwd
 import re
 import subprocess
+import sys
+import tomllib
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from agent_coder.project_profile import OPTIONS, ProjectProfile, is_v2
+from agent_coder.shell_runner import clean_env
 from agent_coder.standard.paths import bots_dir
-
-_PACKAGE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
-
-_MAIN_PY = '''"""Entry point {project}."""
-
-
-def main() -> None:
-    print("hello from {project}")
-
-
-if __name__ == "__main__":
-    main()
-'''
-
-_SMOKE_TEST = '''"""Smoke test: проект собран, импортируется."""
-
-from __future__ import annotations
-
-
-def test_smoke() -> None:
-    assert True
-'''
 
 
 def package_name(project: str) -> str:
-    """snake_case от имени проекта; ValueError, если не валидный identifier."""
     pkg = project.replace("-", "_").replace(".", "_").lower()
-    if not _PACKAGE_NAME_RE.match(pkg):
-        raise ValueError(
-            f"недопустимое имя пакета: {pkg!r} "
-            f"(нужно [a-z][a-z0-9_]*, проекта {project!r})"
-        )
+    if (
+        not re.fullmatch(r"[a-zA-Z](?:[a-zA-Z0-9._-]{0,38}[a-zA-Z0-9])?", project)
+        or keyword.iskeyword(pkg)
+        or pkg in sys.stdlib_module_names
+    ):
+        raise ValueError(f"недопустимое имя пакета: {project!r}")
     return pkg
 
 
@@ -54,154 +37,147 @@ def _read_template(name: str) -> str:
     return files.joinpath(name).read_text(encoding="utf-8")
 
 
-def _render_pyproject(project: str, package: str, description: str) -> str:
-    snippet = _read_template("pyproject-snippet.toml")
-    snippet = snippet.replace('source = ["app"]', f'source = ["{package}"]')
-    snippet = snippet.replace('files = ["app"]', f'files = ["{package}"]')
-    return (
-        "[project]\n"
-        f'name = "{project}"\n'
-        'version = "0.1.0"\n'
-        f'description = "{description}"\n'
-        'requires-python = ">=3.12"\n'
-        'license = "LicenseRef-Proprietary"\n'
-        "\n"
-        "[build-system]\n"
-        'requires = ["setuptools>=68"]\n'
-        'build-backend = "setuptools.build_meta"\n'
-        "\n"
-        "[tool.setuptools]\n"
-        'py-modules = ["main"]\n'
-        "\n"
-        "[tool.setuptools.packages.find]\n"
-        f'include = ["{package}*"]\n'
-        "\n" + snippet
-    )
-
-
-def _render_readme(project: str, package: str) -> str:
-    return (
-        f"# {project}\n"
-        "\n"
-        "Описание проекта.\n"
-        "\n"
-        "## Установка\n"
-        "\n"
-        "    python3.12 -m venv .venv\n"
-        "    source .venv/bin/activate\n"
-        "    uv pip install -r requirements-dev.txt\n"
-        "\n"
-        "## Запуск\n"
-        "\n"
-        f"    python -m {package}\n"
-        "\n"
-        "## Структура\n"
-        "\n"
-        f"    {package}/        # код\n"
-        "    tests/            # pytest\n"
-        "    main.py           # entry point\n"
-        "\n"
-        "## Перезапуск (systemd-бот)\n"
-        "\n"
-        "Единый способ — `systemctl`; на хосте с `botctl` (обёртка над\n"
-        "`systemctl`/`journalctl`, `/usr/local/bin/botctl`, требует sudo):\n"
-        "\n"
-        "    # вариант 1: напрямую systemd (работает всегда)\n"
-        f"    sudo systemctl restart {project}-bot.service\n"
-        f"    sudo systemctl status {project}-bot.service\n"
-        "\n"
-        "    # вариант 2: через botctl (короче, есть logs/logs-follow)\n"
-        f"    sudo botctl restart {project}-bot\n"
-        f"    sudo botctl status {project}-bot\n"
-        f"    sudo botctl logs-follow {project}-bot\n"
-        "\n"
-        "Имя юнита — `<проект>-bot.service` (дефисы, не подчёркивания).\n"
-        "Ошибка `Unit ... could not be found` = имя юнита не совпадает.\n"
-        "После правки кода: рестарт → `status` (active/running) → `logs`\n"
-        "без traceback. Проверки до рестарта: `ruff check .` и `pytest -q`.\n"
-        "\n"
-        "## Проверки\n"
-        "\n"
-        "    ruff check .            # линт\n"
-        "    ruff format --check .   # форматирование\n"
-        "    mypy                    # типы (конфиг в pyproject.toml)\n"
-        "    pytest -q --cov --cov-report=term-missing  # тесты + покрытие\n"
-        "    bandit -q -r .                 # анализ безопасности\n"
-        "    pip-audit -r requirements-dev.txt  # уязвимости зависимостей\n"
-        "    python -m build                # сборка дистрибутива\n"
-    )
-
-
-def _write_if_missing(path: Path, content: str) -> bool:
-    """Записать, если файла нет. Существующий не трогаем."""
-    if path.is_file():
-        return False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-    return True
-
-
-def _build_files(project: str, package: str, description: str) -> dict[str, str]:
-    return {
-        "pyproject.toml": _render_pyproject(project, package, description),
-        "AGENTS.md": _read_template("AGENTS.md"),
-        ".gitignore": _read_template(".gitignore-base"),
-        "README.md": _render_readme(project, package),
-        "requirements.in": "# Прод-зависимости\n",
-        "requirements-dev.in": _read_template("requirements-dev-base.in"),
-        "requirements-dev.txt": (
-            "# Lock-файл (placeholder, не пин). Перегенерировать:\n"
-            "#   uv pip compile --universal requirements-dev.in -o requirements-dev.txt\n"
-            "-r requirements-dev.in\n"
+def _build_files(
+    project: str, package: str, description: str, profile: ProjectProfile, base: Path
+) -> dict[str, str]:
+    settings = tomllib.loads(_read_template("profile.toml"))
+    kind = settings.get(profile.kind, {})
+    db = settings.get(profile.database, {})
+    env = [part["env"] for part in (kind, db) if "env" in part]
+    run = f"python -m {package}"
+    if profile.kind == "library":
+        run = f'python -c "import {package}"'
+    elif profile.kind == "cli":
+        run = f"{project} --help"
+    values = {
+        **asdict(profile),
+        "project": project,
+        "package": package,
+        "description": json.dumps(description, ensure_ascii=False).replace(
+            "\x7f", r"\u007f"
         ),
-        ".github/workflows/ci.yml": _read_template("ci-template.yml"),
-        f"{package}/__init__.py": f'"""{project} package."""\n',
-        f"{package}/__main__.py": _MAIN_PY.format(project=project),
-        "main.py": _MAIN_PY.format(project=project),
-        "tests/__init__.py": "",
-        "tests/test_smoke.py": _SMOKE_TEST,
+        "target": "py" + profile.python.replace(".", ""),
+        "matrix": json.dumps(
+            ["3.12", "3.13"] if profile.python == "3.12" else [profile.python]
+        ),
+        "dependencies": json.dumps(
+            kind.get("dependencies", []) + db.get("dependencies", [])
+        ),
+        "run": kind.get("run", "") + f"\n\n    {run}",
+        "storage": db.get("storage", ""),
+        "deployment": settings.get(profile.deploy, {})
+        .get("deployment", "")
+        .replace("@project@", project),
+        "docker_env": kind.get("docker_env", ""),
+        "docker_data": db.get("docker_data", ""),
     }
 
+    def render(name: str) -> str:
+        return re.sub(r"@(\w+)@", lambda m: values[m[1]], _read_template(name))
 
-def _git_init(base: Path) -> str:
-    """git init + add + initial commit. Возвращает статус."""
+    values["scripts"] = render("scripts.tpl") if profile.kind == "cli" else ""
+    src = f"src/{package}"
+    files = {
+        "pyproject.toml": render("pyproject-snippet.toml"),
+        ".python-version": profile.python + "\n",
+        ".gitignore": _read_template(".gitignore-base"),
+        ".github/workflows/ci.yml": render("ci-template.yml"),
+        "README.md": render("README.md"),
+        "AGENTS.md": _read_template("AGENTS.md"),
+        "docs/operations.md": render("operations.md"),
+        f"{src}/__init__.py": render("init.tpl"),
+        "tests/test_smoke.py": render("smoke.tpl"),
+    }
+    if profile.kind != "library":
+        files[f"{src}/__main__.py"] = render(f"{profile.kind}.tpl")
+    if env:
+        files[".env.example"] = "\n".join(env) + "\n"
+    if profile.deploy == "systemd":
+        user = pwd.getpwuid(os.geteuid()).pw_name
+        group = grp.getgrgid(os.getegid()).gr_name
+        if not re.fullmatch(r"[/\w.-]+", str(base)) or not all(
+            re.fullmatch(r"[\w.-]+", x) for x in (user, group)
+        ):
+            raise ValueError("Недопустимый путь или учётная запись systemd")
+        values.update(
+            user=user,
+            group=group,
+            path=str(base),
+            environment=f"EnvironmentFile={base}/.env\n" if env else "",
+        )
+        files[f"deploy/{project}.service"] = render("service.tpl")
+    elif profile.deploy == "docker":
+        files["deploy/Dockerfile"] = render("docker.tpl")
+        files[".dockerignore"] = render("dockerignore.tpl")
+    return files
+
+
+def _target(path: Path, workspace: Path | None) -> Path:
+    if os.geteuid() == 0:
+        raise PermissionError("Создание и bootstrap от root запрещены")
+    root = (workspace or bots_dir()).absolute()
+    base = path.absolute()
+    if (
+        ".." in base.parts
+        or base.parent != root
+        or base == root
+        or base.name.startswith(".")
+    ):
+        raise ValueError(f"путь вне workspace {root}")
+    if any(p.is_symlink() for p in (base, *base.parents)):
+        raise ValueError("Символические ссылки запрещены")
+    return base
+
+
+def _run(base: Path, args: list[str], timeout: int) -> None:
+    env = clean_env()
+    env.pop("PYTHONPATH", None)
+    for key in (
+        "UV_CACHE_DIR",
+        "UV_OFFLINE",
+        "UV_NO_INDEX",
+        "UV_FIND_LINKS",
+        "UV_PYTHON_DOWNLOADS",
+        "SSL_CERT_FILE",
+    ):
+        if key in os.environ:
+            env[key] = os.environ[key]
+    env["UV_PROJECT_ENVIRONMENT"] = str(base / ".venv")
     try:
         subprocess.run(
-            ["git", "init", "-q"],
-            cwd=base,
-            check=True,
-            timeout=10,
-            capture_output=True,
+            args, cwd=base, env=env, check=True, capture_output=True, timeout=timeout
         )
-        subprocess.run(
-            ["git", "add", "."],
-            cwd=base,
-            check=True,
-            timeout=10,
-            capture_output=True,
-        )
-        subprocess.run(
-            [
-                "git",
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "user.name=agent-coder",
-                "-c",
-                "user.email=agent-coder@localhost",
-                "commit",
-                "-q",
-                "-m",
-                "Initial commit",
-            ],
-            cwd=base,
-            check=True,
-            timeout=10,
-            capture_output=True,
-        )
-        return "initialized"
-    except (subprocess.CalledProcessError, FileNotFoundError) as e:
-        return f"failed: {e}"
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"{' '.join(args)}: timeout {timeout}s") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"{' '.join(args)}: exit {exc.returncode}") from exc
+
+
+def _ensure_lock(base: Path, timeout: int) -> None:
+    if not (base / "uv.lock").exists():
+        _run(base, ["uv", "lock"], timeout)
+    if not (base / "uv.lock").is_file():
+        raise RuntimeError("uv не создал локальный uv.lock")
+
+
+def bootstrap_project(
+    path: Path, *, workspace: Path | None = None, timeout: int = 180
+) -> None:
+    """Run only for a trusted project. Keep successful steps for retry."""
+    base = _target(path, workspace)
+    if not (base / "pyproject.toml").is_file() or any(
+        (base / name).is_symlink()
+        for name in ("pyproject.toml", ".python-version", "uv.lock", ".venv", "uv.toml")
+    ):
+        raise ValueError("Небезопасный или неполный проект")
+    data = tomllib.loads((base / "pyproject.toml").read_text())
+    if not is_v2(data):
+        raise ValueError("bootstrap поддерживает только проекты v2")
+    _ensure_lock(base, timeout)
+    _run(base, ["uv", "sync", "--locked", "--group", "dev"], timeout)
+    python = str(base / ".venv/bin/python")
+    _run(base, ["uv", "pip", "check", "--python", python], timeout)
+    _run(base, [python, "-m", "pytest", "-q", "tests/test_smoke.py"], timeout)
 
 
 def scaffold_project(
@@ -210,39 +186,92 @@ def scaffold_project(
     *,
     description: str = "",
     git_init: bool = True,
+    profile: ProjectProfile | None = None,
+    workspace: Path | None = None,
+    bootstrap: bool = False,
 ) -> dict[str, Any]:
-    """Создать структуру проекта. Существующие файлы не трогает.
-
-    Возвращает dict: project, package, path, created, skipped, git
-    или error="target_not_empty".
-    """
+    """Create one direct child of the configured workspace. Never commit or deploy."""
     package = package_name(project)
-    base = (target if target is not None else bots_dir() / project).resolve()
-
+    base = _target(target or (workspace or bots_dir()) / project, workspace)
     report: dict[str, Any] = {
         "project": project,
         "package": package,
         "path": str(base),
         "created": [],
         "skipped": [],
+        "bootstrap": "pending",
     }
-
     if base.exists() and not base.is_dir():
-        report["error"] = "target_is_file"
-        return report
+        return {**report, "error": "target_is_file"}
     if base.exists() and any(base.iterdir()):
-        report["error"] = "target_not_empty"
-        return report
-
-    base.mkdir(parents=True, exist_ok=True)
-
-    for rel, content in _build_files(project, package, description).items():
-        if _write_if_missing(base / rel, content):
+        return {**report, "error": "target_not_empty"}
+    files = _build_files(
+        project, package, description, profile or ProjectProfile(), base
+    )
+    try:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for rel, content in files.items():
+            path = base / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.parent.resolve() != path.parent:
+                raise ValueError("Символические ссылки запрещены")
+            with path.open("x", encoding="utf-8") as f:
+                f.write(content)
             report["created"].append(rel)
-        else:
-            report["skipped"].append(rel)
+        if git_init:
+            _run(base, ["git", "init", "-q"], 10)
+            report["git"] = "initialized"
+        if bootstrap:
+            report["bootstrap"] = "failed"
+            bootstrap_project(base, workspace=workspace)
+            report["bootstrap"] = "ready"
 
-    if git_init:
-        report["git"] = _git_init(base)
-
+    except (OSError, RuntimeError, ValueError) as exc:
+        report["error"] = str(exc)
+    if bootstrap and (base / "uv.lock").is_file():
+        report["created"].append("uv.lock")
     return report
+
+
+def prepare_initial_commit(path: Path, *, workspace: Path) -> None:
+    """Only after explicit GitHub confirmation. Publish just the unchanged scaffold."""
+    base = _target(path, workspace)
+    package = package_name(base.name)
+    if not (base / ".git").is_dir() or (base / ".git").is_symlink():
+        raise ValueError("Нет локального репозитория")
+    if any(
+        (base / name).is_symlink() for name in ("pyproject.toml", ".python-version")
+    ):
+        raise ValueError("Символические ссылки запрещены")
+    data = tomllib.loads((base / "pyproject.toml").read_text())
+    settings = data["tool"]["agent-coder"]
+    profile = ProjectProfile(
+        **{key: settings[key] for key in OPTIONS if key != "python"},
+        python=(base / ".python-version").read_text().strip(),
+    )
+    files = _build_files(base.name, package, "", profile, base)
+    for name, content in files.items():
+        file = base / name
+        if file.resolve() != file or file.read_text() != content:
+            raise ValueError("Файлы изменились. Проверь их перед ручной публикацией.")
+    if any(
+        (base / name).exists() or (base / name).is_symlink()
+        for name in ("uv.toml", "uv.lock", ".git/index")
+    ):
+        raise ValueError("Проект уже изменён. Проверь Git и lock перед публикацией.")
+    _ensure_lock(base, 180)
+    _run(base, ["git", "add", "--", *files, "uv.lock"], 10)
+    _run(
+        base,
+        [
+            "git",
+            "-c",
+            "user.name=agent-coder",
+            "-c",
+            "user.email=agent-coder@localhost",
+            "commit",
+            "-qm",
+            "Initial commit",
+        ],
+        30,
+    )

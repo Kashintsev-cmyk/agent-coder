@@ -1,56 +1,55 @@
-# Фрагмент для pyproject.toml нового проекта.
-# agent-coder scaffold подставляет source = ["<package>"] автоматически;
-# при ручном копировании замените source = ["app"] на имя пакета.
+[project]
+name = "@project@"
+version = "0.1.0"
+description = @description@
+requires-python = ">=@python@"
+license = "LicenseRef-Proprietary"
+dependencies = @dependencies@
+@scripts@
+[dependency-groups]
+dev = [
+    "ruff>=0.14", "mypy>=1.15", "pytest>=8", "pytest-asyncio>=0.25",
+    "pytest-cov>=5", "bandit>=1.8", "pip-audit>=2.8", "build>=1.2",
+]
+
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["@package@", "@package@.*"]
+
+[tool.uv.workspace]
+members = []
+
+[tool.agent-coder]
+standard = 2
+kind = "@kind@"
+purpose = "@purpose@"
+stage = "@stage@"
+database = "@database@"
+deploy = "@deploy@"
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "-v --tb=short --strict-markers"
-markers = [
-    "slow: медленные тесты (skip: -m 'not slow')",
-    "integration: требуют внешних сервисов",
-]
-filterwarnings = [
-    "ignore::DeprecationWarning",
-]
 
 [tool.ruff]
 line-length = 88
-target-version = "py312"
+target-version = "@target@"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
 ignore = ["E501"]
 
 [tool.mypy]
-python_version = "3.12"
-# Что проверять: пакет проекта (scaffold подставит его имя сюда).
-# CI запускает `mypy` без аргументов — список берётся из files.
-files = ["app"]
-# Мягкий профиль: ловит явные ошибки, не мешает писать код.
-# Ужесточать до strict = true по мере покрытия типами.
+python_version = "@python@"
+files = ["src/@package@"]
 check_untyped_defs = true
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_configs = true
 warn_unused_ignores = true
-warn_return_any = true
-# Сторонние библиотеки без стабов не должны валить проверку.
 ignore_missing_imports = true
 
 [tool.coverage.run]
-source = ["app"]
+source = ["@package@"]
 branch = true
-omit = ["*/tests/*", "*/.venv/*", "*/__pycache__/*"]
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = false
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-    "raise NotImplementedError",
-    "if __name__ == .__main__.:",
-    "\\.\\.\\.",
-]

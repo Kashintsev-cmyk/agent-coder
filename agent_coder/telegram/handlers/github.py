@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from pathlib import Path
@@ -14,6 +15,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from agent_coder.config import config
+from agent_coder.scaffold import prepare_initial_commit
 from agent_coder.shell_runner import run_shell
 from agent_coder.telegram import codex_menu, keyboards
 from agent_coder.telegram.renderer import html_escape
@@ -22,6 +24,8 @@ from .project_utils import (
     _PROJECTS_DEFAULT_DIR,
     _create_project_on_disk,
     _create_session,
+    _parse_project,
+    _unpack_project,
     _validate_project_name,
 )
 from .shared import panel_callbacks, require_agent, router
@@ -77,6 +81,9 @@ async def _gh_create_and_push(
 
     Возвращает html_url. Бросает исключение при ошибке.
     """
+    await asyncio.to_thread(
+        prepare_initial_commit, path, workspace=_PROJECTS_DEFAULT_DIR
+    )
     html_url = await _gh_create_repo_only(name, private=private, path=path)
 
     r = await run_shell(
@@ -120,12 +127,11 @@ async def cmd_ghnew(message: Message) -> None:
         )
         return
 
-    name = parts[1].strip()
-    err = _validate_project_name(name)
-    if err:
-        await message.answer(f"❌ Имя: {html_escape(err)}", parse_mode="HTML")
+    try:
+        name, callback = _parse_project(parts[1].strip())
+    except ValueError as exc:
+        await message.answer(str(exc))
         return
-
     target = (_PROJECTS_DEFAULT_DIR / name).resolve()
     if target.exists():
         await message.answer(
@@ -136,8 +142,8 @@ async def cmd_ghnew(message: Message) -> None:
 
     await codex_menu.open_panel(
         message,
-        f"🐙 Создаём <b>{html_escape(name)}</b>…\n\nВыбери приватность репозитория:",
-        reply_markup=keyboards.gh_private_keyboard(name),
+        f"🐙 Создать <b>{html_escape(parts[1])}</b>, выполнить uv lock, первый commit и push?\n\nВыбери приватность репозитория:",
+        reply_markup=keyboards.gh_private_keyboard(callback),
         parse_mode="HTML",
     )
 
@@ -154,6 +160,11 @@ async def cb_ghnew_create(query: CallbackQuery) -> None:
         private = True
         label = "приватный"
 
+    try:
+        name, profile = _unpack_project(name)
+    except ValueError:
+        await query.answer("Неверный профиль", show_alert=True)
+        return
     err = _validate_project_name(name)
     if err:
         await query.answer("Некорректное имя", show_alert=True)
@@ -177,8 +188,8 @@ async def cb_ghnew_create(query: CallbackQuery) -> None:
     await query.answer()
 
     try:
-        # 1. Локально (git init + README + .gitignore + commit)
-        path = await _create_project_on_disk(name)
+        # 1. Локально (scaffold без публикации)
+        path = await _create_project_on_disk(name, profile)
         # 2. GitHub + push
         html_url = await _gh_create_and_push(name, private=private, path=path)
     except Exception as e:
@@ -367,8 +378,8 @@ async def cb_gh_offer_create(query: CallbackQuery) -> None:
         private = True
         label = "приватный"
 
-    path = (_PROJECTS_DEFAULT_DIR / name).resolve()
-    if not path.is_dir():
+    path = _PROJECTS_DEFAULT_DIR / name
+    if _validate_project_name(name) or path.is_symlink() or not path.is_dir():
         await query.answer("Проект не найден", show_alert=True)
         return
 
@@ -387,7 +398,7 @@ async def cb_gh_offer_create(query: CallbackQuery) -> None:
             query.message,
             f"⚠️ Локально проект есть, но на GitHub не удалось:\n"
             f"<code>{html_escape(str(e))}</code>\n\n"
-            f"Можно повторить: <code>/ghnew {html_escape(name)}</code>",
+            "Проверь локальный Git и наличие удалённого репозитория перед повтором.",
             replace=True,
         )
         return
@@ -406,8 +417,8 @@ async def cb_gh_offer_create(query: CallbackQuery) -> None:
 async def cb_gh_offer_skip(query: CallbackQuery) -> None:
     """Пропустить создание GitHub-репо — просто открыть сессию."""
     name = query.data[len("gh:skip_new:") :]
-    path = (_PROJECTS_DEFAULT_DIR / name).resolve()
-    if not path.is_dir():
+    path = _PROJECTS_DEFAULT_DIR / name
+    if _validate_project_name(name) or path.is_symlink() or not path.is_dir():
         await query.answer("Проект не найден", show_alert=True)
         return
     await codex_menu.edit_panel(

@@ -28,6 +28,8 @@ from agent_coder.models import (
     service_tiers_for,
     verbosity_levels_for,
 )
+from agent_coder.scaffold import OPTIONS, ProjectProfile, scaffold_project
+from agent_coder.standard.paths import bots_dir
 from agent_coder.telegram.handlers.shared import _list_projects
 from agent_coder.tools import build_registry
 from agent_coder.web_auth import (
@@ -310,6 +312,32 @@ async def list_models(_: web.Request) -> web.Response:
             for model in catalog.all()
         ]
     )
+
+
+async def project_options(_: web.Request) -> web.Response:
+    return _json_response(OPTIONS)
+
+
+async def create_project(request: web.Request) -> web.Response:
+    payload = await _body(request)
+    root = bots_dir()
+    if root.resolve() not in {p.resolve() for p in config.TELEGRAM_PROJECTS_DIRS}:
+        return _json_response({"error": "Project root is not allowed"}, 403)
+    name = payload.get("name")
+    options = payload.get("profile", {})
+    if (
+        not isinstance(name, str)
+        or not isinstance(options, dict)
+        or options.keys() - OPTIONS.keys()
+    ):
+        return _json_response({"error": "Invalid project or profile"}, 400)
+    try:
+        report = await asyncio.to_thread(
+            scaffold_project, name, profile=ProjectProfile(**options), workspace=root
+        )
+    except (ValueError, OSError) as exc:
+        return _json_response({"error": str(exc)}, 400)
+    return _json_response(report, 409 if "error" in report else 201)
 
 
 async def list_projects(_: web.Request) -> web.Response:
@@ -709,6 +737,8 @@ def create_app() -> web.Application:
     app.router.add_get("/api/me", me)
     app.router.add_get("/api/models", list_models)
     app.router.add_get("/api/projects", list_projects)
+    app.router.add_get("/api/project-options", project_options)
+    app.router.add_post("/api/projects", create_project)
     app.router.add_get("/api/sessions", list_sessions)
     app.router.add_post("/api/sessions", create_session)
     app.router.add_post("/api/sessions/{session_id}/fork", fork_session)

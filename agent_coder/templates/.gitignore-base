@@ -37,3 +37,28 @@ htmlcov/
 
 # NOTE: AGENTS.md is intentionally NOT ignored — it is a template file
 # shipped in agent_coder/templates/ and must be tracked in new projects.
+
+# Local data and credentials
+data/
+*.db*
+*.sqlite*
+*.sql
+logs/
+*.log.*
+backups/
+*.bak
+*.bak.*
+*.dump
+*.sql.*
+*.tar.gz
+*.zip
+*.backup
+*.pem
+*.key
+token
+tokens/
+*token*.txt
+*token*.json
+credentials*.json
+secrets/
+secrets.*

@@ -380,3 +380,22 @@ async def test_session_delete_removes_owned_session(
     assert response.status == 200
     assert await response.json() == {"ok": True, "removed": 3}
     assert deleted == [True]
+
+
+async def test_create_project_profile(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(web_module, "bots_dir", lambda: tmp_path)
+    monkeypatch.setattr(web_module.config, "TELEGRAM_PROJECTS_DIRS", [tmp_path])
+    request = SimpleNamespace(
+        content_length=0,
+        json=AsyncMock(return_value={"name": "web-api", "profile": {"kind": "web"}}),
+    )
+    response = await web_module.create_project(request)
+    assert response.status == 201
+    assert "aiohttp" in (tmp_path / "web-api/pyproject.toml").read_text()
+    assert (await web_module.create_project(request)).status == 409
+    request.json.return_value = {"name": "../outside"}
+    assert (await web_module.create_project(request)).status == 400
+    monkeypatch.setattr(web_module.config, "TELEGRAM_PROJECTS_DIRS", [])
+    assert (await web_module.create_project(request)).status == 403

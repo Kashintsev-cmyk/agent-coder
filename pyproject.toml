@@ -6,11 +6,11 @@ license-files = ["LICENSE"]
 description = "CLI coding agent powered by RouterAI"
 requires-python = ">=3.12"
 dependencies = [
-    "aiohttp>=3.14.4,<4",
     "openai>=1.50.0",
     "httpx>=0.27.0",
     "python-dotenv>=1.0.0",
     "rich>=13.0.0",
+    "packaging>=24",
     "aiogram>=3.13,<4",
     # Security floor for aiohttp used by the web API and aiogram.
     "aiohttp>=3.14.4,<4",
@@ -61,6 +61,7 @@ include = ["agent_coder*"]
     "*.toml",
     "*.yml",
     "*.in",
+    "*.tpl",
     ".gitignore-base",
 ]
 "agent_coder.rules" = ["*.md"]

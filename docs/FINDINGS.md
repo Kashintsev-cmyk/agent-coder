@@ -12,6 +12,8 @@ Severity: major (ломает цикл/данные), minor (долг/неудо
 
 | ID | sev | what | fix | status | source |
 |---|---|---|---|---|---|
+| V2-01 | major | Фиктивный lock и smoke без импорта скрывали неготовое окружение | Отдельный bootstrap, uv sync --locked, проверка импорта | исправлено в ветке v2 | scaffold |
+| V2-02 | major | Checker определял Python по подстроке и пропускал dependency-groups | Разбор спецификаторов Python, проверка групп dev и src | исправлено в ветке v2 | checker |
 | S1/F10 | major | `_migrations/generate.py` импортировал приватные `_collect_issues`/`_summarize` | публичный `agent_coder.standard` (adapter; ядро не переписано — отдельный ACT) | **done** `40fa7aa` | arch review |
 | S2/F1/D9 | major | `generate.py` перетирает ручные `## Deferred`/`## Done` | `state.json` (machine) + `notes.md` (manual), `.md` — view; либо маркеры `<!-- BEGIN manual -->` | **done** `3d21b50` (render) + `7e11186` (state) + `3171837` (CLI) + `77d9736` (TG); generate.py удалён (`3266021`) | ai_image_bot 2026-10-18 |
 | S3 | major | agent-coder не знал про `_shared-dev`/`_migrations` | templates в пакете, state в `~/.agent-coder/` (шаги 2–3) | partial: templates `80c6e9f` | arch review |

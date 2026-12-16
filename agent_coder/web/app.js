@@ -408,10 +408,20 @@ async function enterApp() {
   $("login").classList.add("hidden");
   $("workspace").classList.remove("hidden");
   $("logout").classList.remove("hidden");
-  const [me, projects, sessions] = await Promise.all([
-    api("/me"), api("/projects"), api("/sessions"), loadModels(),
+  const [me, projects, sessions, options] = await Promise.all([
+    api("/me"), api("/projects"), api("/sessions"), api("/project-options"), loadModels(),
   ]);
   csrf = me.csrf;
+  $("project-options").replaceChildren();
+  const labels = {kind: "Тип", purpose: "Назначение", stage: "Стадия", database: "База", deploy: "Развёртывание", python: "Python"};
+  for (const [key, choices] of Object.entries(options)) {
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    select.name = key;
+    for (const choice of choices) select.add(new Option(choice, choice));
+    label.append(labels[key], select);
+    $("project-options").append(label);
+  }
   $("project").replaceChildren(...projects.map((project) => new Option(project.name, project.path)));
   renderSessions(sessions);
   if (sessions.length) await loadSession(sessions[0].id);
@@ -760,6 +770,16 @@ try {
     $("sessions-sidebar").classList.add("collapsed");
   }
 } catch {}
+
+$("create-project").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const {name, ...profile} = Object.fromEntries(new FormData(event.currentTarget));
+  try {
+    const report = await api("/projects", { method: "POST", body: JSON.stringify({name, profile}) });
+    $("project").add(new Option(name, report.path, true, true));
+    $("project-result").textContent = "Создан. Для установки см. README.";
+  } catch (error) { $("project-result").textContent = error.message; }
+});
 
 $("new-session").addEventListener("click", async () => {
   try {

@@ -6,6 +6,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from agent_coder.project_profile import is_v2, read_pyproject
 from agent_coder.shell_runner import clean_env, run_shell
 from agent_coder.tools.registry import (
     Tool,
@@ -32,9 +33,17 @@ MAX_OUTPUT = 30_000
 # Теперь есть. Оба «мягкие» (soft=True): аудируемый проект может не иметь
 # mypy/bandit или конфига — это не провал проверки, а «неприменимо», и
 # помечается отдельно, чтобы не выглядело как зелёный результат.
-_CHECKS: list[tuple[str, int, bool]] = [
+_COMMON_CHECKS: list[tuple[str, int, bool]] = [
     ("ruff check --no-cache .", RUFF_TIMEOUT, False),
     ("pytest -p no:cacheprovider --noconftest -q", PYTEST_TIMEOUT, False),
+]
+_V2_CHECKS = [
+    *_COMMON_CHECKS,
+    ("mypy", MYPY_TIMEOUT, False),
+    ("python3 -m bandit -q -r src", BANDIT_TIMEOUT, False),
+]
+_CHECKS = [
+    *_COMMON_CHECKS,
     ("mypy .", MYPY_TIMEOUT, True),
     ("python3 -m bandit -r . -c bandit.yaml", BANDIT_TIMEOUT, True),
 ]
@@ -100,7 +109,9 @@ async def _execute_result(
     # report containing failed tests/lint as successful verification.
     parts: list[str] = [f"Окружение проверок проекта: {project_venv}"]
     failed = False
-    for cmd, timeout, soft in _CHECKS:
+    data, _ = read_pyproject(workspace)
+    checks = _V2_CHECKS if is_v2(data or {}) else _CHECKS
+    for cmd, timeout, soft in checks:
         project_cmd = _project_command(cmd, venv_bin)
         env = clean_env()
         env["PATH"] = f"{venv_bin}:{env.get('PATH', '')}".rstrip(":")

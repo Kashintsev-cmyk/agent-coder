@@ -38,6 +38,8 @@ from .project_utils import (
     _PROJECTS_DEFAULT_DIR,
     _create_project_on_disk,
     _create_session,
+    _parse_project,
+    _unpack_project,
     _validate_project_name,
     _workspace_allowed,
 )
@@ -315,14 +317,11 @@ async def cmd_new(message: Message) -> None:
         await _create_session(message.chat.id, message, str(path))
         return
 
-    err = _validate_project_name(arg)
-    if err:
-        await message.answer(
-            f"❌ Имя проекта: {html_escape(err)}",
-            parse_mode="HTML",
-        )
+    try:
+        arg, callback = _parse_project(arg)
+    except ValueError as exc:
+        await message.answer(str(exc))
         return
-
     target = (_PROJECTS_DEFAULT_DIR / arg).resolve()
     if target.is_dir():
         await _create_session(message.chat.id, message, str(target))
@@ -330,10 +329,10 @@ async def cmd_new(message: Message) -> None:
 
     await codex_menu.open_panel(
         message,
-        f"📁 Проекта <b>{html_escape(arg)}</b> ещё нет.\n"
+        f"📁 Проекта <b>{html_escape(parts[1])}</b> ещё нет.\n"
         f"Создать <code>{html_escape(str(target))}</code>?\n\n"
         f"<i>Будет создан: pyproject.toml · AGENTS.md · CI · tests · git init.</i>",
-        reply_markup=keyboards.confirm_create_project_keyboard(arg),
+        reply_markup=keyboards.confirm_create_project_keyboard(callback),
         parse_mode="HTML",
     )
 
@@ -510,7 +509,11 @@ async def cmd_cancel(message: Message) -> None:
 @panel_callbacks(F.data.startswith("pc:yes:"))
 async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
     """Подтверждение создания проекта."""
-    name = query.data.split(":", 2)[2]
+    try:
+        name, profile = _unpack_project(query.data.split(":", 2)[2])
+    except ValueError:
+        await query.answer("Неверный профиль", show_alert=True)
+        return
     err = _validate_project_name(name)
     if err:
         await query.answer(f"Некорректное имя: {err}", show_alert=True)
@@ -522,7 +525,7 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
         replace=True,
     )
     try:
-        path = await _create_project_on_disk(name)
+        path = await _create_project_on_disk(name, profile)
     except Exception as e:
         logger.exception("create project failed")
         await codex_menu.edit_panel(
@@ -538,8 +541,8 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
         await codex_menu.edit_panel(
             query.message,
             f"✅ Проект создан: <code>{html_escape(str(path))}</code>\n"
-            f"<i>pyproject.toml · AGENTS.md · CI · tests · git init</i>\n\n"
-            f"🐙 Создать репозиторий на GitHub?",
+            f"<i>git init · для установки см. README (uv lock и uv sync)</i>\n\n"
+            f"🐙 Выполнить uv lock, первый commit и push на GitHub?",
             reply_markup=keyboards.gh_offer_keyboard(name),
             replace=True,
         )
@@ -549,7 +552,7 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
     await codex_menu.edit_panel(
         query.message,
         f"✅ Проект создан: <code>{html_escape(str(path))}</code>\n"
-        f"<i>pyproject.toml · AGENTS.md · CI · tests · git init</i>",
+        f"<i>git init · для установки см. README (uv lock и uv sync)</i>",
         replace=True,
     )
     await query.answer("Проект создан")

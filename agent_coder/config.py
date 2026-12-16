@@ -231,8 +231,6 @@ class Config:
     DEFAULT_WORKSPACE: str = os.getenv(
         "DEFAULT_WORKSPACE", str(Path.home() / "projects")
     )
-    # Каталог с шаблонами оформления проекта (pyproject-snippet.toml,
-    # ci-template.yml, requirements-dev-base.in, .gitignore-base).
     # Единый лимит. Старые env-переменные используются только как fallback.
     MAX_ITERATIONS: int = int(
         os.getenv(

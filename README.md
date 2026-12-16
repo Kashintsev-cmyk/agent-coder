@@ -33,7 +33,7 @@ remote-helper'ов, с точным учётом стоимости каждой
 
 **Проекты и GitHub**
 - `/new <name>` — создать проект с нуля (`git init` + `README.md` +
-  `.gitignore` + initial commit)
+  `.gitignore` без автоматического коммита)
 - `/clone <url>` — клонировать любой GitHub-репозиторий в `~/bots/<repo>`
 - `/ghnew <name>` — создать репо на GitHub (публичный/приватный) +
   локально + push
@@ -239,13 +239,21 @@ remote-helper'ов, с точным учётом стоимости каждой
 
 Проверка соответствия — read-only tool `check_project_standard`.
 Она проверяет Python-стандарт и возвращает JSON
-`{score, majors, minors, issues}`. Для новых проектов scaffold создаёт
-полный стандартный профиль; существующие файлы агент не переписывает
-без необходимости.
+`{score, majors, minors, issues}`. Новые проекты используют src-layout и uv.
+Шаблоны поставляются в `agent_coder/templates/`. Рабочий проект самодостаточен.
 
-Шаблоны scaffold находятся в `agent_coder/templates/`:
-`pyproject-snippet.toml`, `ci-template.yml`, `requirements-dev-base.in`,
-`.gitignore-base` и `AGENTS.md`.
+```bash
+export AGENT_CODER_BOTS_DIR="$HOME/projects"
+agent-coder-scaffold --project daily-report --kind cli --database sqlite --bootstrap
+cd "$AGENT_CODER_BOTS_DIR/daily-report"
+.venv/bin/daily-report --help
+```
+
+Без `--bootstrap` создание работает офлайн. Для последующей установки используй
+`agent-coder-scaffold --project daily-report --bootstrap-only` только в доверенном
+проекте. До установки checker сообщает `uv_lock_missing`. После клонирования
+выполни `uv sync --locked --group dev`. Параметры перечислены в
+`agent-coder-scaffold --help` и [руководстве по v2](docs/PROJECT_STANDARD_ROLLOUT.md).
 
 ## Инструменты
 

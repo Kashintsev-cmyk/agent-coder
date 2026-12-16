@@ -18,6 +18,24 @@ class FixSpec:
 
 
 FIX_SPECS: dict[str, FixSpec] = {
+    "uv_lock_missing": FixSpec(
+        "uv_lock_missing",
+        "manual",
+        "в доверенном проекте выполни uv lock и uv sync --locked --group dev",
+    ),
+    "uv_lock_invalid": FixSpec(
+        "uv_lock_invalid", "manual", "проверь и восстанови uv.lock через uv lock"
+    ),
+    "ci_uv_unlocked": FixSpec(
+        "ci_uv_unlocked",
+        "edit_ci",
+        "устанавливай зависимости через uv sync --locked --group dev",
+    ),
+    "src_discovery_invalid": FixSpec(
+        "src_discovery_invalid",
+        "edit_pyproject",
+        "проверь where и include в tool.setuptools.packages.find",
+    ),
     "missing_file": FixSpec(
         "missing_file",
         "create_file",
@@ -56,7 +74,7 @@ FIX_SPECS: dict[str, FixSpec] = {
     "requires_python_below_312": FixSpec(
         "requires_python_below_312",
         "edit_pyproject",
-        'в [project] поставь requires-python = ">=3.12" (3.10/3.11 EOL)',
+        'в [project] поставь requires-python = ">=3.12"',
     ),
     "license_legacy_dict": FixSpec(
         "license_legacy_dict",
@@ -77,7 +95,7 @@ FIX_SPECS: dict[str, FixSpec] = {
     "ci_missing_with_remote": FixSpec(
         "ci_missing_with_remote",
         "edit_ci",
-        "скопируй agent_coder/templates/ci-template.yml в .github/workflows/ci.yml",
+        "подготовь .github/workflows/ci.yml с матрицей Python и установкой по lock проекта",
     ),
     "ci_matrix_has_eol_python": FixSpec(
         "ci_matrix_has_eol_python",

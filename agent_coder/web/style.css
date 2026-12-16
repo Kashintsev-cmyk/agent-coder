@@ -720,3 +720,10 @@ select,
 .session-menu-action.danger:hover {
   background: #482d30;
 }
+
+.project-create { padding: .5rem 1rem; overflow: auto; }
+.project-create summary { cursor: pointer; }
+#create-project { display: grid; gap: .5rem; padding: .5rem; }
+#create-project label { display: flex; justify-content: space-between; align-items: center; }
+#create-project input, #create-project select { min-width: 0; max-width: 100%; }
+#project-result { overflow-wrap: anywhere; }

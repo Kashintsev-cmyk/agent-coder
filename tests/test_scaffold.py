@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from agent_coder.scaffold import package_name, scaffold_project
+from agent_coder.scaffold import (
+    ProjectProfile,
+    bootstrap_project,
+    package_name,
+    scaffold_project,
+)
+from agent_coder.standard import collect_issues
+
+
+@pytest.fixture(autouse=True)
+def workspace(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_CODER_BOTS_DIR", str(tmp_path))
 
 
 def test_package_name_simple() -> None:
@@ -33,24 +46,24 @@ def test_scaffold_creates_expected_files(tmp_path: Path) -> None:
         "AGENTS.md",
         ".gitignore",
         "README.md",
-        "requirements.in",
-        "requirements-dev.in",
-        "requirements-dev.txt",
+        ".python-version",
+        "docs/operations.md",
         ".github/workflows/ci.yml",
-        "demo/__init__.py",
-        "demo/__main__.py",
-        "main.py",
-        "tests/__init__.py",
+        "src/demo/__init__.py",
+        "src/demo/__main__.py",
         "tests/test_smoke.py",
     ):
         assert (base / rel).is_file(), f"missing {rel}"
 
 
-def test_requirements_dev_txt_placeholder(tmp_path: Path) -> None:
+def test_offline(tmp_path):
     base = tmp_path / "demo"
-    scaffold_project("demo", target=base, git_init=False)
-    text = (base / "requirements-dev.txt").read_text(encoding="utf-8")
-    assert "-r requirements-dev.in" in text
+    report = scaffold_project("demo", git_init=False)
+    assert report["bootstrap"] == "pending"
+    assert not (base / "uv.lock").exists()
+    assert not (base / ".venv").exists()
+    assert not list(base.glob("requirements*"))
+    assert [issue.issue for issue in collect_issues(base)] == ["uv_lock_missing"]
 
 
 def test_pyproject_valid_and_pkg_substituted(tmp_path: Path) -> None:
@@ -62,9 +75,12 @@ def test_pyproject_valid_and_pkg_substituted(tmp_path: Path) -> None:
     assert data["project"]["requires-python"] == ">=3.12"
     assert data["project"]["license"] == "LicenseRef-Proprietary"
     assert data["tool"]["coverage"]["run"]["source"] == ["demo"]
-    assert data["tool"]["setuptools"]["packages"]["find"]["include"] == ["demo*"]
+    assert data["tool"]["setuptools"]["packages"]["find"]["include"] == [
+        "demo",
+        "demo.*",
+    ]
     assert data["tool"]["ruff"]["target-version"] == "py312"
-    assert data["tool"]["mypy"]["files"] == ["demo"]
+    assert data["tool"]["mypy"]["files"] == ["src/demo"]
     assert data["tool"]["mypy"]["python_version"] == "3.12"
 
 
@@ -72,8 +88,8 @@ def test_readme_has_restart_section(tmp_path: Path) -> None:
     base = tmp_path / "demo"
     scaffold_project("demo", target=base, git_init=False)
     text = (base / "README.md").read_text(encoding="utf-8")
-    assert "systemctl restart demo-bot.service" in text
-    assert "botctl restart demo-bot" in text
+    assert "systemctl" not in text
+    assert "botctl" not in text
 
 
 def test_readme_has_checks_section(tmp_path: Path) -> None:
@@ -83,15 +99,17 @@ def test_readme_has_checks_section(tmp_path: Path) -> None:
     assert "ruff check ." in text
     assert "mypy" in text
     assert "pytest -q --cov --cov-report=term-missing" in text
-    assert "bandit -q -r ." in text
-    assert "pip-audit -r requirements-dev.txt" in text
+    assert "bandit -q -r src" in text
+    assert "pip-audit --skip-editable" in text
     assert "python -m build" in text
 
 
 def test_requirements_dev_includes_extended_quality_tools(tmp_path: Path) -> None:
     base = tmp_path / "demo"
     scaffold_project("demo", target=base, git_init=False)
-    text = (base / "requirements-dev.in").read_text(encoding="utf-8")
+    text = str(
+        tomllib.loads((base / "pyproject.toml").read_text())["dependency-groups"]["dev"]
+    )
     assert "mypy" in text
     assert "bandit" in text
     assert "pip-audit" in text
@@ -104,8 +122,8 @@ def test_ci_runs_mypy(tmp_path: Path) -> None:
     text = (base / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert "mypy" in text
     assert "pytest -q --cov --cov-report=term-missing" in text
-    assert "bandit -q -r ." in text
-    assert "pip-audit -r requirements-dev.txt" in text
+    assert "bandit -q -r src" in text
+    assert "pip-audit --skip-editable" in text
     assert "python -m build" in text
 
 
@@ -113,14 +131,15 @@ def test_pyproject_no_app_placeholder(tmp_path: Path) -> None:
     base = tmp_path / "demo"
     scaffold_project("demo", target=base, git_init=False)
     text = (base / "pyproject.toml").read_text(encoding="utf-8")
-    assert '"app"' not in text
+    assert 'source = ["app"]' not in text
+    assert 'files = ["app"]' not in text
 
 
 def test_hyphen_project_uses_underscore_package(tmp_path: Path) -> None:
     base = tmp_path / "my-bot"
     r = scaffold_project("my-bot", target=base, git_init=False)
     assert r["package"] == "my_bot"
-    assert (base / "my_bot/__init__.py").is_file()
+    assert (base / "src/my_bot/__init__.py").is_file()
     with open(base / "pyproject.toml", "rb") as f:
         data = tomllib.load(f)
     assert data["tool"]["coverage"]["run"]["source"] == ["my_bot"]
@@ -161,7 +180,7 @@ def test_description_in_pyproject(tmp_path: Path) -> None:
 
 
 def test_git_init_creates_repo(tmp_path: Path) -> None:
-    """Если git есть — repo создан, initial commit существует."""
+    """Если git есть — repo создан, без автоматического коммита."""
     import shutil
 
     if shutil.which("git") is None:
@@ -170,11 +189,173 @@ def test_git_init_creates_repo(tmp_path: Path) -> None:
     r = scaffold_project("demo", target=base, git_init=True)
     assert r.get("git") == "initialized", r.get("git")
     assert (base / ".git").is_dir()
-    # .gitignore включает AGENTS.md и т.п. — проверяем, что файлы попали в коммит
-    import subprocess
+    assert (
+        subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=base).returncode
+        != 0
+    )
+    for name in (
+        ".env",
+        ".env.local",
+        "data/x",
+        "a.db",
+        "x.sqlite3",
+        "a.log",
+        "x.bak",
+        ".venv/bin/python",
+    ):
+        assert subprocess.run(["git", "check-ignore", name], cwd=base).returncode == 0
 
-    out = subprocess.run(
-        ["git", "ls-files"], cwd=base, capture_output=True, text=True, check=True
-    ).stdout
-    assert "pyproject.toml" in out
-    assert "AGENTS.md" in out
+
+@pytest.mark.parametrize("kind", ["app", "library", "web", "telegram", "cli"])
+def test_profile(tmp_path, kind):
+    base = tmp_path / "demo"
+    report = scaffold_project(
+        "demo",
+        profile=ProjectProfile(
+            kind=kind, stage="testing", purpose="commercial", python="3.13"
+        ),
+        git_init=False,
+    )
+    assert "error" not in report
+    pp = tomllib.loads((base / "pyproject.toml").read_text())
+    assert pp["tool"]["agent-coder"]["purpose"] == "commercial"
+    assert pp["tool"]["agent-coder"]["stage"] == "testing"
+    assert bool(pp["project"]["dependencies"]) == (kind in ("telegram", "web"))
+    assert ("scripts" in pp["project"]) == (kind == "cli")
+    assert (base / "src/demo/__main__.py").exists() == (kind != "library")
+    assert not (base / "deploy").exists()
+    assert (base / ".env.example").exists() == (kind == "telegram")
+    assert [issue.issue for issue in collect_issues(base)] == ["uv_lock_missing"]
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.path.insert(0,'src'); from runpy import run_path; run_path('tests/test_smoke.py')['test_import']()",
+        ],
+        cwd=base,
+        check=True,
+    )
+
+
+def test_toml_and_deployment(tmp_path):
+    description = 'x"\n[project.scripts]\n@project@ = "\\😀'
+    profile = ProjectProfile(
+        kind="telegram", deploy="systemd", database="postgresql", python="3.11"
+    )
+    scaffold_project("demo", profile=profile, description=description)
+    base = tmp_path / "demo"
+    data = tomllib.loads((base / "pyproject.toml").read_text())
+    assert data["project"]["description"] == description
+    assert len(data["project"]["dependencies"]) == 2
+    assert (base / ".env.example").read_text() == "BOT_TOKEN=\nDATABASE_URL=\n"
+    assert not (base / ".env").exists()
+    unit = (base / "deploy/demo.service").read_text()
+    assert f"ExecStart={base}/.venv/bin/python -m demo" in unit
+    assert f"EnvironmentFile={base}/.env" in unit
+    assert [i.issue for i in collect_issues(base)] == ["uv_lock_missing"]
+
+
+def test_docker_sqlite(tmp_path):
+    scaffold_project("demo", profile=ProjectProfile(deploy="docker", database="sqlite"))
+    base = tmp_path / "demo"
+    assert "uv sync --locked" in (base / "deploy/Dockerfile").read_text()
+    assert not (base / "data").exists()
+    assert not (base / ".env.example").exists()
+    assert not tomllib.loads((base / "pyproject.toml").read_text())["project"][
+        "dependencies"
+    ]
+
+
+@pytest.mark.parametrize(
+    "name", ["../x", "foo\n", "class", "ab-", "os", "x/y", "bad name"]
+)
+def test_bad_names(name):
+    with pytest.raises(ValueError):
+        scaffold_project(name)
+
+
+def test_workspace(tmp_path, monkeypatch):
+    (tmp_path / "demo").symlink_to(tmp_path / "absent")
+    for path in [
+        tmp_path / "demo",
+        tmp_path.parent / "outside",
+        tmp_path / "../escape",
+    ]:
+        with pytest.raises(ValueError):
+            scaffold_project("demo", target=path)
+    monkeypatch.setattr("os.geteuid", lambda: 0)
+    with pytest.raises(PermissionError):
+        scaffold_project("other")
+
+
+def test_bootstrap_timeout_retry(tmp_path, monkeypatch):
+    calls = []
+
+    def run(args, **kw):
+        calls.append(args)
+        if args[:2] == ["uv", "lock"]:
+            (tmp_path / "demo/uv.lock").write_text("placeholder")
+        if len(calls) == 2:
+            raise subprocess.TimeoutExpired(args, 1)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    result = scaffold_project("demo", bootstrap=True, git_init=False)
+    assert "timeout" in result["error"]
+    assert result["bootstrap"] == "failed"
+    bootstrap_project(tmp_path / "demo")
+    assert calls[1] == calls[2] == ["uv", "sync", "--locked", "--group", "dev"]
+    assert calls[3][:3] == ["uv", "pip", "check"]
+    assert calls[4][-1] == "tests/test_smoke.py"
+
+
+def test_invalid_lock_and_discovery(tmp_path):
+    scaffold_project("demo", git_init=False)
+    base = tmp_path / "demo"
+    (base / "uv.lock").write_text("# placeholder")
+    pp = base / "pyproject.toml"
+    pp.write_text(pp.read_text().replace('where = ["src"]', 'where = ["."]'))
+    assert {i.issue for i in collect_issues(base)} == {
+        "uv_lock_invalid",
+        "src_discovery_invalid",
+    }
+
+
+def test_github_confirmation_stages_only_scaffold(tmp_path, monkeypatch):
+    from agent_coder.scaffold import prepare_initial_commit
+
+    scaffold_project("demo", profile=ProjectProfile(kind="telegram"))
+    base = tmp_path / "demo"
+    (base / "private.txt").write_text("private")
+    calls = []
+
+    def record(cwd, args, timeout):
+        calls.append(args)
+        if args == ["uv", "lock"]:
+            (base / "uv.lock").write_text("test lock")
+
+    monkeypatch.setattr("agent_coder.scaffold._run", record)
+    prepare_initial_commit(base, workspace=tmp_path)
+    assert calls[0] == ["uv", "lock"]
+    assert calls[1][:3] == ["git", "add", "--"]
+    assert "private.txt" not in calls[1]
+    assert "uv.lock" in calls[1]
+    assert "commit" in calls[2]
+    (base / "README.md").write_text("changed")
+    with pytest.raises(ValueError):
+        prepare_initial_commit(base, workspace=tmp_path)
+
+
+def test_cli_json(tmp_path, monkeypatch, capsys):
+    import json
+
+    from agent_coder.scaffold_cli import main
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["agent-coder-scaffold", "--project", "demo", "--kind", "web", "--json"],
+    )
+    assert main() == 0
+    assert json.loads(capsys.readouterr().out)["bootstrap"] == "pending"
+    assert main() == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "target_not_empty"

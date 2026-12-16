@@ -137,3 +137,27 @@ async def test_missing_project_venv_fails_without_running_checks(monkeypatch, tm
     assert result.exit_code == 1
     assert ".venv" in result.output
     assert "не запускались" in result.output
+
+
+async def test_v2_checks_use_project_settings(monkeypatch, tmp_path):
+    from agent_coder.scaffold import scaffold_project
+    from agent_coder.shell_runner import ShellResult
+    from agent_coder.tools import run_checks
+    from agent_coder.tools.registry import ToolContext, ToolStatus
+
+    scaffold_project("demo", workspace=tmp_path, git_init=False)
+    base = tmp_path / "demo"
+    (base / ".venv").mkdir()
+    commands = []
+
+    async def capture(command, **kwargs):
+        commands.append(command)
+        if "bandit" in command:
+            return ShellResult(1, "", "No module named bandit")
+        return ShellResult(0, "", "")
+
+    monkeypatch.setattr(run_checks, "run_shell", capture)
+    result = await run_checks._execute_result({}, ToolContext(workspace=str(base)))
+    assert commands[-2].endswith("/mypy")
+    assert commands[-1].endswith("-m bandit -q -r src")
+    assert result.status == ToolStatus.ERROR

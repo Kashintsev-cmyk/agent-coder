@@ -548,3 +548,42 @@ def test_requirements_in_not_required_with_project_dependencies(
         if i["issue"] == "missing_file" and i["path"] == "requirements.in"
     ]
     assert req_issues == [], "project.dependencies is a valid alternative"
+
+
+async def test_pep440_and_src_app(tmp_path):
+    _write_complete_skeleton(tmp_path)
+    (tmp_path / "src/app").mkdir(parents=True)
+    (tmp_path / "src/app/__init__.py").write_text('"""Example."""\n')
+    text = (
+        COMPLETE_PYPROJECT.replace(">=3.12", ">=3.13, <4")
+        .replace("py312", "py313")
+        .replace('"3.12"', '"3.13"')
+        .replace('["demo"]', '["app"]')
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        text.split("[tool.setuptools.packages.find]")[0]
+    )
+    assert (await _run(tmp_path))["issues"] == []
+    (tmp_path / "pyproject.toml").write_text(
+        text.replace(">=3.13, <4", ">=3.10, !=3.12")
+    )
+    assert "requires_python_below_312" in {
+        i["issue"] for i in (await _run(tmp_path))["issues"]
+    }
+
+
+async def test_uv_dev_group_and_locked_ci(tmp_path):
+    from agent_coder.scaffold import scaffold_project
+
+    scaffold_project("demo", workspace=tmp_path, git_init=False)
+    base = tmp_path / "demo"
+    (base / "uv.lock").write_text(
+        'version = 1\n[[package]]\nname="demo"\nversion="0.1.0"\nsource={editable="."}\n'
+    )
+    assert (await _run(base))["issues"] == []
+    workflow = base / ".github/workflows/ci.yml"
+    workflow.write_text(
+        workflow.read_text().replace("--locked", "").replace("bandit", "other")
+    )
+    issues = {i["issue"] for i in (await _run(base))["issues"]}
+    assert issues == {"ci_uv_unlocked", "ci_bandit_missing"}

@@ -45,6 +45,15 @@
           </div>
         </div>
 
+        <details class="project-create">
+            <summary>Создать проект</summary>
+            <form id="create-project">
+              <input name="name" maxlength="40" placeholder="my-project" required>
+              <div id="project-options"></div>
+              <button type="submit">Создать без установки</button>
+              <output id="project-result"></output>
+            </form>
+        </details>
         <div class="sidebar-heading">
           <h2>Сессии</h2>
           <button id="new-session" class="new-session-btn" type="button">
