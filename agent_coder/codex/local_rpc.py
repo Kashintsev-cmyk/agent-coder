@@ -69,7 +69,7 @@ class LocalServer:
         self.dispatch = dispatch
         self.server: asyncio.Server | None = None
         self.clients: set[asyncio.Task] = set()
-        self.identity = None
+        self.identity: tuple[int, int] | None = None
         self.lock_fd: int | None = None
 
     async def start(self) -> None:
