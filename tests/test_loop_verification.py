@@ -389,8 +389,8 @@ async def test_local_report_resume_after_cancelled_approval(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_changed_files_need_successful_verification() -> None:
-    session = _session()
+async def test_changed_files_need_successful_verification(tmp_path) -> None:
+    session = _session(str(tmp_path))
     client = _Client(
         [
             ("edit_file", {}),
@@ -513,8 +513,8 @@ async def test_commit_hook_workspace_mutation_requires_reverification(tmp_path) 
 
 
 @pytest.mark.asyncio
-async def test_failed_check_does_not_close_changed_task() -> None:
-    session = _session()
+async def test_failed_check_does_not_close_changed_task(tmp_path) -> None:
+    session = _session(str(tmp_path))
     client = _Client(
         [
             ("edit_file", {}),
@@ -539,8 +539,8 @@ async def test_failed_check_does_not_close_changed_task() -> None:
 
 
 @pytest.mark.asyncio
-async def test_task_without_file_changes_needs_no_verification() -> None:
-    session = _session()
+async def test_task_without_file_changes_needs_no_verification(tmp_path) -> None:
+    session = _session(str(tmp_path))
     client = _Client([None])
     loop = AgentLoop(
         client=client,
@@ -557,8 +557,8 @@ async def test_task_without_file_changes_needs_no_verification() -> None:
 
 
 @pytest.mark.asyncio
-async def test_documentation_changes_do_not_require_code_verification() -> None:
-    session = _session()
+async def test_documentation_changes_do_not_require_code_verification(tmp_path) -> None:
+    session = _session(str(tmp_path))
     client = _Client([("edit_file", {}), None])
     loop = AgentLoop(
         client=client,
@@ -711,8 +711,10 @@ async def test_explicit_criterion_can_verify_when_exact_command_succeeds(
 
 
 @pytest.mark.asyncio
-async def test_explicit_criterion_with_nonzero_exit_code_does_not_verify() -> None:
-    session = _session()
+async def test_explicit_criterion_with_nonzero_exit_code_does_not_verify(
+    tmp_path,
+) -> None:
+    session = _session(str(tmp_path))
     client = _Client(
         [
             ("edit_file", {}),
@@ -845,8 +847,8 @@ async def test_runtime_artifacts_do_not_require_verification(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_unverified_final_text_is_not_emitted_to_user() -> None:
-    session = _session()
+async def test_unverified_final_text_is_not_emitted_to_user(tmp_path) -> None:
+    session = _session(str(tmp_path))
     shown_texts: list[str] = []
     events = _events()
     events.on_assistant_text = shown_texts.append

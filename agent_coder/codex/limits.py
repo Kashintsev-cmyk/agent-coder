@@ -1,7 +1,7 @@
 """Normalize only observed quota windows. Never synthesize a reset."""
 
 import re
-from datetime import UTC, datetime
+from datetime import datetime, timedelta, timezone
 
 from .transport import Message
 
@@ -35,9 +35,18 @@ def windows(data: Message) -> dict[str, tuple[int, str]]:
             )
             reset = "недоступно"
             at = item.get("resetsAt")
-            if type(at) is int and 0 < at < 253402300800:
-                reset = datetime.fromtimestamp(at, UTC).strftime("%d.%m %H:%M UTC")
-            result[f"{label} {slot} ({period})"] = (max(0, 100 - used), reset)
+            if type(at) is int and 0 < at < 253402290000:
+                reset = datetime.fromtimestamp(
+                    at, timezone(timedelta(hours=3))
+                ).strftime("%d.%m %H:%M МСК")
+            name = (
+                "Лимит на 5 часов"
+                if length == 300
+                else "Недельный лимит"
+                if length == 10080
+                else f"{slot} ({period})"
+            )
+            result[f"{label} · {name}"] = (max(0, 100 - used), reset)
     return result
 
 

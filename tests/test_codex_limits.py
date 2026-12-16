@@ -20,10 +20,28 @@ def test_thresholds(monkeypatch, tmp_path):
             },
         )
 
-    assert "UTC" in update(78)
+    assert "МСК" in update(78)
     for n in (80, 90, 100):
         assert "Остаток" in update(n)
         assert "Остаток" not in update(n)
     assert "восстановлен" in update(0)
     assert "восстановлен" not in update(0)
     assert not windows({"rateLimits": {"secondary": {"usedPercent": None}}})
+
+
+def test_limits_moscow_midnight():
+    from datetime import UTC, datetime
+
+    at = int(datetime(2026, 12, 16, 21, 19, tzinfo=UTC).timestamp())
+    result = windows(
+        {
+            "rateLimits": {
+                "primary": {
+                    "usedPercent": 40,
+                    "windowDurationMins": 300,
+                    "resetsAt": at,
+                }
+            }
+        }
+    )
+    assert result == {"codex · Лимит на 5 часов": (60, "17.12 00:19 МСК")}
