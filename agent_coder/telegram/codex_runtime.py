@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shutil
 from contextlib import suppress
@@ -63,11 +64,19 @@ async def startup(bot=None) -> None:
     from agent_coder.telegram.codex_approval import ask
     from agent_coder.telegram.handlers.shared import _list_projects
 
+    async def approve_request(session, task_id, operation):
+        from agent_coder.telegram.codex_bridge import approval_for
+
+        decision = await approval_for(session, operation)
+        if decision is not None:
+            return decision
+        return await ask(bot, session, task_id, operation) if bot else False
+
     instance = CodexSessionManager(
         config.SESSIONS_DIR / "codex",
         Path(binary),
         [],
-        approve=(lambda s, t, op: ask(bot, s, t, op)) if bot else None,
+        approve=approve_request if bot else None,
         writable={
             Path(p).resolve()
             for p in os.getenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "").split(os.pathsep)
@@ -86,6 +95,13 @@ async def startup(bot=None) -> None:
     instance.model = executor_state.pref(chat, "model:" + profile) or None
     await instance.__aenter__()
     _manager = instance
+    if bot is not None:
+        from agent_coder.telegram.codex_bridge import start
+
+        try:
+            await start()
+        except (OSError, RuntimeError, TimeoutError):
+            logging.getLogger(__name__).warning("Codex Web bridge unavailable")
 
 
 async def shutdown() -> None:
@@ -93,6 +109,9 @@ async def shutdown() -> None:
 
     instance = _manager
     if instance is not None:
+        from agent_coder.telegram.codex_bridge import stop
+
+        await stop()
         for job in list(jobs):
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
@@ -199,6 +218,9 @@ async def execute(
         text = mask_secrets("".join(chunks))
         if not remaining:
             text += "\n[Ответ ограничен 1 Ми символов]"
+        from agent_coder.telegram.codex_bridge import record_turn
+
+        record_turn(session_id, prompt, text)
         return text, result.status.value
 
     except (Exception, asyncio.CancelledError):

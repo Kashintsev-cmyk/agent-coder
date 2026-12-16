@@ -16,9 +16,12 @@ from aiohttp import web
 
 from agent_coder.agent.loop import AgentLoop, LoopEvents
 from agent_coder.agent.session import Session
+from agent_coder.codex.changes import inspect_git
+from agent_coder.codex.local_rpc import RpcError, call
 from agent_coder.config import WEB_HOST, WEB_PORT, config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import router
+from agent_coder.log_safety import mask_secrets
 from agent_coder.model_catalog import catalog
 from agent_coder.models import (
     default_reasoning_for,
@@ -39,6 +42,7 @@ from agent_coder.web_auth import (
     verify_session,
     verify_telegram_login,
 )
+from agent_coder.workspace_lock import acquire
 
 logger = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).with_name("web")
@@ -344,16 +348,65 @@ async def list_projects(_: web.Request) -> web.Response:
     return _json_response(_projects())
 
 
+async def _cx_call(request, op, **params):
+    if request[USER_ID] != config.TELEGRAM_USER_ID:
+        raise RpcError("Codex доступен только владельцу", 403)
+    return await call(
+        config.SESSIONS_DIR.resolve() / "codex" / "rpc" / "web.sock",
+        {
+            "op": op,
+            "cookie": request.cookies.get(SESSION_COOKIE),
+            "csrf": request.headers.get(CSRF_HEADER),
+            **params,
+        },
+    )
+
+
+async def _cx_response(request, op, *, status=200, **params):
+    try:
+        return _json_response(await _cx_call(request, op, **params), status)
+    except RpcError as exc:
+        return _json_response({"error": str(exc)}, exc.status)
+
+
+async def cx_access(request: web.Request) -> web.Response:
+    body = await _body(request)
+    return await _cx_response(
+        request,
+        "write",
+        session_id=body.get("session_id"),
+        enabled=body.get("enabled"),
+    )
+
+
+async def project_operation(request: web.Request) -> web.Response:
+    body = await _body(request)
+    if request.match_info["action"] == "preview":
+        return await _cx_response(
+            request,
+            "preview",
+            session_id=body.get("session_id"),
+            kind=body.get("kind"),
+            args=body.get("args"),
+        )
+    return await _cx_response(request, "confirm", status=202, token=body.get("token"))
+
+
+async def cx_cancel(request: web.Request) -> web.Response:
+    return await _cx_response(request, "cancel", task_id=request.match_info["task_id"])
+
+
 async def list_sessions(request: web.Request) -> web.Response:
     sessions = Session.list_all(chat_id=request[USER_ID])
     projects = {item["path"] for item in _projects()}
-    return _json_response(
-        [
-            _session_json(session)
-            for session in sessions
-            if session.workspace in projects
-        ]
-    )
+    items = [
+        _session_json(session) for session in sessions if session.workspace in projects
+    ]
+    if request[USER_ID] == config.TELEGRAM_USER_ID:
+        # The existing Agent UI stays usable if the bot is offline.
+        with contextlib.suppress(RpcError):
+            items.extend(await _cx_call(request, "sessions"))
+    return _json_response(items)
 
 
 async def rename_session(request: web.Request) -> web.Response:
@@ -435,6 +488,10 @@ async def export_session(request: web.Request) -> web.Response:
 async def create_session(request: web.Request) -> web.Response:
     try:
         payload = await _body(request)
+        if payload.get("executor") == "codex":
+            return await _cx_response(
+                request, "create", status=201, project=payload.get("project")
+            )
         project_path = str(payload.get("project", ""))
         project = _project_for_path(project_path)
     except (web.HTTPException, OSError, RuntimeError) as exc:
@@ -466,6 +523,9 @@ async def fork_session(request: web.Request) -> web.Response:
 
 
 async def session_detail(request: web.Request) -> web.Response:
+    sid = request.match_info["session_id"]
+    if sid.startswith("cx:"):
+        return await _cx_response(request, "detail", session_id=sid)
     session = _session_owned(request.match_info["session_id"], request[USER_ID])
     if session is None:
         return _json_response({"error": "session not found"}, 404)
@@ -488,28 +548,28 @@ async def session_detail(request: web.Request) -> web.Response:
 
 
 async def _git_diff(workspace: str) -> str:
-    proc = await asyncio.create_subprocess_exec(
-        "git",
-        "-C",
-        workspace,
-        "diff",
-        "--",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
     try:
-        output, error = await asyncio.wait_for(proc.communicate(), timeout=10)
-    except TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return "git diff timed out"
-    if proc.returncode:
-        return (error or b"").decode("utf-8", "replace")[:1000]
-    return (output or b"").decode("utf-8", "replace")[:50_000]
+        path = Path(workspace).resolve(strict=True)
+        lease = await acquire(path)
+        try:
+            return mask_secrets(await inspect_git(path, lease, diff=True))[:50_000]
+        finally:
+            lease.release()
+    except (OSError, RuntimeError, ValueError):
+        return "Git diff недоступен или рабочая копия занята"
 
 
 async def start_task(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
+    if session_id.startswith("cx:"):
+        payload = await _body(request)
+        return await _cx_response(
+            request,
+            "task",
+            status=202,
+            session_id=session_id,
+            prompt=payload.get("prompt"),
+        )
     session = _session_owned(session_id, request[USER_ID])
     if session is None:
         return _json_response({"error": "session not found"}, 404)
@@ -690,6 +750,13 @@ async def _run_task(
 
 
 async def task_events(request: web.Request) -> web.Response:
+    task_id = request.match_info["task_id"]
+    if task_id.startswith("cx:"):
+        try:
+            after = max(0, int(request.query.get("after", "0")))
+        except ValueError:
+            after = 0
+        return await _cx_response(request, "events", task_id=task_id, after=after)
     task = request.app[APP_STATE].tasks.get(request.match_info["task_id"])
     if task is None or task.session_id not in {
         session.id for session in Session.list_all(chat_id=request[USER_ID])
@@ -708,6 +775,16 @@ async def task_events(request: web.Request) -> web.Response:
 
 
 async def answer_approval(request: web.Request) -> web.Response:
+    task_id = request.match_info["task_id"]
+    if task_id.startswith("cx:"):
+        body = await _body(request)
+        return await _cx_response(
+            request,
+            "approval",
+            task_id=task_id,
+            request_id=body.get("request_id"),
+            approve=body.get("approve"),
+        )
     task = request.app[APP_STATE].tasks.get(request.match_info["task_id"])
     if task is None or task.session_id not in {
         session.id for session in Session.list_all(chat_id=request[USER_ID])
@@ -749,6 +826,9 @@ def create_app() -> web.Application:
     app.router.add_post("/api/sessions/{session_id}/tasks", start_task)
     app.router.add_get("/api/tasks/{task_id}/events", task_events)
     app.router.add_post("/api/tasks/{task_id}/approval", answer_approval)
+    app.router.add_post("/api/tasks/{task_id}/cancel", cx_cancel)
+    app.router.add_post("/api/codex/access", cx_access)
+    app.router.add_post("/api/project-ops/{action:preview|confirm}", project_operation)
     return app
 
 

@@ -1,4 +1,9 @@
 let csrf = "";
+let currentExecutor = "agent";
+let currentWrite = false;
+let polling = false;
+let loadVersion = 0;
+let loadingSession = false;
 let activeTask = null;
 let pollTimer = null;
 let currentSessionId = null;
@@ -443,7 +448,9 @@ function renderSessions(sessions) {
     button.textContent = session.title || session.preview || "Новая сессия";
 
     const detail = document.createElement("span");
-    detail.textContent = `${session.project || "проект"} · ${session.model}`;
+    detail.textContent = session.executor === "codex"
+      ? `${session.project} · Codex · ${session.write ? "RW" : "RO"}`
+      : `${session.project || "проект"} · ${session.model}`;
     button.append(detail);
 
     const more = document.createElement("button");
@@ -472,7 +479,8 @@ function renderSessions(sessions) {
       menu.append(item);
     }
 
-    row.append(button, more, menu);
+    if (session.executor === "codex") row.append(button);
+    else row.append(button, more, menu);
     list.append(row);
   }
 }
@@ -596,9 +604,17 @@ async function refreshSessions() {
 }
 
 async function loadSession(id) {
-  if (!id) return;
+  if (!id || activeTask || $("send").disabled) return;
+  const version = ++loadVersion;
+  loadingSession = true;
+  let data;
+  try {
+    data = await api(`/sessions/${encodeURIComponent(id)}`);
+  } finally {
+    if (version === loadVersion) loadingSession = false;
+  }
+  if (version !== loadVersion) return;
   currentSessionId = id;
-  const data = await api(`/sessions/${encodeURIComponent(id)}`);
   stream().replaceChildren();
   totalCost = 0; totalTokens = 0;
   const statIn = $("stat-in"); if (statIn) statIn.textContent = "0";
@@ -608,6 +624,21 @@ async function loadSession(id) {
   const statCtx = $("stat-ctx"); if (statCtx) statCtx.textContent = "0 / 0";
   for (const message of data.messages || []) addMessage(message.role, message.content);
   const session = data.session || {};
+  currentExecutor = session.executor === "codex" ? "codex" : "agent";
+  currentWrite = Boolean(session.write);
+  $("executor-select").value = currentExecutor;
+  if (session.workspace) $("project").value = session.workspace;
+  $("current-session-scope").textContent =
+    `${session.workspace || ""} · ${currentExecutor === "codex"
+      ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.profile || "default"} · ${session.model || "CLI"}`
+      : "Agent Coder"}`;
+  $("codex-access").classList.toggle("hidden", currentExecutor !== "codex");
+  $("codex-access").disabled = currentWrite ? false : !session.can_write;
+  $("codex-access").textContent = currentWrite ? "Переключить на Read-only" : "Разрешить запись";
+  for (const name of ["model-select", "web-search-toggle", "reasoning-select",
+    "verbosity-select", "tier-select", "session-stats-bar"]) {
+    $(name).classList.toggle("hidden", currentExecutor === "codex");
+  }
   const usage = session.total_usage || {};
   $("stat-in").textContent = Number(usage.input_tokens || 0).toLocaleString();
   $("stat-cache").textContent = Number(usage.cache_read_tokens || 0).toLocaleString();
@@ -625,7 +656,7 @@ async function loadSession(id) {
       ? session.model
       : "";
   }
-  updateModelSettings(modelSelect?.value || session.model || "", session);
+  if (currentExecutor === "agent") updateModelSettings(modelSelect?.value || session.model || "", session);
   updateWebSearchButton(Boolean(session.web_search));
   stream().scrollTop = stream().scrollHeight;
 }
@@ -633,7 +664,7 @@ async function loadSession(id) {
 async function startTask(event) {
   event.preventDefault();
   const prompt = $("prompt").value.trim();
-  if (!prompt || !currentSessionId) return;
+  if (!prompt || !currentSessionId || activeTask || loadingSession || $("send").disabled) return;
   addMessage("user", prompt);
   $("prompt").value = "";
   $("send").disabled = true;
@@ -652,9 +683,11 @@ async function startTask(event) {
   try {
     const result = await api(`/sessions/${encodeURIComponent(currentSessionId)}/tasks`, {
       method: "POST",
-      body: JSON.stringify({ prompt, model, web_search: webSearch, ...settings }),
+      body: JSON.stringify(currentExecutor === "codex"
+        ? { prompt } : { prompt, model, web_search: webSearch, ...settings }),
     });
     activeTask = { id: result.task_id, after: 0 };
+    $("codex-cancel").classList.toggle("hidden", currentExecutor !== "codex");
     clearInterval(pollTimer);
     pollTimer = setInterval(pollEvents, 1200);
     await pollEvents();
@@ -671,7 +704,8 @@ async function answerApproval(taskId, requestId, approve) {
 }
 
 async function pollEvents() {
-  if (!activeTask) return;
+  if (!activeTask || polling) return;
+  polling = true;
   try {
     const result = await api(`/tasks/${encodeURIComponent(activeTask.id)}/events?after=${activeTask.after}`);
     for (const item of result.events) {
@@ -699,12 +733,22 @@ async function pollEvents() {
       else if (item.type === "error") addEvent("Ошибка", item.text);
       else if (item.type === "tool_result") addEvent("Результат инструмента", `${item.tool}: ${item.result}`);
     }
-    $("status").textContent = result.status === "running" ? "В работе…" : result.status === "waiting_approval" ? "Ожидает подтверждения" : "Завершено";
+    $("status").textContent = result.status === "running" ? "В работе…"
+      : result.status === "waiting_approval" ? "Ожидает подтверждения"
+      : ["complete", "completed"].includes(result.status) ? "Завершено"
+      : result.status === "cancelled" ? "Отменено" : `Завершено: ${result.status}`;
     if (!["running", "waiting_approval"].includes(result.status)) {
       hideTyping();
-      clearInterval(pollTimer); activeTask = null; $("send").disabled = false; await refreshSessions();
+      clearInterval(pollTimer); activeTask = null; $("send").disabled = false;
+      $("codex-cancel").classList.add("hidden");
+      await refreshSessions();
+      const projects = await api("/projects");
+      const selected = $("project").value;
+      $("project").replaceChildren(...projects.map(p => new Option(p.name, p.path)));
+      $("project").value = selected;
     }
   } catch (error) { addEvent("Связь", error.message); }
+  finally { polling = false; }
 }
 
 const scrollBtn = $("scroll-to-bottom");
@@ -782,8 +826,11 @@ $("create-project").addEventListener("submit", async (event) => {
 });
 
 $("new-session").addEventListener("click", async () => {
+  if (activeTask || loadingSession || $("send").disabled) return;
   try {
-    const session = await api("/sessions", { method: "POST", body: JSON.stringify({ project: $("project").value }) });
+    const session = await api("/sessions", { method: "POST", body: JSON.stringify({
+      project: $("project").value, executor: $("executor-select").value,
+    }) });
     await refreshSessions();
     await loadSession(session.id);
   } catch (error) { addEvent("Ошибка", error.message); }
@@ -796,6 +843,84 @@ $("web-search-toggle").addEventListener("click", () => {
   const enabled = $("web-search-toggle").getAttribute("aria-pressed") !== "true";
   updateWebSearchButton(enabled);
 });
+$("prompt-file").addEventListener("change", async () => {
+  const input = $("prompt-file");
+  const file = input.files[0];
+  const sid = currentSessionId;
+  try {
+    if (!file) return;
+    if (!/\.(md|txt|markdown)$/i.test(file.name) || file.size > 48 * 1024) {
+      throw new Error("Только MD/TXT до 48 КиБ.");
+    }
+    const content = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer());
+    if (sid !== currentSessionId) throw new Error("Сессия изменилась.");
+    const combined = [$("prompt").value.trim(), `Файл: ${file.name}\n${content}`].filter(Boolean).join("\n\n");
+    if (combined.length > 12000) throw new Error("Общий лимит запроса — 12000 символов.");
+    $("prompt").value = combined;
+    $("prompt").focus();
+  } catch (error) { addEvent("Файл", error.message); }
+  finally { input.value = ""; }
+});
+
+$("codex-access").addEventListener("click", async () => {
+  if (activeTask || loadingSession || currentExecutor !== "codex" || $("send").disabled) return;
+  const sid = currentSessionId;
+  try {
+    await api("/codex/access", {
+      method: "POST", body: JSON.stringify({session_id: sid, enabled: !currentWrite}),
+    });
+    if (currentSessionId === sid) await loadSession(sid);
+    await refreshSessions();
+  } catch (error) { addEvent("Ошибка", error.message); }
+});
+
+$("project-operation-run").addEventListener("click", async () => {
+  if (!currentSessionId || activeTask || loadingSession || $("send").disabled) return;
+  const sid = currentSessionId;
+  const kind = $("project-operation").value;
+  let args = [];
+  if (kind === "stage") {
+    const value = window.prompt("Имена отдельных файлов, через запятую:");
+    if (value === null) return;
+    args = value.split(",").map(s => s.trim()).filter(Boolean);
+  } else if (kind === "commit") {
+    const value = window.prompt("Сообщение коммита:");
+    if (value === null) return;
+    args = [value.trim()];
+  } else if (kind === "worktree") {
+    const name = window.prompt("Имя нового каталога:");
+    if (name === null) return;
+    const branch = window.prompt("Имя новой ветки:");
+    if (branch === null) return;
+    args = [name.trim(), branch.trim()];
+  }
+  $("send").disabled = true;
+  try {
+    const data = await api("/project-ops/preview", {
+      method: "POST", body: JSON.stringify({session_id: sid, kind, args}),
+    });
+    if (!data.token) { addEvent(kind, data.preview); return; }
+    if (!window.confirm(data.preview)) return;
+    const result = await api("/project-ops/confirm", {
+      method: "POST", body: JSON.stringify({token: data.token}),
+    });
+    activeTask = { id: result.task_id, after: 0 };
+    resetTaskUi();
+    $("status").textContent = "В работе…";
+    clearInterval(pollTimer);
+    pollTimer = setInterval(pollEvents, 1200);
+    await pollEvents();
+  } catch (error) { addEvent("Ошибка", error.message); }
+  finally { if (!activeTask) $("send").disabled = false; }
+});
+
+$("codex-cancel").addEventListener("click", async () => {
+  if (!activeTask) return;
+  try {
+    await api(`/tasks/${encodeURIComponent(activeTask.id)}/cancel`, {method: "POST", body: "{}"});
+  } catch (error) { addEvent("Ошибка", error.message); }
+});
+
 $("prompt-form").addEventListener("submit", startTask);
 $("logout").addEventListener("click", async () => { try { await api("/logout", { method: "POST", body: "{}" }); } finally { location.reload(); } });
 

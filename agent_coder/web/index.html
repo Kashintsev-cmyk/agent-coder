@@ -54,6 +54,27 @@
               <output id="project-result"></output>
             </form>
         </details>
+        <details class="project-create">
+          <summary>Git и окружение</summary>
+          <label>Исполнитель новой сессии
+            <select id="executor-select">
+              <option value="agent">Agent Coder</option>
+              <option value="codex">Codex</option>
+            </select>
+          </label>
+          <label>Действие в текущей сессии
+            <select id="project-operation">
+              <option value="status">Git status</option>
+              <option value="diff">Git diff</option>
+              <option value="stage">Git add файлов</option>
+              <option value="commit">Локальный commit</option>
+              <option value="worktree">Создать worktree</option>
+              <option value="bootstrap">Подготовить окружение (uv)</option>
+            </select>
+          </label>
+          <button id="project-operation-run" type="button">Выполнить</button>
+          <button id="codex-access" class="quiet hidden" type="button">Режим доступа</button>
+        </details>
         <div class="sidebar-heading">
           <h2>Сессии</h2>
           <button id="new-session" class="new-session-btn" type="button">
@@ -78,6 +99,7 @@
           <div class="conversation-title">
             <div class="eyebrow">РАБОЧАЯ СЕССИЯ</div>
             <h1 id="current-session-title">Выберите сессию</h1>
+            <small id="current-session-scope"></small>
           </div>
           <span id="status" class="status" aria-live="polite">Готов</span>
         </header>
@@ -109,6 +131,9 @@
               placeholder="Напишите сообщение…" aria-label="Ваше сообщение"
               required></textarea>
             <div class="composer-toolbar">
+              <label class="tool-btn" for="prompt-file">📎 MD/TXT</label>
+              <input id="prompt-file" type="file" accept=".md,.txt,.markdown,text/plain,text/markdown" class="hidden">
+              <button id="codex-cancel" type="button" class="tool-btn hidden">■ Стоп</button>
               <select id="model-select" class="model-select" aria-label="Выбрать модель">
                 <option value="">Авто</option>
               </select>

@@ -399,3 +399,25 @@ async def test_create_project_profile(tmp_path, monkeypatch):
     assert (await web_module.create_project(request)).status == 400
     monkeypatch.setattr(web_module.config, "TELEGRAM_PROJECTS_DIRS", [])
     assert (await web_module.create_project(request)).status == 403
+
+
+@pytest.mark.asyncio
+async def test_codex_routes_require_owner_and_csrf(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 123)
+    rpc = AsyncMock(return_value={"write": True})
+    monkeypatch.setattr(web_module, "call", rpc)
+    path = "/api/codex/access"
+    payload = {"session_id": "cx:test", "enabled": True}
+    assert (await client.post(path, json=payload)).status == 401
+    headers = _authenticated_headers(client)
+    assert (await client.post(path, json=payload)).status == 403
+    rpc.assert_not_awaited()
+    response = await client.post(path, json=payload, headers=headers)
+    assert response.status == 200
+    assert rpc.await_args.args[1]["op"] == "write"
+    assert rpc.await_args.args[1]["csrf"] == headers["X-CSRF-Token"]
+    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 999)
+    assert (await client.post(path, json=payload, headers=headers)).status == 403
+    assert rpc.await_count == 1
