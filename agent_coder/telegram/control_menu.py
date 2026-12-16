@@ -209,8 +209,9 @@ async def screen(chat: int, action: str):
         text = "📂 <b>Проекты</b> · " + number
         if not paths:
             text += "\nНет доступных каталогов."
+        text += "\n\nСоздание проекта: /new"
         if executor == "agent":
-            text += "\n\nСоздание: /new · клонирование: /clone"
+            text += " · клонирование: /clone"
         return text, panel(rows)
 
     if name == "sessions":
@@ -362,7 +363,15 @@ async def screen(chat: int, action: str):
     if name == "git":
         return (
             "🔀 <b>Git · Agent Coder</b>\n"
-            + (f"📂 {escape(project.name)}" if project else "Сначала выбери проект."),
+            + (f"📂 {escape(project.name)}" if project else "Сначала выбери проект.")
+            + (
+                "\n\n/worktree имя ветка"
+                "\n/stage файл1 файл2"
+                "\n/commit сообщение"
+                "\n/bootstrap"
+                if agent
+                else ""
+            ),
             panel(
                 [
                     [

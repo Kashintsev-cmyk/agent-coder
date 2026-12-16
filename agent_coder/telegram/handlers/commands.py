@@ -96,6 +96,34 @@ async def _open_control(message: Message, action: str) -> bool:
     return True
 
 
+@router.message(Command("bootstrap"))
+async def cmd_bootstrap(message: Message) -> None:
+    from agent_coder.telegram.git_operations import prompt_operation
+
+    await prompt_operation(message, "bootstrap")
+
+
+@router.message(Command("worktree"))
+async def cmd_worktree(message: Message) -> None:
+    from agent_coder.telegram.git_operations import prompt_operation
+
+    await prompt_operation(message, "worktree")
+
+
+@router.message(Command("stage"))
+async def cmd_stage(message: Message) -> None:
+    from agent_coder.telegram.git_operations import prompt_operation
+
+    await prompt_operation(message, "stage")
+
+
+@router.message(Command("commit"))
+async def cmd_commit(message: Message) -> None:
+    from agent_coder.telegram.git_operations import prompt_operation
+
+    await prompt_operation(message, "commit")
+
+
 @router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
     await _open_control(message, "home")
@@ -124,7 +152,8 @@ async def cb_dashboard(query: CallbackQuery) -> None:
             if action.startswith("panel:"):
                 data = action.removeprefix("panel:")
                 if (
-                    not data.startswith(("srv", "mig:"))
+                    not data.startswith(("srv", "mig:", "pc:yes:"))
+                    and data != "pc:no"
                     and executor_state.get_executor(chat) != "agent"
                 ):
                     raise ValueError("Agent not selected")
@@ -134,7 +163,12 @@ async def cb_dashboard(query: CallbackQuery) -> None:
                 if codex_menu.trail[-1] is frame and codex_menu.retryable(action):
                     codex_menu.actions[raw] = action
                 return
-            if action.startswith(("git:", "diff:")):
+            if action.startswith("gitop:"):
+                from agent_coder.telegram.git_operations import confirm_operation
+
+                await confirm_operation(message, action)
+                action = "git"
+            elif action.startswith(("git:", "diff:")):
                 if executor_state.get_executor(chat) != "codex":
                     raise ValueError("Codex not selected")
                 await codex_menu.export_git(message, action)
@@ -277,11 +311,11 @@ async def cmd_new(message: Message) -> None:
       /new <name>     → ~/bots/<name> (создаст, если нет)
       /new /abs/path  → открыть существующий по пути
     """
-    if executor_state.get_executor(message.chat.id) == "codex":
-        if not codex_runtime.available():
-            await message.answer("Codex недоступен. Переключи исполнитель вручную.")
-            return
-        await _open_control(message, "projects")
+    if (
+        executor_state.get_executor(message.chat.id) == "codex"
+        and not codex_runtime.available()
+    ):
+        await message.answer("Codex недоступен. Переключи исполнитель вручную.")
         return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
@@ -509,6 +543,22 @@ async def cmd_cancel(message: Message) -> None:
 @panel_callbacks(F.data.startswith("pc:yes:"))
 async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
     """Подтверждение создания проекта."""
+    chat_id = query.message.chat.id
+    is_codex = executor_state.get_executor(chat_id) == "codex"
+
+    if is_codex and (
+        query.message.chat.type != "private"
+        or chat_id != config.TELEGRAM_USER_ID
+        or query.from_user.id != chat_id
+        or not codex_runtime.available()
+    ):
+        await query.answer("Codex недоступен", show_alert=True)
+        return
+
+    if control_menu.agent_running(chat_id) or codex_runtime.busy(chat_id):
+        await query.answer("Сначала заверши текущую задачу", show_alert=True)
+        return
+
     try:
         name, profile = _unpack_project(query.data.split(":", 2)[2])
     except ValueError:
@@ -534,6 +584,11 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
             replace=True,
         )
         await query.answer("Ошибка")
+        return
+
+    if is_codex:
+        await query.answer("Проект создан")
+        await _create_session(chat_id, query.message, str(path), edit=True)
         return
 
     # Если GITHUB_TOKEN настроен — предложить создать репо на GitHub

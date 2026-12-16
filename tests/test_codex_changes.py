@@ -41,7 +41,11 @@ async def test_changes(tmp_path):
     git("worktree", "add", "--detach", str(linked))
     linked_lease = await acquire(linked)
     try:
-        assert "недоступен" in await inspect_git(linked, linked_lease)
+        (linked / "a").write_text("linked change")
+        (linked / ".env").write_text("hidden credential")
+        diff = await inspect_git(linked, linked_lease, diff=True)
+        assert "+linked change" in diff
+        assert "hidden credential" not in diff
     finally:
         linked_lease.release()
     index = tmp_path / ".git/index"

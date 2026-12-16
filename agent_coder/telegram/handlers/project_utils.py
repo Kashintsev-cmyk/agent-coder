@@ -130,9 +130,41 @@ async def _create_session(
         )
         return
 
-    if executor_state.get_executor(chat_id) != "agent":
-        await message.answer("Сначала выбери Agent Coder.")
+    if executor_state.get_executor(chat_id) == "codex":
+        from agent_coder.telegram import codex_runtime as rt
+        from agent_coder.telegram import control_menu
+
+        if message.chat.type != "private" or chat_id != config.TELEGRAM_USER_ID:
+            await message.answer("Недоступно.")
+            return
+        if not rt.available():
+            await message.answer("Codex недоступен.")
+            return
+        if rt.busy(chat_id) or control_menu.agent_running(chat_id):
+            await message.answer("Сначала заверши текущую задачу.")
+            return
+        if (
+            not _workspace_allowed(workspace)[0]
+            or workspace not in rt.manager().workspaces
+        ):
+            await message.answer("Директория вне доступных проектов.")
+            return
+
+        await rt.select_session(chat_id, workspace)
+        executor_state.set_project(chat_id, workspace)
+
+        if edit:
+            await control_menu.navigate(message, "home")
+        else:
+            async with codex_menu.lock:
+                await codex_menu.show(
+                    message,
+                    *await control_menu.screen(chat_id, "home"),
+                    reopen=True,
+                    route="home",
+                )
         return
+
     if not _workspace_allowed(workspace)[0]:
         await message.answer("Директория вне разрешённых проектов.")
         return

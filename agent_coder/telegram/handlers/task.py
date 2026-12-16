@@ -307,32 +307,43 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
 async def handle_task(message: Message, bot: Bot) -> None:
     chat_id = message.chat.id
     if executor_state.get_executor(chat_id) == "codex":
-        if message.chat.type != "private" or chat_id != config.TELEGRAM_USER_ID:
-            return
-        if not codex_runtime.available():
-            await message.answer("Codex недоступен. Переключи исполнитель вручную.")
-            return
-        sid = executor_state.get_codex_session(chat_id)
-        if not sid or len(codex_runtime.jobs) >= 2:
-            await message.answer(
-                "Выбери сессию в /sessions или дождись свободного места (2 задачи)."
-            )
-            return
-        if message.text and message.text.strip():
-            job = asyncio.create_task(
-                _run_codex(
-                    bot,
-                    chat_id,
-                    sid,
-                    message.text,
-                    str(message.message_id),
-                    expected_workspace=executor_state.get_project(chat_id),
-                )
-            )
-            codex_runtime.jobs.add(job)
-            job.add_done_callback(codex_runtime.jobs.discard)
+        await _start_codex_task(bot, message, message.text or "")
         return
     await _start_task(bot, message, message.text or "")
+
+
+async def _start_codex_task(bot: Bot, message: Message, prompt: str) -> None:
+    chat_id = message.chat.id
+    if message.chat.type != "private" or chat_id != config.TELEGRAM_USER_ID:
+        return
+    if executor_state.get_executor(chat_id) != "codex":
+        return
+    if not codex_runtime.available():
+        await message.answer("Codex недоступен.")
+        return
+
+    sid = executor_state.get_codex_session(chat_id)
+    if not sid or len(codex_runtime.jobs) >= 2:
+        await message.answer(
+            "Выбери сессию в /sessions или дождись свободного места (2 задачи)."
+        )
+        return
+
+    if not prompt.strip():
+        return
+
+    job = asyncio.create_task(
+        _run_codex(
+            bot,
+            chat_id,
+            sid,
+            prompt,
+            str(message.message_id),
+            expected_workspace=executor_state.get_project(chat_id),
+        )
+    )
+    codex_runtime.jobs.add(job)
+    job.add_done_callback(codex_runtime.jobs.discard)
 
 
 async def _run_codex(
@@ -432,15 +443,26 @@ async def handle_task_document(message: Message, bot: Bot) -> None:
     промты удобнее отправлять документом. Подпись к файлу (caption), если
     есть, добавляется перед содержимым как инструкция.
     """
-    if executor_state.get_executor(message.chat.id) == "codex":
-        await message.answer("Codex пока принимает только текст.")
-        return
+    is_codex = executor_state.get_executor(message.chat.id) == "codex"
+    if is_codex:
+        if message.chat.type != "private" or message.chat.id != config.TELEGRAM_USER_ID:
+            return
+        if not codex_runtime.available():
+            await message.answer("Codex недоступен.")
+            return
+        if not executor_state.get_codex_session(message.chat.id):
+            await message.answer("Сначала выбери сессию: /sessions")
+            return
+        if message.media_group_id:
+            await message.answer("Для Codex отправляй документы по одному.")
+            return
+
     doc = message.document
     if doc is None:
         return
 
-    session = _get_active_session(message.chat.id)
-    if session is None:
+    session = None if is_codex else _get_active_session(message.chat.id)
+    if not is_codex and session is None:
         await message.answer("Сначала выбери проект: /projects")
         return
 
@@ -468,8 +490,11 @@ async def handle_task_document(message: Message, bot: Bot) -> None:
 
     try:
         buf = await bot.download(doc)
-        raw = buf.read() if buf is not None else b""
-        content = raw.decode("utf-8", errors="replace")
+        raw = buf.read(_PROMPT_FILE_MAX_BYTES + 1) if buf is not None else b""
+        if len(raw) > _PROMPT_FILE_MAX_BYTES:
+            await message.answer("Файл превышает лимит 1 МБ.")
+            return
+        content = raw.decode("utf-8-sig", errors="replace")
     except Exception as e:
         logger.exception("prompt file download failed")
         await message.answer(
@@ -484,6 +509,13 @@ async def handle_task_document(message: Message, bot: Bot) -> None:
         return
 
     caption = (message.caption or "").strip()
+
+    if is_codex:
+        task_text = f"{caption}\n\n{content}" if caption else content
+        await _start_codex_task(bot, message, task_text)
+        return
+
+    assert session is not None
 
     # Альбом документов: копим и запускаем ОДНУ задачу со всеми файлами —
     # юзер прислал пачку логов/конфигов, это одна проблема, а не N задач.

@@ -269,6 +269,8 @@ async def screen(chat: int, action: str):
             text += f"\n📂 {escape(session.workspace.name)}"
             add("Git status", "git:" + sid)
             add("Git diff", "diff:" + sid)
+            if mgr.writing(sid):
+                text += "\n\n/worktree имя ветка\n/stage файл1 файл2\n/commit сообщение\n/bootstrap"
         else:
             text += "\nСначала выбери сессию."
             add("💬 Сессии", "sessions")

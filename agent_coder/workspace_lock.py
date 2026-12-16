@@ -26,6 +26,48 @@ def workspace_root(workspace: Path) -> Path:
     return next((p for p in (path, *path.parents) if (p / ".git").exists()), path)
 
 
+def git_layout(root: Path) -> tuple[Path, Path] | None:
+    """Recognise local standalone Git data and conventional linked worktrees."""
+    root = root.resolve(strict=True)
+    marker = root / ".git"
+    if not os.path.lexists(marker):
+        return None
+    if marker.is_symlink():
+        raise RuntimeError("Symlinked Git metadata")
+    if marker.is_dir():
+        if os.path.lexists(marker / "commondir"):
+            raise RuntimeError("Unexpected common directory")
+        return marker, marker
+    if not marker.is_file() or marker.stat().st_size > 4096:
+        raise RuntimeError("Invalid Git marker")
+    prefix = marker.read_text().strip()
+    if not prefix.startswith("gitdir: "):
+        raise RuntimeError("Invalid Git marker")
+    raw = root / prefix.removeprefix("gitdir: ")
+    private = raw.resolve(strict=True)
+    common = private.parent.parent
+    if (
+        private.parent.name != "worktrees"
+        or common.name != ".git"
+        or not common.is_relative_to(root.parent)
+        or not private.is_dir()
+        or raw.absolute() != private
+    ):
+        raise RuntimeError("External Git metadata")
+    for name, expected in (("commondir", common), ("gitdir", marker)):
+        entry = private / name
+        if entry.is_symlink() or not entry.is_file() or entry.stat().st_size > 4096:
+            raise RuntimeError("Invalid worktree metadata")
+        if (private / entry.read_text().strip()).resolve(strict=True) != expected:
+            raise RuntimeError("Worktree backlink mismatch")
+    return private, common
+
+
+def lock_root(root: Path) -> Path:
+    layout = git_layout(root)
+    return layout[1].parent if layout else root
+
+
 def directory_key(path: Path) -> str:
     """Include Linux birth time when available to detect inode recycling."""
     stat = path.stat()
@@ -50,6 +92,8 @@ class WorkspaceLease:
             self.workspace, os.O_DIRECTORY | os.O_PATH | os.O_NOFOLLOW
         )
         self.root = root
+        self._lock_root = lock_root(root)
+        self._root_stat = root.stat()
         self._fd: int | None = fd
 
     def checked_cwd(self, path: Path) -> Path:
@@ -59,7 +103,9 @@ class WorkspaceLease:
             or path != self.workspace
             or path.resolve(strict=True) != path
             or workspace_root(path) != self.root
-            or not os.path.samestat(self.root.stat(), os.fstat(self._fd))
+            or lock_root(self.root) != self._lock_root
+            or not os.path.samestat(self.root.stat(), self._root_stat)
+            or not os.path.samestat(self._lock_root.stat(), os.fstat(self._fd))
             or not os.path.samestat(path.stat(), os.fstat(self._cwd))
         ):
             raise RuntimeError("Workspace lease changed")
@@ -96,7 +142,7 @@ async def acquire(workspace: Path, *, timeout: float = 0) -> WorkspaceLease:
     deadline = loop.time() + timeout
     while True:
         root = workspace_root(workspace)
-        fd = os.open(root, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(lock_root(root), os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

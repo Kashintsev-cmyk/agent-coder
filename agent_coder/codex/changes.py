@@ -9,30 +9,27 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-from agent_coder.workspace_lock import WorkspaceLease, spawn
+from agent_coder.workspace_lock import WorkspaceLease, git_layout, spawn
 
 LIMIT = 256 * 1024
 
 
 def _metadata(path: Path, clean: Path) -> bool:
-    """Expose only local standalone Git data, never repository configuration."""
+    """Expose local Git data, never repository configuration."""
 
     def fail(error: OSError) -> None:
         raise error
 
     deadline = monotonic() + 6
-    git = path / ".git"
-    if not stat.S_ISDIR(git.lstat().st_mode):
+    layout = git_layout(path)
+    if layout is None:
         return False
-    for name in (
-        "commondir",
-        "objects/info/alternates",
-        "objects/info/http-alternates",
-    ):
-        if os.path.lexists(git / name):
+    private, common = layout
+    for name in ("objects/info/alternates", "objects/info/http-alternates"):
+        if os.path.lexists(common / name):
             return False
     for name in ("HEAD", "objects", "refs", "index", "packed-refs"):
-        source = git / name
+        source = (private if name in {"HEAD", "index"} else common) / name
         if name in {"index", "packed-refs"} and not os.path.lexists(source):
             continue
         if name in {"objects", "refs"}:
@@ -64,7 +61,7 @@ async def inspect_git(path: Path, lease: WorkspaceLease, *, diff: bool = False) 
             lease.checked_cwd(path)
             if await asyncio.to_thread(_metadata, path, clean):
                 return await _inspect(path, lease, clean, diff)
-        except OSError:
+        except (OSError, RuntimeError, ValueError):
             pass
         return "Git недоступен · метаданные не подтверждены"
 
