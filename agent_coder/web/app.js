@@ -429,7 +429,10 @@ async function enterApp() {
   }
   $("project").replaceChildren(...projects.map((project) => new Option(project.name, project.path)));
   renderSessions(sessions);
-  if (sessions.length) await loadSession(sessions[0].id);
+  if (sessions.length) {
+    const selected = sessions.find(item => item.active_task_id) || sessions[0];
+    await loadSession(selected.id);
+  }
 }
 
 function renderSessions(sessions) {
@@ -646,6 +649,7 @@ async function loadSession(id) {
   $("stat-cost").textContent = `${Number(usage.cost || 0).toFixed(2)} ₽`;
   $("stat-ctx").textContent = `${Number(session.context_tokens || 0).toLocaleString()} / ${Number(session.context_limit || 0).toLocaleString()}`;
   if (data.diff) addEvent("Текущий diff", data.diff);
+  if (data.history_error) addEvent("История", "Локальная история недоступна.");
   $("current-session-title").textContent =
     session.title || session.project || "Рабочая сессия";
   const modelSelect = $("model-select");
@@ -659,6 +663,18 @@ async function loadSession(id) {
   if (currentExecutor === "agent") updateModelSettings(modelSelect?.value || session.model || "", session);
   updateWebSearchButton(Boolean(session.web_search));
   stream().scrollTop = stream().scrollHeight;
+  if (currentExecutor === "codex" && data.active_task?.id) {
+    resetTaskUi();
+    if (data.active_task.prompt) addMessage("user", data.active_task.prompt);
+    activeTask = { id: data.active_task.id, after: 0 };
+    $("send").disabled = true;
+    $("codex-cancel").classList.remove("hidden");
+    $("status").textContent = "В работе…";
+    showTyping();
+    clearInterval(pollTimer);
+    pollTimer = setInterval(pollEvents, 1200);
+    await pollEvents();
+  }
 }
 
 async function startTask(event) {
@@ -703,6 +719,28 @@ async function answerApproval(taskId, requestId, approve) {
   addEvent(approve ? "Подтверждено" : "Отклонено", "Решение передано агенту.");
 }
 
+function showCodexSnapshot(task, text) {
+  if (task.snapshotText === text) return;
+  task.snapshotText = text;
+  if (task.snapshotNode) task.snapshotNode.remove();
+  task.snapshotNode = null;
+  if (!text) return;
+  // Reuse the same renderer as persisted assistant messages. Never use innerHTML
+  // with the RPC response. Track exactly the nodes appended by addMessage.
+  hideTyping();
+  breakAssistantStream();
+  const previous = stream().lastElementChild;
+  addMessage("assistant", text);
+  const nodes = [];
+  let node = previous ? previous.nextElementSibling : stream().firstElementChild;
+  while (node) {
+    nodes.push(node);
+    node = node.nextElementSibling;
+  }
+  task.snapshotNode = { remove: () => nodes.forEach(item => item.remove()) };
+  stream().scrollTop = stream().scrollHeight;
+}
+
 async function pollEvents() {
   if (!activeTask || polling) return;
   polling = true;
@@ -712,10 +750,13 @@ async function pollEvents() {
       activeTask.after = Math.max(activeTask.after, item.id);
       if (item.type === "assistant") appendAssistantChunk(item.text);
       else if (item.type === "approval_required") {
+        if (Array.isArray(result.pending_approvals) &&
+            !result.pending_approvals.includes(item.request_id)) continue;
+        const taskId = activeTask.id;
         const card = document.createElement("div"); card.className = "event approval";
         const description = document.createElement("div"); description.textContent = `${item.tool}: ${JSON.stringify(item.arguments)}`;
-        const yes = document.createElement("button"); yes.textContent = "Разрешить"; yes.onclick = () => answerApproval(activeTask.id, item.request_id, true);
-        const no = document.createElement("button"); no.textContent = "Отклонить"; no.className = "deny"; no.onclick = () => answerApproval(activeTask.id, item.request_id, false);
+        const yes = document.createElement("button"); yes.textContent = "Разрешить"; yes.onclick = () => answerApproval(taskId, item.request_id, true);
+        const no = document.createElement("button"); no.textContent = "Отклонить"; no.className = "deny"; no.onclick = () => answerApproval(taskId, item.request_id, false);
         card.append(description, yes, no);
         breakAssistantStream();
         appendToStream(card);
@@ -733,6 +774,7 @@ async function pollEvents() {
       else if (item.type === "error") addEvent("Ошибка", item.text);
       else if (item.type === "tool_result") addEvent("Результат инструмента", `${item.tool}: ${item.result}`);
     }
+    if (typeof result.output === "string") showCodexSnapshot(activeTask, result.output);
     $("status").textContent = result.status === "running" ? "В работе…"
       : result.status === "waiting_approval" ? "Ожидает подтверждения"
       : ["complete", "completed"].includes(result.status) ? "Завершено"

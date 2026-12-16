@@ -1,14 +1,17 @@
 """Single-owner Web adapter in the Telegram process, sharing the Codex manager."""
 
 import asyncio
+import logging
 import os
 import secrets
+import sqlite3
 import time
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agent_coder.codex.history import History, public_text, stream_snapshot
 from agent_coder.codex.local_rpc import LocalServer, RpcError
 from agent_coder.config import config
 from agent_coder.log_safety import mask_secrets
@@ -17,12 +20,17 @@ from agent_coder.workspace_lock import acquire
 
 READ_OPS = {"sessions", "detail", "events"}
 MAX_JOBS = 32
-MAX_HISTORY = 24
 _bridge = None
 
 
 def socket_path() -> Path:
     return config.SESSIONS_DIR.resolve() / "codex" / "rpc" / "web.sock"
+
+
+def history_store() -> History:
+    return History(
+        config.SESSIONS_DIR.resolve() / "codex" / "history" / "display.sqlite3"
+    )
 
 
 def safe(text: Any, size: int = 24000) -> str:
@@ -35,10 +43,15 @@ class Job:
     session_id: str
     kind: str
     status: str = "running"
+    output: str = ""
+    prompt: str = ""
     events: deque = field(default_factory=lambda: deque(maxlen=32))
     sequence: int = 0
     pending: dict[str, asyncio.Future] = field(default_factory=dict)
     task: asyncio.Task | None = None
+
+    def update_output(self, text):
+        self.output = stream_snapshot(text)
 
     def emit(self, kind, **kwargs):
         self.sequence += 1
@@ -50,7 +63,6 @@ class Bridge:
         self.secret = os.getenv("WEB_SESSION_SECRET", "").strip()
         self.server = LocalServer(socket_path(), self.dispatch)
         self.jobs: OrderedDict[str, Job] = OrderedDict()
-        self.history: OrderedDict[str, deque] = OrderedDict()
         self.active: dict[str, Job] = {}
         self.confirmations: dict[str, tuple] = {}
         self.admission = asyncio.Lock()
@@ -93,7 +105,22 @@ class Bridge:
             raise RpcError("Workspace unavailable", 409)
         return session
 
+    def active_job(self, sid):
+        return next(
+            (
+                job
+                for job in reversed(self.jobs.values())
+                if job.session_id == sid
+                and job.kind == "task"
+                and job.task is not None
+                and not job.task.done()
+                and job.status in {"running", "waiting_approval"}
+            ),
+            None,
+        )
+
     def session_json(self, mgr, session):
+        active = self.active_job("cx:" + session.id)
         return {
             "id": "cx:" + session.id,
             "executor": "codex",
@@ -105,6 +132,7 @@ class Bridge:
             "status": session.status.value,
             "write": mgr.writing(session.id),
             "can_write": mgr.can_write(session.workspace),
+            "active_task_id": active.id if active else None,
         }
 
     async def selection(self, rt, user, sid, *, write):
@@ -140,7 +168,7 @@ class Bridge:
         if rt.busy(user) or agent_running(user):
             raise RpcError("Сначала заверши текущую задачу", 409)
 
-    def new_job(self, rt, sid, kind, worker):
+    def new_job(self, rt, sid, kind, worker, *, prompt=""):
         while len(self.jobs) >= MAX_JOBS:
             old = next(
                 (key for key, job in self.jobs.items() if job.task and job.task.done()),
@@ -151,6 +179,7 @@ class Bridge:
             del self.jobs[old]
 
         job = Job("cx:" + secrets.token_urlsafe(16), sid, kind)
+        job.prompt = public_text(prompt, 8000)
         self.jobs[job.id] = job
 
         async def run():
@@ -200,9 +229,27 @@ class Bridge:
             return self.session_json(mgr, session)
         if op == "detail":
             session = await self.codex_session(rt, user, sid)
+            active = self.active_job(sid)
+            try:
+                messages = await asyncio.to_thread(
+                    history_store().read,
+                    str(user),
+                    session.profile_id,
+                    session.id,
+                    active.id if active else None,
+                )
+                history_error = False
+            except (OSError, sqlite3.Error, ValueError):
+                logging.getLogger(__name__).warning("Codex display history unavailable")
+                messages = []
+                history_error = True
             return {
                 "session": self.session_json(mgr, session),
-                "messages": list(self.history.get(session.id, ())),
+                "messages": messages,
+                "history_error": history_error,
+                "active_task": (
+                    {"id": active.id, "prompt": active.prompt} if active else None
+                ),
                 "diff": "",
             }
         if op == "write":
@@ -229,15 +276,18 @@ class Bridge:
                 self.active[session.id] = job
                 try:
                     text, status = await rt.execute(
-                        user, prompt, job.id, session_id=session.id
+                        user,
+                        prompt,
+                        job.id,
+                        session_id=session.id,
+                        on_output=job.update_output,
                     )
-                    if text:
-                        job.emit("assistant", text=safe(text))
+                    job.output = public_text(text)
                     job.status = "complete" if status == "completed" else status
                 finally:
                     self.active.pop(session.id, None)
 
-            return self.new_job(rt, sid, "task", worker)
+            return self.new_job(rt, sid, "task", worker, prompt=prompt)
         if op in {"events", "approval", "cancel"}:
             task_id = data.get("task_id")
             if not isinstance(task_id, str):
@@ -251,6 +301,8 @@ class Bridge:
                     raise RpcError("Invalid cursor", 400)
                 return {
                     "status": job.status,
+                    "output": job.output if job.kind == "task" else None,
+                    "pending_approvals": list(job.pending),
                     "events": [event for event in job.events if event["id"] > after],
                 }
             if op == "cancel":
@@ -371,15 +423,6 @@ class Bridge:
             job.pending.pop(request_id, None)
             job.status = "running"
 
-    def record(self, session_id, prompt, text):
-        messages = self.history.setdefault(session_id, deque(maxlen=12))
-        messages.append({"role": "user", "content": safe(prompt, 8000)})
-        if text:
-            messages.append({"role": "assistant", "content": safe(text, 8000)})
-        self.history.move_to_end(session_id)
-        while len(self.history) > MAX_HISTORY:
-            self.history.popitem(last=False)
-
 
 async def start():
     global _bridge
@@ -405,6 +448,17 @@ async def approval_for(session, operation):
     return await _bridge.approval(session, operation)
 
 
-def record_turn(session_id, prompt, text):
-    if _bridge is not None:
-        _bridge.record(session_id, prompt, text)
+async def record_turn(user, profile, session_id, request_id, prompt, text):
+    # A failed history write must not change a completed Codex task's status.
+    try:
+        await asyncio.to_thread(
+            history_store().record,
+            str(user),
+            profile,
+            session_id,
+            request_id,
+            prompt,
+            text,
+        )
+    except (OSError, sqlite3.Error, ValueError):
+        logging.getLogger(__name__).warning("Codex display history write failed")

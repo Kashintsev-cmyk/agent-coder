@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import shutil
+import time
 from contextlib import suppress
 from pathlib import Path
 
@@ -171,6 +172,7 @@ async def execute(
     monitor=None,
     *,
     session_id: str | None = None,
+    on_output=None,
 ) -> tuple[str, str]:
     identity = owner(chat_id)
     instance = manager()
@@ -202,6 +204,7 @@ async def execute(
 
         chunks: list[str] = []
         remaining = 1024 * 1024
+        last_snapshot = 0.0
         async for event in handle.events():
             if monitor:
                 if event["method"] == "account/rateLimits/updated":
@@ -213,6 +216,10 @@ async def execute(
             if delta and remaining:
                 chunks.append(delta[:remaining])
                 remaining -= len(chunks[-1])
+                now = time.monotonic()
+                if on_output is not None and now - last_snapshot >= 0.3:
+                    on_output("".join(chunks))
+                    last_snapshot = now
 
         result = await handle.wait()
         text = mask_secrets("".join(chunks))
@@ -220,7 +227,14 @@ async def execute(
             text += "\n[Ответ ограничен 1 Ми символов]"
         from agent_coder.telegram.codex_bridge import record_turn
 
-        record_turn(session_id, prompt, text)
+        await record_turn(
+            chat_id,
+            getattr(instance, "profile", "default"),
+            session_id,
+            request_id,
+            prompt,
+            text,
+        )
         return text, result.status.value
 
     except (Exception, asyncio.CancelledError):
