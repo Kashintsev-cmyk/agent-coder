@@ -36,46 +36,25 @@ sudoers — только `ps/images/stats --no-stream/inspect/logs`.
 
 ---
 
-## M7: код бота — read-only (systemd)
+## Workspace-write и systemd
 
-`deploy/agent-coder-bot.service` закрывает кодовую часть бота на запись
-(`ReadOnlyPaths=`): `agent_coder/`, `tests/`, `deploy/`, `docs/`,
-`benchmark/`, `.github/`, `pyproject.toml`, `AGENTS.md`, `.env`,
-`.env.example`, `README.md`, `LICENSE`, `.gitignore`,
-`.pre-commit-config.yaml`. `sessions/` остаётся RW (существующий
-`ReadWritePaths=`), `~/.cache/agent-coder`, `~/bots`, `~/projects` — RW.
+Перед первой установкой создайте каталоги от имени botuser с режимом 0700
+командой `install -d -m 700 ~/.agent-coder/sessions ~/.codex ~/.cache/agent-coder`.
+Для существующего хоста сначала сделайте резервную копию. Согласуйте
+`SESSIONS_DIR=/home/botuser/.agent-coder/sessions` с unit. Не переносите
+уже перенесённое хранилище повторно. После остановки всех писателей
+`python3 scripts/repair_session_paths.py` показывает число исправимых ключей.
+Опция `--apply-with-backup /абсолютный/новый/каталог` сохраняет копии
+изменяемых JSON и обновляет только read_paths для существующих файлов.
+work_state содержит текстовые заметки, изображения в сообщениях встроены.
 
-`ProtectHome=read-only` делает RO **весь** `/home`, поэтому любой каталог
-вне репо, куда бот пишет, обязан быть перечислен в `ReadWritePaths=`.
-`~/.agent-coder` (state миграций, `standard/state.py: state_dir()`) был
-пропущен → `mkdir` давал `EROFS` (errno 30), `/migrate apply` падал
-исключением в `dp.errors()` вместо сообщения. Добавлено:
-
-    ReadWritePaths=-/home/botuser/.agent-coder
-
-Признак в журнале: `migrate: state write failed ...` (`StateWriteError`).
-Проверка: `touch /home/botuser/.agent-coder/projects/.probe`.
-
-Почему перечисление, а не `ReadOnlyPaths=/home/botuser/bots/agent-coder`
-целиком: `sessions/` — RW-внук внутри RO-родителя; в systemd 249
-порядок применения (`ReadWritePaths=` затем `ReadOnlyPaths=`) делает
-поведение для вложенных путей непредсказуемым. Перечисление подкаталогов
-и файлов, не содержащих `sessions/`, безопасно и явно.
-
-`.git/` и `.venv/` оставлены RW: `git_commit` (approval-инструмент)
-пишет в `.git/`, рантайм использует `.venv/bin/python`.
-
-Проверка (после `systemctl restart agent-coder-bot`):
-
-    # код — RO (ожидаем Permission denied):
-    sudo -u botuser touch /home/botuser/bots/agent-coder/agent_coder/.m7_smoke
-
-    # sessions/ — RW (ожидаем успех):
-    sudo -u botuser touch /home/botuser/bots/agent-coder/sessions/.m7_smoke
-    sudo -u botuser rm /home/botuser/bots/agent-coder/sessions/.m7_smoke
-
-    # новый проект через /new — RW (ожидаем успех):
-    # в Telegram: /new m7-smoke
+Сервису нужны RW для проектов, профиля и состояния. Для выбранного проекта
+Codex получает отдельную политику sandbox. Внутри unit исходники редактируемы,
+.env и .venv доступны только для чтения. Это не обеспечивает секретность .env.
+После проверки изменений кода учитывайте их выполнение при следующем запуске.
+Проверяйте монтирования из namespace работающего сервиса через
+`sudo nsenter -t "$(systemctl show -p MainPID --value agent-coder-bot)" -m findmnt -T /home/botuser/bots/agent-coder/.env`
+и аналогично для .venv, agent_coder, ~/.codex и ~/.agent-coder/sessions.
 
 Ранее созданные `AUDIT_REPORT.md` не удаляются автоматически. Их
 дальнейшее хранение и права доступа определяются настройками файловой
@@ -147,8 +126,7 @@ sudo apt update && sudo apt install -y gh
 gh auth login          # или GH_TOKEN=… из .env
 ```
 
-Готовый скрипт — `sessions/install-gh.sh` (идемпотентный, проверяет
-`command -v gh`). Пакет ставится в `/usr/bin/gh` — этот путь есть и в
+Пакет ставится в `/usr/bin/gh` — этот путь есть и в
 `PATH` юнита (`deploy/agent-coder-bot.service:15`).
 
 **Грабли:**

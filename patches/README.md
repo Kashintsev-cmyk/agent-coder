@@ -221,62 +221,12 @@ sudo systemctl daemon-reload && sudo systemctl restart agent-coder-bot
 
 ---
 
-# Workflow: правки кода только патчем
+# Необязательный экспорт патчей
 
-## Правило
-
-**Бот не правит живой код.** `agent_coder/`, `tests/`, `docs/`, `deploy/`,
-`benchmark/`, `.github/`, `pyproject.toml`, `AGENTS.md`, `.env` смонтированы
-read-only (`ReadOnlyPaths=` в `deploy/agent-coder-bot.service`, M7). Это не
-баг и не мешает работе — это защита от prompt-injection и от бага в
-`write_file`, который иначе перезаписал бы собственный код агента.
-
-Любая правка идёт тремя шагами:
-
-1. **клон** — `./patches/export.sh new NAME` создаёт writable-клон в
-   `sessions/patch-work/NAME`, правки делаются там;
-2. **патч** — `./patches/export.sh export NAME` пишет диф в
-   `patches/NNNN-NAME.patch`;
-3. **применение** — с хоста (обычная ssh-сессия, не из-под юнита)
-   `git apply patches/NNNN-NAME.patch`, тесты, коммит, рестарт.
-
-Проверка одного патча целиком (apply в чистом клоне + ruff + pytest):
-
-```bash
-./patches/export.sh check NAME
-```
-
-Состояние: `./patches/export.sh status`, здоровье схемы: `./patches/doctor.sh`.
-
-## Что патчем не провести
-
-Два независимых ограничения. Патч требует, чтобы файл был **отслеживаемым**
-(git) — иначе `git diff` его не увидит и в `patches/*.patch` он не попадёт.
-И патч можно применить только к тому, что лежит в репозитории.
-
-| Файл | RO (M7) | В git | Как править |
-|---|---|---|---|
-| `AGENTS.md` | да (`:75`) | **нет** — `.gitignore:28` | вручную с хоста |
-| `README.md` | да (`:78`) | да | патчем (`0002`) |
-| `docs/*.md` | да (`:68-73`) | да | патчем (`0002`) |
-
-`AGENTS.md` игнорируется (`.gitignore:28`), `git log -- AGENTS.md` пуст:
-`git diff` его не покажет, `export.sh` не экспортирует. Правку вносит
-человек с хоста, бот может только показать готовый текст.
-
-## Почему клон именно в `sessions/patch-work/`
-
-Три ограничения пересекаются, и подходит ровно одно место:
-
-| Требование | Почему |
-|---|---|
-| внутри workspace | `write_file`/`edit_file` отвергают путь вне workspace |
-| writable в юните | `agent_coder/` и `tests/` — RO; RW только `sessions/`, `patches/` и `~/projects` |
-| невидим для git/ruff/pytest | иначе клон мусорит в `git status` и ломает `ruff format --check` |
-
-`sessions/` в `.gitignore`, а ruff и pytest `.gitignore` уважают — клон не
-виден никому. `~/projects` отпадает (вне workspace), `.sandbox` в корне
-репо — шумит в ruff (46 файлов вместо 23), git worktree — то же самое.
+Для отдельного клона используйте `./patches/export.sh new NAME`, затем
+`./patches/export.sh export NAME` и `./patches/export.sh check NAME`.
+Клоны находятся в `~/.agent-coder/patch-work` отдельно от рабочих сессий.
+Политика записи в исходники описана в docs/ENVIRONMENT.md.
 
 ## Грабли
 

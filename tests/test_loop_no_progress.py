@@ -229,7 +229,7 @@ async def test_unique_paths_are_progress_in_plan(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_list_files_path_is_progress(monkeypatch) -> None:
+async def test_list_files_path_is_progress(monkeypatch, tmp_path) -> None:
     """list_files читает args['path'] (не 'sub') — прогресс по папкам.
 
     Регресс 75f25748: 3x list_files sub=None в session, ключ всегда
@@ -291,7 +291,7 @@ async def test_list_files_path_is_progress(monkeypatch) -> None:
                 usage=Usage(input_tokens=10, output_tokens=5, cost=0.0),
             )
 
-    s = Session.new(workspace="/tmp", model="m")
+    s = Session.new(workspace=str(tmp_path), model="m")
     s.messages = [{"role": "system", "content": "S"}]
     client = _Client()
     loop = AgentLoop(client=client, registry=_Registry(), session=s, events=_events())

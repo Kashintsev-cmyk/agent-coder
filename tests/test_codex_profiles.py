@@ -7,7 +7,11 @@ from agent_coder.codex.profiles import CodexError, homes, pin
 
 def test_pins(tmp_path):
     a = tmp_path / "a"
-    a.mkdir()
+    a.mkdir(mode=0o700)
+    a.chmod(0o775)
+    with pytest.raises(ValueError):
+        homes(json.dumps({"default": str(a)}))
+    a.chmod(0o700)
     with pytest.raises(ValueError):
         homes(json.dumps({"default": str(a), "x": str(a)}))
     assert homes(json.dumps({"default": str(a)}))["default"] == a

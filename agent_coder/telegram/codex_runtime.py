@@ -42,7 +42,7 @@ def busy(chat_id: int) -> bool:
     return any(c == chat_id for c, _ in _busy) or bool(jobs)
 
 
-async def startup(workspaces: list[Path], bot=None) -> None:
+async def startup(bot=None) -> None:
     global _manager
 
     if not executor_state.codex_enabled():
@@ -61,29 +61,22 @@ async def startup(workspaces: list[Path], bot=None) -> None:
     chat = config.TELEGRAM_USER_ID
     profile = executor_state.pref(chat, "profile", "default")
     from agent_coder.telegram.codex_approval import ask
+    from agent_coder.telegram.handlers.shared import _list_projects
 
     instance = CodexSessionManager(
         config.SESSIONS_DIR / "codex",
         Path(binary),
-        [
-            p.resolve()
-            for p in workspaces
-            if any(
-                root.resolve() in p.resolve().parents
-                for root in config.TELEGRAM_PROJECTS_DIRS
-            )
-        ],
+        [],
         approve=(lambda s, t, op: ask(bot, s, t, op)) if bot else None,
         writable={
-            Path(p)
+            Path(p).resolve()
             for p in os.getenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "").split(os.pathsep)
-            if p
-            and Path(p).is_absolute()
-            and not any(
-                h.is_relative_to(Path(p)) or Path(p).is_relative_to(h)
-                for h in profiles.values()
-            )
-            and not config.SESSIONS_DIR.resolve().is_relative_to(Path(p))
+            if p and Path(p).is_absolute()
+        },
+        workspace_provider=_list_projects,
+        protected_paths={
+            config.SESSIONS_DIR.resolve(),
+            *profiles.values(),
         },
         profiles=profiles,
         profile=profile,

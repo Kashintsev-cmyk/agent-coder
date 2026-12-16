@@ -37,12 +37,15 @@ def _workspace_allowed(path: Path) -> tuple[bool, str]:
     Ограничение на собственный репозиторий agent-coder снято: путь разрешён,
     если он лежит под одним из корней TELEGRAM_PROJECTS_DIRS.
     """
-    resolved = path.resolve()
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        return False, "Каталог недоступен"
     for root in config.TELEGRAM_PROJECTS_DIRS:
         try:
             resolved.relative_to(root.resolve())
             return True, ""
-        except ValueError:
+        except (ValueError, OSError, RuntimeError):
             continue
     allowed = ", ".join(str(r) for r in config.TELEGRAM_PROJECTS_DIRS)
     return False, f"вне разрешённых корней ({allowed})"

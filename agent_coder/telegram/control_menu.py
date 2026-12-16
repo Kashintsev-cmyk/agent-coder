@@ -54,14 +54,9 @@ def agent_session(chat: int) -> Session | None:
     )
 
 
-def projects() -> list[Path]:
-    # Preserve the manager's exact authorization, never widen it from the UI.
-    paths = _list_projects()
-    if rt.available():
-        paths += rt.manager().workspaces
-    return sorted(
-        {p.resolve() for p in paths if p.is_dir() and _workspace_allowed(p)[0]}
-    )
+def projects(catalog: set[Path] | None = None) -> list[Path]:
+    paths = _list_projects() if catalog is None else sorted(catalog)
+    return [p for p in paths if p.is_dir() and _workspace_allowed(p)[0]]
 
 
 def page_rows(items, page: int, name: str):
@@ -78,10 +73,10 @@ def page_rows(items, page: int, name: str):
     return rows, f"{page + 1}/{pages}"
 
 
-async def context(chat: int):
+async def context(chat: int, catalog: set[Path] | None = None):
     """Restore a pre-upgrade selection from the chosen executor, once."""
     agent = agent_session(chat)
-    codex = await codex_menu.active_session(chat) if rt.available() else None
+    codex = await codex_menu.active_session(chat, catalog) if rt.available() else None
     project = state.get_project(chat)
     if project is None:
         current = codex if state.get_executor(chat) == "codex" else agent
@@ -90,14 +85,23 @@ async def context(chat: int):
             project = state.get_project(chat)
             # A pointer retained for the other executor may refer to another project.
             agent = agent_session(chat)
-            codex = await codex_menu.active_session(chat) if rt.available() else None
+            codex = (
+                await codex_menu.active_session(chat, catalog)
+                if rt.available()
+                else None
+            )
     return project, agent, codex
 
 
 async def screen(chat: int, action: str):
     rt.owner(chat)
-    project, agent, codex = await context(chat)
     executor = state.get_executor(chat)
+    catalog = (
+        set(rt.manager().workspaces)
+        if executor == "codex" and rt.available()
+        else set()
+    )
+    project, agent, codex = await context(chat, catalog)
     name, _, arg = action.partition(":")
     if name in {"agent", "codex"}:
         if name != executor:
@@ -110,12 +114,8 @@ async def screen(chat: int, action: str):
 
     if name == "project":
         path = Path(arg).resolve(strict=True)
-        if path not in projects():
+        if path not in projects(catalog if executor == "codex" else None):
             raise ValueError("Project no longer available")
-        if executor == "codex" and (
-            not rt.available() or path not in rt.manager().workspaces
-        ):
-            raise ValueError("Workspace not allowed for Codex")
         if agent_running(chat):
             raise ValueError("Agent task active")
         state.set_project(chat, path)
@@ -128,7 +128,7 @@ async def screen(chat: int, action: str):
             raise ValueError("Agent task active")
         if executor == "codex":
             manager = rt.manager()
-            if project not in manager.workspaces:
+            if project not in catalog:
                 raise ValueError("Workspace not allowed")
             session = await manager.create_session(rt.owner(chat), project)
             state.set_codex_session(chat, session.id)
@@ -158,7 +158,7 @@ async def screen(chat: int, action: str):
         session = await rt.manager().get_session(rt.owner(chat), arg)
         if (
             not state.matches_project(chat, session.workspace)
-            or session.workspace not in rt.manager().workspaces
+            or not rt.manager().session_available(session, catalog)
             or not session.workspace.is_dir()
         ):
             raise ValueError("Session unavailable")
@@ -194,11 +194,7 @@ async def screen(chat: int, action: str):
         ), keyboards.executors_keyboard(executor, codex_available=rt.available())
 
     if name == "projects":
-        paths = projects()
-        if executor == "codex":
-            paths = [
-                p for p in paths if rt.available() and p in rt.manager().workspaces
-            ]
+        paths = projects(catalog if executor == "codex" else None)
         rows, number = page_rows(
             [
                 button(
@@ -232,7 +228,9 @@ async def screen(chat: int, action: str):
                 )
         elif rt.available():
             for session in await rt.manager().list_sessions(rt.owner(chat)):
-                if not state.matches_project(chat, session.workspace):
+                if not rt.manager().session_available(
+                    session, catalog
+                ) or not state.matches_project(chat, session.workspace):
                     continue
                 items.append(
                     button(
@@ -246,10 +244,7 @@ async def screen(chat: int, action: str):
             project
             and project.is_dir()
             and _workspace_allowed(project)[0]
-            and (
-                executor == "agent"
-                or (rt.available() and project in rt.manager().workspaces)
-            )
+            and (executor == "agent" or (rt.available() and project in catalog))
         ):
             rows.insert(0, [button("＋ Новая сессия", "new_session")])
         rows.append([button("📂 Выбрать проект", "projects")])

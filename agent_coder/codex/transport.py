@@ -13,7 +13,6 @@ from agent_coder.workspace_lock import (
     WorkspaceLease,
     acquire,
     spawn,
-    workspace_root,
 )
 
 type Message = dict[str, Any]
@@ -52,8 +51,6 @@ class Transport:
             except WorkspaceBusy as exc:
                 raise CodexError("Workspace lock unavailable") from exc
             lease = self._lock
-        elif workspace_root(self.cwd) != lease.root:
-            raise CodexError("Wrong workspace lease")
         env = {
             k: os.environ[k]
             for k in ("HOME", "USER", "LANG", "PATH")
@@ -75,13 +72,17 @@ class Transport:
                     raise CodexError("Profile home changed")
                 env["CODEX_HOME"] = str(self.home)
                 args.extend(["-c", 'cli_auth_credentials_store="file"'])
+            try:
+                cwd = lease.checked_cwd(self.cwd)
+            except (OSError, RuntimeError) as exc:
+                raise CodexError("Wrong workspace lease") from exc
             self.proc = await spawn(
                 str(self.binary),
                 "app-server",
                 "--stdio",
                 *args,
                 lease=lease,
-                cwd=self.cwd,
+                cwd=cwd,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

@@ -211,7 +211,7 @@ async def test_native(tmp_path, binary, mode):
 
     async def run():
         async with client:
-            async for _ in client.stream("hello"):
+            async for _ in client.stream("hello", resume="t"):
                 pass
 
     async with asyncio.timeout(6):

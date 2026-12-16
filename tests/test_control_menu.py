@@ -57,7 +57,10 @@ def env(monkeypatch, tmp_path):
         list_sessions=AsyncMock(side_effect=lambda owner: list(sessions.values())),
         create_session=AsyncMock(side_effect=create),
         writing=Mock(return_value=False),
-        writable={a},
+        can_write=lambda p: p == a,
+        session_available=lambda s, catalog: (
+            s.workspace in catalog and s.workspace.is_dir()
+        ),
         profiles={"default": tmp_path},
         read_limits=AsyncMock(return_value={}),
     )

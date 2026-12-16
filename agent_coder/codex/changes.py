@@ -3,17 +3,73 @@
 import asyncio
 import os
 import signal
+import stat
 from contextlib import suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
 
 from agent_coder.workspace_lock import WorkspaceLease, spawn
 
 LIMIT = 256 * 1024
 
 
+def _metadata(path: Path, clean: Path) -> bool:
+    """Expose only local standalone Git data, never repository configuration."""
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    deadline = monotonic() + 6
+    git = path / ".git"
+    if not stat.S_ISDIR(git.lstat().st_mode):
+        return False
+    for name in (
+        "commondir",
+        "objects/info/alternates",
+        "objects/info/http-alternates",
+    ):
+        if os.path.lexists(git / name):
+            return False
+    for name in ("HEAD", "objects", "refs", "index", "packed-refs"):
+        source = git / name
+        if name in {"index", "packed-refs"} and not os.path.lexists(source):
+            continue
+        if name in {"objects", "refs"}:
+            if not stat.S_ISDIR(source.lstat().st_mode):
+                return False
+            for _, dirs, files, fd in os.fwalk(source, onerror=fail):
+                for entry in dirs + files:
+                    if monotonic() > deadline:
+                        return False
+                    mode = os.stat(entry, dir_fd=fd, follow_symlinks=False).st_mode
+                    if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+                        return False
+        elif not stat.S_ISREG(source.lstat().st_mode):
+            return False
+        if name == "HEAD":
+            with source.open("rb") as stream:
+                (clean / name).write_bytes(stream.read(4096))
+        else:
+            (clean / name).symlink_to(source)
+    return True
+
+
 async def inspect_git(path: Path, lease: WorkspaceLease, *, diff: bool = False) -> str:
     if path != lease.root or not (path / ".git").exists():
         return "Недоступно · нужен корень Git"
+    with TemporaryDirectory() as tmp:
+        clean = Path(tmp)
+        try:
+            lease.checked_cwd(path)
+            if await asyncio.to_thread(_metadata, path, clean):
+                return await _inspect(path, lease, clean, diff)
+        except OSError:
+            pass
+        return "Git недоступен · метаданные не подтверждены"
+
+
+async def _inspect(path: Path, lease: WorkspaceLease, clean: Path, diff: bool) -> str:
     args = (
         [
             "diff",
@@ -58,8 +114,12 @@ async def inspect_git(path: Path, lease: WorkspaceLease, *, diff: bool = False) 
         ".",
         *paths,
         lease=lease,
-        cwd=path,
+        cwd=lease.checked_cwd(path),
         env={
+            "GIT_DIR": str(clean),
+            "GIT_WORK_TREE": ".",
+            "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_ALLOW_PROTOCOL": "",
             "PATH": "/usr/bin:/bin",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": "/dev/null",

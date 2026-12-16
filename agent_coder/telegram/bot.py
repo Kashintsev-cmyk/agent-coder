@@ -18,7 +18,6 @@ from agent_coder.config import config
 from agent_coder.model_catalog import catalog
 from agent_coder.telegram import codex_runtime, handlers
 from agent_coder.telegram import state as telegram_state
-from agent_coder.telegram.handlers.shared import _list_projects
 from agent_coder.telegram.renderer import html_escape
 
 logger = logging.getLogger(__name__)
@@ -219,7 +218,7 @@ async def _run() -> None:
     # Non-blocking: не ждём refresh, бот отвечает из fallback/cache.
 
     try:
-        await codex_runtime.startup(_list_projects(), bot)
+        await codex_runtime.startup(bot)
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
     finally:

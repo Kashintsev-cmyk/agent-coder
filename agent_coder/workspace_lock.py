@@ -1,10 +1,12 @@
 """Cooperative Linux worktree exclusion shared by all executors."""
 
 import asyncio
+import ctypes
 import fcntl
 import math
 import os
 import signal
+import struct
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -24,12 +26,50 @@ def workspace_root(workspace: Path) -> Path:
     return next((p for p in (path, *path.parents) if (p / ".git").exists()), path)
 
 
+def directory_key(path: Path) -> str:
+    """Include Linux birth time when available to detect inode recycling."""
+    stat = path.stat()
+    key = f"{stat.st_dev}:{stat.st_ino}"
+    # Linux UAPI struct statx (256 bytes), STATX_BTIME at offset 80.
+    statx = getattr(ctypes.CDLL(None), "statx", None)
+    if statx is not None:
+        buf = ctypes.create_string_buffer(256)
+        if (
+            statx(-100, os.fsencode(path), 0, 0x800, buf) == 0
+            and struct.unpack_from("=I", buf)[0] & 0x800
+        ):
+            sec, ns = struct.unpack_from("=qI", buf, 80)
+            key += f":{sec}:{ns}"
+    return key
+
+
 class WorkspaceLease:
-    def __init__(self, root: Path, fd: int):
+    def __init__(self, root: Path, fd: int, workspace: Path):
+        self.workspace = workspace.resolve(strict=True)
+        self._cwd: int | None = os.open(
+            self.workspace, os.O_DIRECTORY | os.O_PATH | os.O_NOFOLLOW
+        )
         self.root = root
         self._fd: int | None = fd
 
+    def checked_cwd(self, path: Path) -> Path:
+        if (
+            self._fd is None
+            or self._cwd is None
+            or path != self.workspace
+            or path.resolve(strict=True) != path
+            or workspace_root(path) != self.root
+            or not os.path.samestat(self.root.stat(), os.fstat(self._fd))
+            or not os.path.samestat(path.stat(), os.fstat(self._cwd))
+        ):
+            raise RuntimeError("Workspace lease changed")
+        # subprocess chdir runs before close_fds on Linux.
+        return Path(f"/proc/self/fd/{self._cwd}")
+
     def release(self) -> None:
+        if self._cwd is not None:
+            os.close(self._cwd)
+            self._cwd = None
         # Never LOCK_UN: a child supervisor can still own the same open file
         # description after cancellation or abrupt death of the application.
         if self._fd is not None:
@@ -65,7 +105,11 @@ async def acquire(workspace: Path, *, timeout: float = 0) -> WorkspaceLease:
             os.close(fd)
             raise
         else:
-            return WorkspaceLease(root, fd)
+            try:
+                return WorkspaceLease(root, fd, workspace)
+            except BaseException:
+                os.close(fd)
+                raise
         remaining = deadline - loop.time()
         if remaining <= 0:
             raise WorkspaceBusy("Workspace lock unavailable")

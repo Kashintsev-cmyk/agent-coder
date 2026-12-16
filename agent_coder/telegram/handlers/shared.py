@@ -85,24 +85,27 @@ router.callback_query.filter(F.from_user.id == config.TELEGRAM_USER_ID)
 
 
 def _list_projects() -> list[Path]:
-    """Список проектов в стабильном (детерминированном) порядке.
-
-    Порядок — глобальная сортировка по str(Path.resolve()) независимо от
-    порядка обхода корневых папок, чтобы индекс в callback_data совпадал
-    между рендером клавиатуры и обработкой нажатия.
-    """
-    projects: list[Path] = []
+    """Canonical direct children. A broken entry must not hide its siblings."""
+    projects: set[Path] = set()
     for root in config.TELEGRAM_PROJECTS_DIRS:
-        if not root.exists():
-            continue
         try:
-            for child in root.iterdir():
-                if child.is_dir() and not child.name.startswith("."):
-                    projects.append(child)
-        except PermissionError:
+            base = root.resolve(strict=True)
+            for child in base.iterdir():
+                if child.name.startswith("."):
+                    continue
+                try:
+                    path = child.resolve(strict=True)
+                    if (
+                        path.parent == base
+                        and not path.name.startswith(".")
+                        and path.is_dir()
+                    ):
+                        projects.add(path)
+                except (OSError, RuntimeError):
+                    continue
+        except (OSError, RuntimeError):
             continue
-    projects.sort(key=lambda p: str(p.resolve()))
-    return projects[:30]
+    return sorted(projects)
 
 
 def _fmt_cost(value: float) -> str:

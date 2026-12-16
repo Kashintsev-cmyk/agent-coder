@@ -104,6 +104,7 @@ _MIGRATIONS = (
             WHEN NEW.profile_id IS NOT OLD.profile_id
             BEGIN SELECT RAISE(ABORT, 'Immutable session profile'); END""",
     ),
+    ("ALTER TABLE codex_sessions ADD COLUMN directory_key TEXT",),
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 
@@ -136,6 +137,7 @@ def _session(row: sqlite3.Row | None) -> CodexSession:
         profile_id=row["profile_id"],
         workspace=Path(row["workspace"]),
         workspace_key=row["workspace_key"],
+        directory_key=row["directory_key"],
         thread_id=row["thread_id"],
         status=SessionStatus(row["status"]),
         created_at=datetime.fromisoformat(row["created_at"]),
@@ -276,6 +278,7 @@ class SessionStore:
         workspace: Path,
         *,
         workspace_key: str,
+        directory_key: str | None = None,
         profile_id: str = "default",
     ) -> CodexSession:
         check_id(profile_id)
@@ -289,8 +292,8 @@ class SessionStore:
             now = datetime.now(UTC).isoformat()
             db.execute(
                 """INSERT INTO codex_sessions
-                (id,namespace,user_id,scope_id,workspace,workspace_key,profile_id,status,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,'ready',?,?)""",
+                (id,namespace,user_id,scope_id,workspace,workspace_key,directory_key,profile_id,status,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,'ready',?,?)""",
                 (
                     sid,
                     owner.namespace,
@@ -298,6 +301,7 @@ class SessionStore:
                     owner.scope_id,
                     str(path),
                     workspace_key,
+                    directory_key,
                     profile_id,
                     now,
                     now,
@@ -306,6 +310,18 @@ class SessionStore:
             return _get_session(db, owner, sid)
 
         return await self._execute(create, write=True)
+
+    async def bind_directory(self, session: CodexSession, key: str) -> CodexSession:
+        """Pin a legacy directory once, preserving the shared root and thread."""
+
+        def bind(db: sqlite3.Connection) -> CodexSession:
+            db.execute(
+                "UPDATE codex_sessions SET directory_key=? WHERE id=? AND directory_key IS NULL",
+                (key, session.id),
+            )
+            return _get_session(db, session.owner, session.id)
+
+        return await self._execute(bind, write=True)
 
     async def get_session(self, owner: OwnerRef, session_id: str) -> CodexSession:
         return await self._execute(lambda db: _get_session(db, owner, session_id))

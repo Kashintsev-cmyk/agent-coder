@@ -1,22 +1,10 @@
 #!/usr/bin/env bash
-# Проверка, что M7-защита жива и workflow патчей не сломан.
-#
-# Read-only: ничего не меняет. Возвращает 0, если всё в порядке.
-#   ./patches/doctor.sh
-#
-# Проверяет:
-#   1. RO-монтирование agent_coder/ (нельзя писать в живой код);
-#   2. writable-точки (sessions/, patches/);
-#   3. скрипт export.sh на месте и исполняем;
-#   4. клоны в sessions/patch-work/ не текут в git status / ruff / pytest;
-#   5. патчи в patches/ ложатся на текущий HEAD или уже в нём;
-#   6. ssh-доступ к origin (нужен для push с хоста).
-
+# Диагностика экспорта патчей.
 set -uo pipefail
 
 REPO="/home/botuser/bots/agent-coder"
 PATCHES="$REPO/patches"
-WORKSPACES="$REPO/sessions/patch-work"
+WORKSPACES="$HOME/.agent-coder/patch-work"
 VENV="$REPO/.venv"
 rc=0
 
@@ -32,32 +20,12 @@ info() { printf '%s· %s%s\n' "$C_INFO" "$*" "$C_OFF"; }
 warn() { printf '%s! %s%s\n' "$C_WARN" "$*" "$C_OFF"; }
 hdr()  { printf '\n=== %s ===\n' "$*"; }
 
-hdr "1. M7: живой код read-only"
-if touch "$REPO/agent_coder/.wtest" 2>/dev/null; then
-    unlink "$REPO/agent_coder/.wtest"
-    warn "agent_coder/ ДОСТУПЕН на запись — M7 не работает"
-    info "проверь ReadOnlyPaths в deploy/agent-coder-bot.service"
-    rc=1
-else
-    ok "agent_coder/ read-only (M7 в силе)"
-fi
-for d in tests docs deploy; do
-    if touch "$REPO/$d/.wtest" 2>/dev/null; then
-        unlink "$REPO/$d/.wtest"
-        warn "$d/ доступен на запись"
-        rc=1
+hdr "1. Рабочие каталоги"
+for d in "$PATCHES" "$(dirname "$WORKSPACES")"; do
+    if [ -w "$d" ]; then
+        ok "$d writable"
     else
-        ok "$d/ read-only"
-    fi
-done
-
-hdr "2. Writable-точки"
-for d in sessions patches; do
-    if touch "$REPO/$d/.wtest" 2>/dev/null; then
-        unlink "$REPO/$d/.wtest"
-        ok "$d/ writable"
-    else
-        bad "$d/ не пишется — экспорт патчей сломается"
+        bad "$d недоступен для записи"
     fi
 done
 
@@ -71,9 +39,9 @@ fi
 
 hdr "4. Клоны не текут в git/ruff/pytest"
 if git -C "$REPO" status --porcelain | grep -q 'patch-work'; then
-    bad "клоны видны в git status (проверь .gitignore: sessions/)"
+    bad "клоны видны в git status (проверь WORKSPACES)"
 else
-    ok "git status чист (клоны под sessions/, gitignored)"
+    ok "git status чист (клоны вне репозитория)"
 fi
 if [ -d "$WORKSPACES" ] && [ -n "$(ls -A "$WORKSPACES" 2>/dev/null)" ]; then
     info "клонов: $(find "$WORKSPACES" -maxdepth 1 -mindepth 1 -type d | wc -l)"

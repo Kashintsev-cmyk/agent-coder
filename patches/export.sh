@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# Workflow для правок кода agent-coder БЕЗ права писать в живое дерево.
-#
-# Почему так: agent_coder/, tests/, docs/ смонтированы read-only
-# (ReadOnlyPaths= в deploy/agent-coder-bot.service, M7). Бот физически не
-# может править собственный код — защита от prompt-injection и бага в
-# write_file. Правки идут в writable-клоне, оттуда экспортируются в
-# patches/, на живое дерево накладываются с хоста.
-#
-# Почему клон в sessions/patch-work/:
-#   - внутри workspace, иначе write_file/edit_file отвергают путь;
-#   - sessions/ — один из немногих ReadWritePaths в юните;
-#   - sessions/ в .gitignore -> не мусорит в git status, а ruff/pytest
-#     уважают .gitignore и не видят клон.
-#
 # Использование:
 #   ./patches/export.sh new NAME      # клон под задачу NAME
 #   ./patches/export.sh export NAME   # диф клона -> patches/NNNN-NAME.patch
@@ -23,7 +9,7 @@ set -euo pipefail
 
 REPO="/home/botuser/bots/agent-coder"
 PATCHES="$REPO/patches"
-WORKSPACES="$REPO/sessions/patch-work"
+WORKSPACES="$HOME/.agent-coder/patch-work"
 VENV="$REPO/.venv"
 DEFAULT_NAME="sandbox"
 CHECK_TMP=""
@@ -187,7 +173,7 @@ case "${1:-}" in
     *)
         echo "usage: $0 {new|export|check|status} [NAME]" >&2
         echo
-        echo "  new NAME      клон в sessions/patch-work/NAME (править тут)"
+        echo "  new NAME      клон в $WORKSPACES/NAME (править тут)"
         echo "  export NAME   диф -> patches/NNNN-NAME.patch"
         echo "  check NAME    apply в чистом клоне + ruff + pytest"
         echo "  status        что в patches/ и что грязно в клонах"

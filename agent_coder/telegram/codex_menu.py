@@ -193,7 +193,7 @@ async def edit_panel(
     )
 
 
-async def active_session(chat: int):
+async def active_session(chat: int, catalog=None):
     """Never use a thread from another owner, profile or selected workspace."""
     from agent_coder.codex.errors import Conflict, NotFound
 
@@ -206,9 +206,8 @@ async def active_session(chat: int):
         return None
     if not state.matches_project(chat, session.workspace):
         return None
-    if (
-        session.workspace not in rt.manager().workspaces
-        or not session.workspace.is_dir()
+    if not rt.manager().session_available(
+        session, set(rt.manager().workspaces) if catalog is None else catalog
     ):
         return None
     return session
@@ -323,8 +322,7 @@ async def screen(chat: int, action: str):
                 if mgr.writing(sid):
                     add("🔒 Вернуть Read-only", "readonly:" + sid)
                 elif (
-                    session.workspace in mgr.writable
-                    and session.status.value == "ready"
+                    mgr.can_write(session.workspace) and session.status.value == "ready"
                 ):
                     add("Разрешить запись в проект", "write:" + sid)
                 if session.status.value == "needs_review":

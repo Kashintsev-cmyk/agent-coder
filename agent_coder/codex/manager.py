@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import Self
 from uuid import uuid4
 
-from agent_coder.workspace_lock import WorkspaceLease, acquire, workspace_root
+from agent_coder.workspace_lock import (
+    WorkspaceLease,
+    acquire,
+    directory_key,
+    workspace_root,
+)
 
 from .changes import inspect_git
 from .client import CodexClient
@@ -73,6 +78,8 @@ class CodexSessionManager:
         profile: str = "default",
         approve: Callable[[CodexSession, str, str], Awaitable[bool]] | None = None,
         writable: set[Path] | None = None,
+        workspace_provider: Callable[[], list[Path]] | None = None,
+        protected_paths: set[Path] | None = None,
         max_concurrent_tasks: int = 2,
         task_timeout: float = 3600,
     ):
@@ -88,9 +95,16 @@ class CodexSessionManager:
         self._limit = max_concurrent_tasks
         self._timeout = task_timeout
         self._binary = binary.resolve(strict=True)
-        self._allowed = {p.resolve(strict=True) for p in allowed_workspaces}
+        self._allowed = {
+            p.resolve(strict=True)
+            for p in ([] if workspace_provider is not None else allowed_workspaces)
+        }
         self._approve = approve
-        self.writable = frozenset((writable or set()) & self._allowed)
+        self._workspace_provider = workspace_provider
+        self._write_roots = frozenset(p.resolve() for p in (writable or set()))
+        self._protected_paths = frozenset(
+            p.resolve() for p in (protected_paths or set())
+        )
         self._before: dict[str, str] = {}
         self._write_sessions: set[str] = set()
         self._store = SessionStore(state_dir.resolve() / "state.sqlite3")
@@ -143,20 +157,43 @@ class CodexSessionManager:
     def _identity(self, workspace: Path) -> str:
         # Directory authorization is narrower than the shared Git lock.
         # Allowing one subdirectory must never authorize its siblings.
-        if workspace not in self._allowed:
+        if workspace not in self.workspaces:
             raise Conflict("Workspace not allowed")
         stat = workspace_root(workspace).stat()
         return f"{stat.st_dev}:{stat.st_ino}"
 
     @property
     def workspaces(self) -> list[Path]:
-        return sorted(self._allowed)
+        if self._workspace_provider is None:
+            return sorted(self._allowed)
+        return sorted(set(self._workspace_provider()))
+
+    def can_write(self, workspace: Path) -> bool:
+        try:
+            path = workspace.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return False
+        return path in self.workspaces and self._write_allowed(path)
+
+    def _write_allowed(self, path: Path) -> bool:
+        return any(path.is_relative_to(root) for root in self._write_roots) and not any(
+            path.is_relative_to(protected) or protected.is_relative_to(path)
+            for protected in self._protected_paths
+        )
+
+    @property
+    def writable(self) -> frozenset[Path]:
+        return frozenset(p for p in self.workspaces if self._write_allowed(p))
 
     async def create_session(self, owner: OwnerRef, workspace: Path) -> CodexSession:
         self._check()
         path = workspace.resolve(strict=True)
         return await self._store.create_session(
-            owner, path, workspace_key=self._identity(path), profile_id=self.profile
+            owner,
+            path,
+            workspace_key=self._identity(path),
+            directory_key=directory_key(path),
+            profile_id=self.profile,
         )
 
     async def get_session(self, owner: OwnerRef, session_id: str) -> CodexSession:
@@ -164,6 +201,12 @@ class CodexSessionManager:
         session = await self._store.get_session(owner, session_id)
         if session.profile_id != self.profile:
             raise Conflict("Unsupported profile")
+        if session.directory_key is None and self.session_available(
+            session, set(self.workspaces)
+        ):
+            session = await self._store.bind_directory(
+                session, directory_key(session.workspace)
+            )
         return session
 
     async def list_sessions(self, owner: OwnerRef) -> list[CodexSession]:
@@ -203,16 +246,13 @@ class CodexSessionManager:
     async def set_write(self, owner: OwnerRef, sid: str, enabled: bool) -> None:
         async with self._gate:
             session = await self.get_session(owner, sid)
-            self._verify(session)
+            self._verify(session, write=enabled)
             if any(h.session_id == sid for h in self._active.values()):
                 raise Conflict("Task active")
             if not enabled:
                 self._write_sessions.discard(sid)
                 return
-            if (
-                session.workspace not in self.writable
-                or session.status != SessionStatus.READY
-            ):
+            if session.status != SessionStatus.READY:
                 raise Conflict("Write unavailable")
             self._write_sessions.add(sid)
 
@@ -280,12 +320,27 @@ class CodexSessionManager:
                 asyncio.create_task(self._admit(session, request_id, prompt))
             )
 
-    def _verify(self, session: CodexSession) -> None:
-        if (
-            session.workspace.resolve(strict=True) != session.workspace
-            or self._identity(session.workspace) != session.workspace_key
+    @staticmethod
+    def session_available(session: CodexSession, catalog: set[Path]) -> bool:
+        path = session.workspace
+        try:
+            if path not in catalog or path.resolve(strict=True) != path:
+                return False
+            root = workspace_root(path).stat()
+            return session.workspace_key == f"{root.st_dev}:{root.st_ino}" and (
+                session.directory_key is None
+                or directory_key(path) == session.directory_key
+            )
+        except (OSError, RuntimeError):
+            return False
+
+    def _verify(self, session: CodexSession, *, write: bool = False) -> None:
+        if session.directory_key is None or not self.session_available(
+            session, set(self.workspaces)
         ):
             raise Conflict("Workspace changed")
+        if write and not self._write_allowed(session.workspace):
+            raise Conflict("Write unavailable")
 
     async def acknowledge_review(
         self, owner: OwnerRef, session_id: str, *, revision: int
@@ -368,11 +423,14 @@ class CodexSessionManager:
 
         async def execute() -> None:
             nonlocal client
-            self._verify(session)
-            if self.writing(session.id):
+            write = self.writing(session.id)
+            self._verify(session, write=write)
+            if write:
                 if len(self._before) >= 10:
                     self._before.pop(next(iter(self._before)))
                 self._before[task.id] = await inspect_git(session.workspace, lease)
+                self._verify(session, write=True)
+            lease.checked_cwd(session.workspace)
             home = self.profiles.get(session.profile_id)
 
             async def approve(operation: str) -> bool:
@@ -392,7 +450,7 @@ class CodexSessionManager:
                 binding=self._store.path.parent / f"{session.profile_id}.pin"
                 if home
                 else None,
-                write=self.writing(session.id),
+                write=write,
                 lease=lease,
                 on_thread_ready=thread_ready,
                 on_turn_started=turn_started,

@@ -443,5 +443,5 @@ async def test_migrate_populated_v1(path):
             await db2.create_task(OWNER, "s", request_id="next")
         ).thread_id == "thread"
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
         assert not db.execute("PRAGMA foreign_key_check").fetchall()

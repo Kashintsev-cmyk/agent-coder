@@ -23,7 +23,7 @@ def homes(raw: str) -> dict[str, Path]:
             path.resolve(strict=True) != path
             or not path.is_dir()
             or path.stat().st_uid != os.getuid()
-            or path.stat().st_mode & 2
+            or path.stat().st_mode & 0o7777 != 0o700
         ):
             raise ValueError("Unsafe home")
         if any(

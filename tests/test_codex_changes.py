@@ -35,6 +35,15 @@ async def test_changes(tmp_path):
     (tmp_path / ".env").write_text("private\n")
     (tmp_path / "a").write_text("visible\n")
     (tmp_path / "new").write_text("untracked text")
+    git("config", "filter.probe.clean", "touch marker && cat")
+    (tmp_path / ".gitattributes").write_text("a filter=probe\n")
+    linked = tmp_path / "linked"
+    git("worktree", "add", "--detach", str(linked))
+    linked_lease = await acquire(linked)
+    try:
+        assert "недоступен" in await inspect_git(linked, linked_lease)
+    finally:
+        linked_lease.release()
     index = tmp_path / ".git/index"
     before = index.read_bytes()
     lease = await acquire(tmp_path)
@@ -47,7 +56,10 @@ async def test_changes(tmp_path):
             and "untracked text" not in diff
         )
         assert index.read_bytes() == before
+        assert not (tmp_path / "marker").exists()
         (tmp_path / "a").write_text("x" * LIMIT * 2)
         assert "обрезано" in await inspect_git(tmp_path, lease, diff=True)
+        (tmp_path / ".git/objects/info/alternates").write_text("/outside")
+        assert "недоступен" in await inspect_git(tmp_path, lease)
     finally:
         lease.release()

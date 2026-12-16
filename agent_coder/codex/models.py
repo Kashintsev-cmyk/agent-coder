@@ -91,6 +91,7 @@ class CodexSession:
     owner: OwnerRef
     workspace: Path
     workspace_key: str
+    directory_key: str | None
     thread_id: str | None
     status: SessionStatus
     created_at: datetime
