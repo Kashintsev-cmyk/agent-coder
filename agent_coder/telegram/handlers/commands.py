@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import logging
-from contextlib import suppress
 from pathlib import Path
 
 from aiogram import Bot, F
@@ -48,6 +47,8 @@ from .shared import (
     _list_projects,
     _running,
     _session_summary,
+    panel_callbacks,
+    require_agent,
     router,
 )
 
@@ -80,19 +81,22 @@ def _private_control(message: Message) -> bool:
     return message.chat.id == config.TELEGRAM_USER_ID and message.chat.type == "private"
 
 
-async def _open_control(message: Message, action: str, *, reopen: bool = False) -> bool:
+async def _open_control(message: Message, action: str) -> bool:
     if not _private_control(message):
         return False
     async with codex_menu.lock:
         await codex_menu.show(
-            message, *await control_menu.screen(message.chat.id, action), reopen=reopen
+            message,
+            *await control_menu.screen(message.chat.id, action),
+            reopen=True,
+            route=action,
         )
     return True
 
 
 @router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
-    await _open_control(message, "home", reopen=True)
+    await _open_control(message, "home")
 
 
 @router.callback_query(F.data.startswith("ui:"))
@@ -108,16 +112,26 @@ async def cb_dashboard(query: CallbackQuery) -> None:
     async with codex_menu.lock:
         chat = message.chat.id
         raw = query.data or ""
-        # Legacy session screens retain a harmless navigation-only Home button.
-        action = (
-            "home"
-            if raw == "ui:home"
-            else codex_menu.consume(chat, message.message_id, raw)
-        )
+        action = codex_menu.consume(chat, message.message_id, raw)
         if not action:
             await query.answer("Меню устарело · /start")
             return
+        original = action
+        frame = codex_menu.trail[-1]
         try:
+            if action.startswith("panel:"):
+                data = action.removeprefix("panel:")
+                if (
+                    not data.startswith(("srv", "mig:"))
+                    and executor_state.get_executor(chat) != "agent"
+                ):
+                    raise ValueError("Agent not selected")
+                await panel_callbacks.trigger(
+                    query.model_copy(update={"data": data}), bot=message.bot
+                )
+                if codex_menu.trail[-1] is frame and codex_menu.retryable(action):
+                    codex_menu.actions[raw] = action
+                return
             if action.startswith(("git:", "diff:")):
                 if executor_state.get_executor(chat) != "codex":
                     raise ValueError("Codex not selected")
@@ -158,13 +172,12 @@ async def cb_dashboard(query: CallbackQuery) -> None:
                 else:
                     await message.answer(content or "Нет изменений.", parse_mode=None)
                 action = "git"
-            await codex_menu.show(message, *await control_menu.screen(chat, action))
+            await control_menu.navigate(message, action)
         except Exception:
-            # A consumed button cannot be replayed after a failed action. Redraw
-            # without repeating any mutation or revealing exception details.
             logger.warning("Dashboard action failed")
-            with suppress(Exception):
-                await codex_menu.show(message, *await control_menu.screen(chat, "home"))
+            # Leave sibling navigation active even if Telegram cannot redraw.
+            if codex_menu.trail[-1] is frame and codex_menu.retryable(original):
+                codex_menu.actions[raw] = original
             await query.answer(
                 "Недоступно или состояние изменилось · /start", show_alert=True
             )
@@ -200,7 +213,7 @@ async def cmd_projects(message: Message) -> None:
 # ---------- /new ----------
 
 
-async def _fork_session(message: Message, source_id: str) -> None:
+async def _fork_session(message: Message, source_id: str, *, edit=False) -> None:
     chat_id = message.chat.id
     if executor_state.get_executor(chat_id) != "agent":
         await message.answer("Для продолжения Agent Coder выбери его в меню.")
@@ -221,6 +234,9 @@ async def _fork_session(message: Message, source_id: str) -> None:
         return
     executor_state.set_project(chat_id, Path(session.workspace))
     tg_state.set_active_session(chat_id, session.id)
+    if edit:
+        await control_menu.navigate(message, "home")
+        return
     if await _open_control(message, "home"):
         return
     await message.answer(
@@ -232,20 +248,23 @@ async def _fork_session(message: Message, source_id: str) -> None:
 
 @router.message(Command("fork"))
 async def cmd_fork(message: Message) -> None:
+    if not await require_agent(message):
+        return
     parts = (message.text or "").split(maxsplit=1)
     source_id = parts[1].strip() if len(parts) == 2 else None
-    source_id = source_id or tg_state.get_active_session(message.chat.id)
+    if not source_id and (active := _get_active_session(message.chat.id)):
+        source_id = active.id
     if not source_id:
         await message.answer("Нет активной сессии. Укажи /fork <ID>.")
         return
     await _fork_session(message, source_id)
 
 
-@router.callback_query(F.data.startswith("fork:"))
+@panel_callbacks(F.data.startswith("fork:"))
 async def cb_fork(query: CallbackQuery) -> None:
     await query.answer()
     if isinstance(query.message, Message) and query.data is not None:
-        await _fork_session(query.message, query.data.removeprefix("fork:"))
+        await _fork_session(query.message, query.data.removeprefix("fork:"), edit=True)
 
 
 @router.message(Command("new"))
@@ -309,7 +328,8 @@ async def cmd_new(message: Message) -> None:
         await _create_session(message.chat.id, message, str(target))
         return
 
-    await message.answer(
+    await codex_menu.open_panel(
+        message,
         f"📁 Проекта <b>{html_escape(arg)}</b> ещё нет.\n"
         f"Создать <code>{html_escape(str(target))}</code>?\n\n"
         f"<i>Будет создан: pyproject.toml · AGENTS.md · CI · tests · git init.</i>",
@@ -341,7 +361,7 @@ async def cmd_sessions(message: Message) -> None:
 
 @router.message(Command("current"))
 async def cmd_current(message: Message) -> None:
-    if await _open_control(message, "settings"):
+    if await _open_control(message, "current"):
         return
     session = _get_active_session(message.chat.id)
     if session is None:
@@ -356,6 +376,8 @@ async def cmd_current(message: Message) -> None:
 
 @router.message(Command("cost"))
 async def cmd_cost(message: Message) -> None:
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии.")
@@ -388,6 +410,8 @@ async def cmd_stats(message: Message) -> None:
 
 @router.message(Command("mode"))
 async def cmd_mode(message: Message) -> None:
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии.")
@@ -417,6 +441,8 @@ async def cmd_yolo(message: Message) -> None:
     /yolo         — toggle
     /yolo on|off  — явно
     """
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии. /projects — выбрать проект.")
@@ -439,7 +465,8 @@ async def cmd_yolo(message: Message) -> None:
     session.save()
 
     if session.yolo:
-        await message.answer(
+        await codex_menu.open_panel(
+            message,
             "⚡ <b>YOLO включён</b>\n\n"
             "Опасные операции (run_command с rm/kill/sudo/...) больше не "
             "запрашивают подтверждение. Работает только в этой сессии.\n\n"
@@ -448,7 +475,8 @@ async def cmd_yolo(message: Message) -> None:
             parse_mode="HTML",
         )
     else:
-        await message.answer(
+        await codex_menu.open_panel(
+            message,
             "🔒 <b>YOLO выключен</b>\n\n"
             "Опасные операции снова запрашивают подтверждение.",
             reply_markup=keyboards.session_menu_keyboard(session),
@@ -462,7 +490,7 @@ async def cmd_cancel(message: Message) -> None:
         target = (message.text or "").partition(" ")[2].strip()
         ok = await codex_runtime.cancel(message.chat.id, target)
         await message.answer(
-            "Остановка запрошена" if ok else "Выбери задачу в /current"
+            "Остановка запрошена" if ok else "Выбери задачу в /start → Задачи"
         )
         return
     task = _running.get(message.chat.id)
@@ -479,7 +507,7 @@ async def cmd_cancel(message: Message) -> None:
 # ---------- Callback: выбор проекта / сессии / режима ----------
 
 
-@router.callback_query(F.data.startswith("pc:yes:"))
+@panel_callbacks(F.data.startswith("pc:yes:"))
 async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
     """Подтверждение создания проекта."""
     name = query.data.split(":", 2)[2]
@@ -488,43 +516,47 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
         await query.answer(f"Некорректное имя: {err}", show_alert=True)
         return
 
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"⏺ Создаю <b>{html_escape(name)}</b>…",
-        parse_mode="HTML",
+        replace=True,
     )
     try:
         path = await _create_project_on_disk(name)
     except Exception as e:
         logger.exception("create project failed")
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             f"❌ Не удалось создать: <code>{html_escape(str(e))}</code>",
-            parse_mode="HTML",
+            replace=True,
         )
         await query.answer("Ошибка")
         return
 
     # Если GITHUB_TOKEN настроен — предложить создать репо на GitHub
     if config.GITHUB_TOKEN:
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             f"✅ Проект создан: <code>{html_escape(str(path))}</code>\n"
             f"<i>pyproject.toml · AGENTS.md · CI · tests · git init</i>\n\n"
             f"🐙 Создать репозиторий на GitHub?",
             reply_markup=keyboards.gh_offer_keyboard(name),
-            parse_mode="HTML",
+            replace=True,
         )
         await query.answer("Проект создан")
         return
 
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"✅ Проект создан: <code>{html_escape(str(path))}</code>\n"
         f"<i>pyproject.toml · AGENTS.md · CI · tests · git init</i>",
-        parse_mode="HTML",
+        replace=True,
     )
     await query.answer("Проект создан")
-    await _create_session(query.message.chat.id, query.message, str(path))
+    await _create_session(query.message.chat.id, query.message, str(path), edit=True)
 
 
-@router.callback_query(F.data == "yolo_toggle")
+@panel_callbacks(F.data == "yolo_toggle")
 async def cb_yolo_toggle(query: CallbackQuery) -> None:
     """Toggle YOLO-режима из меню сессии."""
     session = _get_active_session(query.message.chat.id)
@@ -533,165 +565,27 @@ async def cb_yolo_toggle(query: CallbackQuery) -> None:
         return
     session.yolo = not session.yolo
     session.save()
-    with suppress(Exception):
-        await query.message.edit_reply_markup(
-            reply_markup=keyboards.session_menu_keyboard(session),
-        )
+    await control_menu.navigate(query.message, "current", replace=True)
     await query.answer("YOLO: " + ("вкл ⚡" if session.yolo else "выкл 🔒"))
 
 
-@router.callback_query(F.data == "pc:no")
+@panel_callbacks(F.data == "pc:no")
 async def cb_project_create_no(query: CallbackQuery) -> None:
-    await query.message.edit_text("❌ Создание отменено.")
-    await query.answer()
-
-
-@router.callback_query(F.data == "new_project")
-async def cb_new_project_hint(query: CallbackQuery) -> None:
-    """Кнопка ➕ Новый проект — подсказка по команде."""
-    await query.message.edit_text(
-        "➕ <b>Новый проект</b>\n\n"
-        "Отправь: <code>/new my-project</code>\n\n"
-        f"• Имя = папка в <code>{_PROJECTS_DEFAULT_DIR}/</code>\n"
-        "• Создаётся git-репозиторий с README.md и .gitignore\n"
-        "• Если проект уже существует — просто откроется сессия",
-        parse_mode="HTML",
-    )
-    await query.answer()
-
-
-@router.callback_query(F.data.startswith("new:"))
-async def cb_new(query: CallbackQuery, bot: Bot) -> None:
-    if executor_state.get_executor(query.message.chat.id) != "agent":
-        await query.answer("Выбери Agent Coder в меню", show_alert=True)
-        return
-    raw = query.data.split(":", 1)[1]
-    try:
-        idx = int(raw)
-    except ValueError:
-        await query.answer(
-            "Некорректная кнопка, обнови список: /projects", show_alert=True
-        )
-        return
-
-    projects = _list_projects()
-    if idx < 0 or idx >= len(projects):
-        await query.answer("Проект больше недоступен, обнови список.", show_alert=True)
-        return
-
-    path = projects[idx]
-    if not path.is_dir():
-        await query.answer("Проект больше недоступен, обнови список.", show_alert=True)
-        return
-
-    running = _running.get(query.message.chat.id)
-    if running and not running.done():
-        await query.answer("Сначала останови задачу", show_alert=True)
-        return
-    await _create_session(query.message.chat.id, query.message, str(path), edit=True)
-    await query.answer()
-
-
-@router.callback_query(F.data == "sessions")
-async def cb_sessions(query: CallbackQuery) -> None:
-    if isinstance(query.message, Message) and await _open_control(
-        query.message, "sessions"
-    ):
-        await query.answer()
-        return
-    sessions = Session.list_all(chat_id=query.message.chat.id)
-    if not sessions:
-        await query.message.edit_text("Сессий пока нет. /projects — выбрать проект.")
-        await query.answer()
-        return
-    await query.message.edit_text(
-        "📚 <b>Последние сессии:</b>\n\nВыбери:",
-        reply_markup=keyboards.sessions_keyboard(sessions),
-        parse_mode="HTML",
-    )
-    await query.answer()
-
-
-@router.callback_query(F.data.startswith("sessions_page:"))
-async def cb_sessions_page(query: CallbackQuery) -> None:
-    """Переключение страницы карусели /sessions."""
-    raw = (query.data or "").removeprefix("sessions_page:")
-    try:
-        page = int(raw)
-    except ValueError:
-        await query.answer("Некорректная страница")
-        return
-    sessions = Session.list_all(chat_id=query.message.chat.id)
-    if not sessions:
-        await query.message.edit_text("Сессий пока нет. /projects — выбрать проект.")
-        await query.answer()
-        return
-    await query.message.edit_text(
-        "📚 <b>Последние сессии:</b>\n\nВыбери:",
-        reply_markup=keyboards.sessions_keyboard(sessions, page=page),
-        parse_mode="HTML",
-    )
-    await query.answer()
-
-
-@router.callback_query(F.data.startswith("open:"))
-async def cb_open(query: CallbackQuery) -> None:
-    if executor_state.get_executor(query.message.chat.id) != "agent":
-        await query.answer("Выбери Agent Coder в меню", show_alert=True)
-        return
-    sid = query.data.split(":", 1)[1]
-    session = Session.load(sid)
-    if (
-        session is None
-        or session.chat_id != query.message.chat.id
-        or not Path(session.workspace).is_dir()
-        or not _workspace_allowed(Path(session.workspace))[0]
-    ):
-        await query.answer("Сессия не найдена", show_alert=True)
-        return
-    running = _running.get(query.message.chat.id)
-    if running and not running.done():
-        await query.answer("Сначала останови задачу", show_alert=True)
-        return
-    executor_state.set_project(query.message.chat.id, Path(session.workspace))
-    tg_state.set_active_session(query.message.chat.id, sid)
-    if isinstance(query.message, Message) and await _open_control(
-        query.message, "home"
-    ):
-        await query.answer()
-        return
-    await query.message.edit_text(
-        f"✅ Активная сессия:\n{_session_summary(session)}",
-        reply_markup=keyboards.session_menu_keyboard(session),
-        parse_mode="HTML",
-    )
+    await codex_menu.edit_panel(query.message, "❌ Создание отменено.", replace=True)
     await query.answer()
 
 
 @router.callback_query(F.data.startswith("mode:"))
 async def cb_mode(query: CallbackQuery) -> None:
-    _, mode_str, sid = query.data.split(":", 2)
-    session = Session.load(sid)
-    if session is None:
-        await query.answer("Сессия не найдена", show_alert=True)
-        return
-    # Совместимость со старыми Telegram-кнопками.
-    if mode_str not in {"plan", "act"}:
-        await query.answer("Неизвестный режим", show_alert=True)
-        return
-    await query.message.edit_text(
-        f"{_session_summary(session)}",
-        reply_markup=keyboards.session_menu_keyboard(session),
-        parse_mode="HTML",
-    )
-    await query.answer("Единый рабочий режим")
+    """Compatibility for the Plan hint on pending tasks."""
+    await query.answer("Единый рабочий режим. Текущая сессия · /current")
 
 
-@router.callback_query(F.data.startswith("cost:"))
+@panel_callbacks(F.data.startswith("cost:"))
 async def cb_cost(query: CallbackQuery) -> None:
     sid = query.data.split(":", 1)[1]
-    session = Session.load(sid)
-    if session is None:
+    session = _get_active_session(query.message.chat.id)
+    if session is None or session.id != sid:
         await query.answer("Сессия не найдена", show_alert=True)
         return
     u = session.total_usage
@@ -701,27 +595,13 @@ async def cb_cost(query: CallbackQuery) -> None:
     )
 
 
-@router.callback_query(F.data == "back")
-async def cb_back(query: CallbackQuery) -> None:
-    if isinstance(query.message, Message) and await _open_control(
-        query.message, "projects"
-    ):
-        await query.answer()
-        return
-    projects = _list_projects()
-    await query.message.edit_text(
-        "📂 <b>Проекты:</b>\n\nВыбери проект:",
-        reply_markup=keyboards.projects_keyboard(projects),
-        parse_mode="HTML",
-    )
-    await query.answer()
-
-
 # ---------- Команды /model и /reasoning ----------
 
 
 @router.message(Command("reasoning"))
 async def cmd_reasoning(message: Message) -> None:
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if not session:
         await message.answer("Нет активной сессии.")
@@ -746,17 +626,14 @@ async def cmd_reasoning(message: Message) -> None:
     )
     text = f"💭 <b>Reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>{note}"
     markup = keyboards.reasoning_keyboard(session.reasoning_effort, levels=levels)
-    if _private_control(message):
-        async with codex_menu.lock:
-            await codex_menu.show(message, text, markup)
-    else:
-        await message.answer(text, reply_markup=markup, parse_mode="HTML")
+    await codex_menu.open_panel(message, text, reply_markup=markup)
 
 
 @router.message(Command("balance"))
 async def cmd_balance(message: Message) -> None:
     """Показать баланс routerai."""
-    from agent_coder.agent.session import Session as _Session
+    if not await require_agent(message):
+        return
 
     client = LLMClient()
     await client.start()
@@ -804,17 +681,13 @@ async def cmd_balance(message: Message) -> None:
     ]
 
     # Активная сессия — сколько уже потрачено в ней
-    active_id = tg_state.get_active_session(message.chat.id)
-    if active_id:
-        session = _Session.load(active_id)
-        if session and session.total_usage.cost > 0:
-            lines.append("")
-            lines.append(
-                f"<blockquote>"
-                f"📊 Текущая сессия <code>{session.id}</code>\n"
-                f"Потрачено: <b>{format_cost(session.total_usage.cost)}</b>"
-                f"</blockquote>"
-            )
+    session = _get_active_session(message.chat.id)
+    if session and session.total_usage.cost > 0:
+        lines.append("")
+        lines.append(
+            f"<blockquote>📊 Текущая сессия <code>{session.id}</code>\n"
+            f"Потрачено: <b>{format_cost(session.total_usage.cost)}</b></blockquote>"
+        )
 
     await message.answer("\n".join(lines), parse_mode="HTML")
 
@@ -824,23 +697,31 @@ async def cmd_balance(message: Message) -> None:
 
 @router.message(Command("delete"))
 async def cmd_delete(message: Message) -> None:
+    if not await require_agent(message):
+        return
     parts = (message.text or "").split(maxsplit=1)
     sid = parts[1].strip() if len(parts) > 1 else None
     if not sid:
-        sid = tg_state.get_active_session(message.chat.id)
+        active = _get_active_session(message.chat.id)
+        sid = active.id if active else None
         if not sid:
             await message.answer("Нет активной сессии.")
             return
 
     session = Session.load(sid)
-    if session is None:
+    if (
+        session is None
+        or session.chat_id != message.chat.id
+        or not executor_state.matches_project(message.chat.id, session.workspace)
+    ):
         await message.answer(
             f"Сессия не найдена: <code>{html_escape(sid)}</code>",
             parse_mode="HTML",
         )
         return
 
-    await message.answer(
+    await codex_menu.open_panel(
+        message,
         f"🗑 <b>Удалить сессию?</b>\n\n"
         f"ID: <code>{session.id}</code>\n"
         f"Заголовок: <b>{html_escape(session.title)}</b>\n"
@@ -860,47 +741,46 @@ async def cmd_delete(message: Message) -> None:
     )
 
 
-@router.callback_query(F.data.startswith("del:"))
+@panel_callbacks(F.data.startswith("del:"))
 async def cb_delete_confirm(query: CallbackQuery) -> None:
+    message = query.message
     sid = query.data.split(":", 1)[1]
     session = Session.load(sid)
-    if session is None:
-        await query.message.edit_text("Сессия уже удалена или не найдена.")
+    if (
+        session is None
+        or session.chat_id != message.chat.id
+        or not executor_state.matches_project(message.chat.id, session.workspace)
+    ):
+        await codex_menu.edit_panel(
+            message, "Сессия уже удалена или не найдена.", replace=True
+        )
         await query.answer()
         return
 
-    removed = session.delete()
+    session.delete()
     active_id = tg_state.get_active_session(query.message.chat.id)
     if active_id == sid:
         tg_state.clear_active_session(query.message.chat.id)
 
-    projects = _list_projects()
-    await query.message.edit_text(
-        f"✅ <b>Сессия удалена</b>\n\n"
-        f"ID: <code>{sid}</code>\n"
-        f"Файлов удалено: <b>{removed}</b>\n\n"
-        f"Выбери новый проект:",
-        reply_markup=keyboards.projects_keyboard(projects),
-        parse_mode="HTML",
-    )
+    await control_menu.navigate(message, "sessions", reset=True)
     await query.answer("🗑 Удалено")
 
 
-@router.callback_query(F.data == "del_cancel")
+@panel_callbacks(F.data == "del_cancel")
 async def cb_delete_cancel(query: CallbackQuery) -> None:
-    await query.message.edit_text("❌ Удаление отменено.")
+    await control_menu.navigate(query.message, "back")
     await query.answer()
 
 
 # ---------- История сессии ----------
 
 
-@router.callback_query(F.data.startswith("history:"))
+@panel_callbacks(F.data.startswith("history:"))
 async def cb_history(query: CallbackQuery) -> None:
 
     sid = query.data.split(":", 1)[1]
-    session = Session.load(sid)
-    if session is None:
+    session = _get_active_session(query.message.chat.id)
+    if session is None or session.id != sid:
         await query.answer("Сессия не найдена", show_alert=True)
         return
 
@@ -910,13 +790,11 @@ async def cb_history(query: CallbackQuery) -> None:
 @router.message(Command("history"))
 async def cmd_history(message: Message) -> None:
     """Показать историю активной сессии."""
-    sid = tg_state.get_active_session(message.chat.id)
-    if not sid:
-        await message.answer("Нет активной сессии.")
+    if not await require_agent(message):
         return
-    session = Session.load(sid)
+    session = _get_active_session(message.chat.id)
     if session is None:
-        await message.answer("Сессия не найдена.")
+        await message.answer("Нет активной сессии.")
         return
     await _send_history_preview(message, session)
 
@@ -973,20 +851,20 @@ async def _send_history_preview(source, session: Session) -> None:
             [
                 InlineKeyboardButton(
                     text="⬅️ Назад",
-                    callback_data=f"open:{session.id}",
+                    callback_data="ui:back",
                 )
             ],
         ]
     )
 
     if hasattr(source, "message"):  # callback
-        await source.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+        await codex_menu.edit_panel(source.message, text, reply_markup=kb)
         await source.answer()
     else:  # message
-        await source.answer(text, parse_mode="HTML", reply_markup=kb)
+        await codex_menu.open_panel(source, text, reply_markup=kb)
 
 
-@router.callback_query(F.data.startswith("hist_md:"))
+@panel_callbacks(F.data.startswith("hist_md:"))
 async def cb_history_md(query: CallbackQuery) -> None:
     """Отправить полную историю как .md файл."""
     import time as _time
@@ -994,8 +872,8 @@ async def cb_history_md(query: CallbackQuery) -> None:
     from aiogram.types import FSInputFile
 
     sid = query.data.split(":", 1)[1]
-    session = Session.load(sid)
-    if session is None:
+    session = _get_active_session(query.message.chat.id)
+    if session is None or session.id != sid:
         await query.answer("Сессия не найдена", show_alert=True)
         return
 
@@ -1066,8 +944,4 @@ async def cmd_model(message: Message) -> None:
         f"<code>{session.model}</code>"
     )
     markup = keyboards.models_keyboard(session.model)
-    if _private_control(message):
-        async with codex_menu.lock:
-            await codex_menu.show(message, text, markup)
-    else:
-        await message.answer(text, reply_markup=markup, parse_mode="HTML")
+    await codex_menu.open_panel(message, text, reply_markup=markup)

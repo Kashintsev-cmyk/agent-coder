@@ -32,9 +32,6 @@ from .commands import (
     _send_history_preview as _send_history_preview,
 )
 from .commands import (
-    cb_back as cb_back,
-)
-from .commands import (
     cb_cost as cb_cost,
 )
 from .commands import (
@@ -53,22 +50,10 @@ from .commands import (
     cb_mode as cb_mode,
 )
 from .commands import (
-    cb_new as cb_new,
-)
-from .commands import (
-    cb_new_project_hint as cb_new_project_hint,
-)
-from .commands import (
-    cb_open as cb_open,
-)
-from .commands import (
     cb_project_create_no as cb_project_create_no,
 )
 from .commands import (
     cb_project_create_yes as cb_project_create_yes,
-)
-from .commands import (
-    cb_sessions as cb_sessions,
 )
 from .commands import (
     cb_yolo_toggle as cb_yolo_toggle,
@@ -190,3 +175,9 @@ from .task import (
 from .task import (
     handle_task_photo as handle_task_photo,
 )
+
+
+@router.callback_query()
+async def stale_callback(query):
+    """Old raw panel buttons and retired callback formats carry no capability."""
+    await query.answer("Меню устарело · /start")

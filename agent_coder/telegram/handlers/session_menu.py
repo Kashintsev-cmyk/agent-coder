@@ -6,20 +6,18 @@
 from __future__ import annotations
 
 import logging
-from contextlib import suppress
 
 from aiogram import F
 from aiogram.types import CallbackQuery
 
 from agent_coder.model_catalog import catalog
 from agent_coder.models import feature_badges, get_model_name
-from agent_coder.telegram import keyboards
+from agent_coder.telegram import codex_menu, keyboards
 from agent_coder.telegram.renderer import html_escape
 
 from .shared import (
-    _fmt_cost,
     _get_active_session,
-    router,
+    panel_callbacks,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,13 +26,14 @@ logger = logging.getLogger(__name__)
 # ---------- Меню сессии: модель, reasoning ----------
 
 
-@router.callback_query(F.data == "menu_model")
+@panel_callbacks(F.data == "menu_model")
 async def cb_menu_model(query: CallbackQuery) -> None:
     session = _get_active_session(query.message.chat.id)
     if not session:
         await query.answer("Нет активной сессии", show_alert=True)
         return
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         "🧠 <b>Выбор модели</b>\n\n"
         "Бейджи: 👁 vision · 🌐 web search · 🧠 reasoning · ⚙ reasoning levels · 🔧 tools\n\n"
         f"Текущая: <code>{session.model}</code>",
@@ -44,7 +43,7 @@ async def cb_menu_model(query: CallbackQuery) -> None:
     await query.answer()
 
 
-@router.callback_query(F.data.startswith("info:"))
+@panel_callbacks(F.data.startswith("info:"))
 async def cb_model_info(query: CallbackQuery) -> None:
     """Карточка модели: описание + метрики + кнопки выбора/назад."""
 
@@ -83,7 +82,8 @@ async def cb_model_info(query: CallbackQuery) -> None:
         lines.append("")
         lines.append("✅ <b>Это текущая модель</b>")
 
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         "\n".join(lines),
         reply_markup=keyboards.model_card_keyboard(model_id, is_current),
         parse_mode="HTML",
@@ -91,7 +91,7 @@ async def cb_model_info(query: CallbackQuery) -> None:
     await query.answer()
 
 
-@router.callback_query(F.data.startswith("setmodel:"))
+@panel_callbacks(F.data.startswith("setmodel:"))
 async def cb_setmodel(query: CallbackQuery) -> None:
     model_id = query.data.split(":", 1)[1]
     session = _get_active_session(query.message.chat.id)
@@ -103,17 +103,19 @@ async def cb_setmodel(query: CallbackQuery) -> None:
     session.tool_result_meta.clear()
     session.reset_context_calibration()
     session.save()
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"✅ Модель: <b>{get_model_name(model_id)}</b>\n"
         f"<code>{model_id}</code>\n\n"
         f"История сообщений очищена.",
         reply_markup=keyboards.session_menu_keyboard(session),
+        replace=True,
         parse_mode="HTML",
     )
     await query.answer(f"→ {get_model_name(model_id)}")
 
 
-@router.callback_query(F.data == "menu_reasoning")
+@panel_callbacks(F.data == "menu_reasoning")
 async def cb_menu_reasoning(query: CallbackQuery) -> None:
     session = _get_active_session(query.message.chat.id)
     if not session:
@@ -137,7 +139,8 @@ async def cb_menu_reasoning(query: CallbackQuery) -> None:
         note = "\n\n<i>Модель не принимает «none» (400). Минимальный уровень — low.</i>"
     else:
         note = ""
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"💭 <b>Уровень reasoning</b>\n\nТекущий: "
         f"<b>{session.reasoning_effort or 'по умолчанию'}</b>"
         f"{note}",
@@ -149,7 +152,7 @@ async def cb_menu_reasoning(query: CallbackQuery) -> None:
     await query.answer()
 
 
-@router.callback_query(F.data.startswith("setreason:"))
+@panel_callbacks(F.data.startswith("setreason:"))
 async def cb_setreason(query: CallbackQuery) -> None:
     level = query.data.split(":", 1)[1]
     session = _get_active_session(query.message.chat.id)
@@ -165,15 +168,17 @@ async def cb_setreason(query: CallbackQuery) -> None:
         return
     session.set_reasoning(level)
     session.save()
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"✅ Reasoning: <b>{session.reasoning_effort or 'по умолчанию'}</b>",
         reply_markup=keyboards.session_menu_keyboard(session),
+        replace=True,
         parse_mode="HTML",
     )
     await query.answer(f"→ {level}")
 
 
-@router.callback_query(F.data == "menu_verbosity")
+@panel_callbacks(F.data == "menu_verbosity")
 async def cb_menu_verbosity(query: CallbackQuery) -> None:
     session = _get_active_session(query.message.chat.id)
     if not session:
@@ -191,7 +196,8 @@ async def cb_menu_verbosity(query: CallbackQuery) -> None:
         await query.answer("Модель не поддерживает verbosity", show_alert=True)
         return
     cur = session.verbosity or ""
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"📏 <b>Verbosity</b>\n\nТекущий: <b>{session.verbosity or 'по умолчанию'}</b>",
         reply_markup=keyboards.verbosity_keyboard(cur, levels=levels),
         parse_mode="HTML",
@@ -199,7 +205,7 @@ async def cb_menu_verbosity(query: CallbackQuery) -> None:
     await query.answer()
 
 
-@router.callback_query(F.data.startswith("setverbosity:"))
+@panel_callbacks(F.data.startswith("setverbosity:"))
 async def cb_setverbosity(query: CallbackQuery) -> None:
     level = query.data.split(":", 1)[1]
     session = _get_active_session(query.message.chat.id)
@@ -221,15 +227,17 @@ async def cb_setverbosity(query: CallbackQuery) -> None:
         return
     session.set_verbosity(level)
     session.save()
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"✅ Verbosity: <b>{session.verbosity or 'по умолчанию'}</b>",
         reply_markup=keyboards.session_menu_keyboard(session),
+        replace=True,
         parse_mode="HTML",
     )
     await query.answer(f"→ {level}")
 
 
-@router.callback_query(F.data == "tier_toggle")
+@panel_callbacks(F.data == "tier_toggle")
 async def cb_tier_toggle(query: CallbackQuery) -> None:
     """Циклическое переключение service_tier: default → flex → priority."""
     session = _get_active_session(query.message.chat.id)
@@ -247,24 +255,7 @@ async def cb_tier_toggle(query: CallbackQuery) -> None:
     nxt = tiers[(tiers.index(cur) + 1) % len(tiers)]
     session.set_service_tier(nxt)
     session.save()
-    with suppress(Exception):
-        await query.message.edit_reply_markup(
-            reply_markup=keyboards.session_menu_keyboard(session)
-        )
+    from agent_coder.telegram import control_menu
+
+    await control_menu.navigate(query.message, "current", replace=True)
     await query.answer(f"Service tier: {nxt}")
-
-
-@router.callback_query(F.data == "session_back")
-async def cb_session_back(query: CallbackQuery) -> None:
-    session = _get_active_session(query.message.chat.id)
-    if not session:
-        await query.answer("Нет сессии", show_alert=True)
-        return
-    await query.message.edit_text(
-        f"Сессия: <b>{session.title}</b>\n"
-        f"<code>{session.id}</code>\n"
-        f"Стоимость: {_fmt_cost(session.total_usage.cost)}",
-        reply_markup=keyboards.session_menu_keyboard(session),
-        parse_mode="HTML",
-    )
-    await query.answer()

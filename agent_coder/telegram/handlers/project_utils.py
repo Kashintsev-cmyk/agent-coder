@@ -110,8 +110,16 @@ async def _create_session(
     if chat_id == config.TELEGRAM_USER_ID and message.chat.type == "private":
         from agent_coder.telegram import control_menu
 
-        async with codex_menu.lock:
-            await codex_menu.show(message, *await control_menu.screen(chat_id, "home"))
+        if edit:
+            await control_menu.navigate(message, "home")
+        else:
+            async with codex_menu.lock:
+                await codex_menu.show(
+                    message,
+                    *await control_menu.screen(chat_id, "home"),
+                    reopen=True,
+                    route="home",
+                )
         return
 
     send = message.edit_text if edit else message.answer
