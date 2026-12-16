@@ -105,6 +105,10 @@ _MIGRATIONS = (
             BEGIN SELECT RAISE(ABORT, 'Immutable session profile'); END""",
     ),
     ("ALTER TABLE codex_sessions ADD COLUMN directory_key TEXT",),
+    (
+        "ALTER TABLE codex_sessions ADD COLUMN write_enabled INTEGER NOT NULL "
+        "DEFAULT 0 CHECK(write_enabled IN (0,1))",
+    ),
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 
@@ -135,6 +139,7 @@ def _session(row: sqlite3.Row | None) -> CodexSession:
         id=row["id"],
         owner=OwnerRef(row["namespace"], row["user_id"], row["scope_id"]),
         profile_id=row["profile_id"],
+        write_enabled=bool(row["write_enabled"]),
         workspace=Path(row["workspace"]),
         workspace_key=row["workspace_key"],
         directory_key=row["directory_key"],
@@ -280,7 +285,10 @@ class SessionStore:
         workspace_key: str,
         directory_key: str | None = None,
         profile_id: str = "default",
+        write_enabled: bool = False,
     ) -> CodexSession:
+        if not isinstance(write_enabled, bool):
+            raise ValueError("Invalid access mode")
         check_id(profile_id)
         check_id(workspace_key)
         path = workspace.resolve(strict=True)
@@ -292,8 +300,8 @@ class SessionStore:
             now = datetime.now(UTC).isoformat()
             db.execute(
                 """INSERT INTO codex_sessions
-                (id,namespace,user_id,scope_id,workspace,workspace_key,directory_key,profile_id,status,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,?,'ready',?,?)""",
+                (id,namespace,user_id,scope_id,workspace,workspace_key,directory_key,profile_id,write_enabled,status,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,'ready',?,?)""",
                 (
                     sid,
                     owner.namespace,
@@ -303,6 +311,7 @@ class SessionStore:
                     workspace_key,
                     directory_key,
                     profile_id,
+                    int(write_enabled),
                     now,
                     now,
                 ),
@@ -310,6 +319,33 @@ class SessionStore:
             return _get_session(db, owner, sid)
 
         return await self._execute(create, write=True)
+
+    async def set_write(
+        self, owner: OwnerRef, session_id: str, enabled: bool, *, revision: int
+    ) -> CodexSession:
+        """Update an owner-scoped preference only while the session is idle."""
+        if not isinstance(enabled, bool):
+            raise ValueError("Invalid access mode")
+
+        def update(db: sqlite3.Connection) -> CodexSession:
+            session = _get_session(db, owner, session_id)
+            if session.revision != revision:
+                raise Conflict("Stale session revision")
+            if enabled and session.status != SessionStatus.READY:
+                raise Conflict("Write unavailable")
+            if (
+                session.last_task_id
+                and _get_task(db, owner, session.last_task_id).status in ACTIVE_STATUSES
+            ):
+                raise Conflict("Session still active")
+            db.execute(
+                """UPDATE codex_sessions SET write_enabled=?, updated_at=?,
+                   revision=revision+1 WHERE id=?""",
+                (int(enabled), datetime.now(UTC).isoformat(), session_id),
+            )
+            return _get_session(db, owner, session_id)
+
+        return await self._execute(update, write=True)
 
     async def bind_directory(self, session: CodexSession, key: str) -> CodexSession:
         """Pin a legacy directory once, preserving the shared root and thread."""

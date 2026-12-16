@@ -99,6 +99,7 @@ class CodexSession:
     last_task_id: str | None
     revision: int
     profile_id: str = "default"
+    write_enabled: bool = False
 
     def __post_init__(self) -> None:
         check_id(self.profile_id)

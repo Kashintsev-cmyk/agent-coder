@@ -254,6 +254,8 @@ async def screen(chat: int, action: str):
     mode = "Workspace-write" if sid and mgr.writing(sid) else "Read-only"
     model = state.pref(chat, "model:" + profile, "CLI")
     context = f"👤 {escape(profile)} · {escape(model)} · {mode}"
+    if session:
+        context += f"\n📂 <code>{escape(str(session.workspace))}</code>"
     if name in {"stats", "limits"}:
         text = f"📊 <b>Ресурсы · Codex</b>\n{context}\n\n"
         try:
