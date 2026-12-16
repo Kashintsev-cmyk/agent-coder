@@ -12,11 +12,12 @@
 | `/help` | эта справка | — | `commands.py` |
 | `/projects` | список проектов | — | `commands.py` |
 | `/new <name>` | создать/открыть проект | — | `commands.py` |
-| `/fork [ID]` | продолжить выбранную или текущую задачу в новой сессии | — | `commands.py` |
+| `/fork [ID]` | продолжить в новой сессии | — | `commands.py` |
 | `/sessions` | все сессии | — | `commands.py` |
 | `/current` | текущая сессия | — | `commands.py` |
 | `/delete` | удалить сессию | — | `commands.py` |
 | `/history` | история сессии | — | `commands.py` |
+| `/bootstrap` | подготовить окружение проекта через uv | — | `commands.py` |
 
 ## ⚙️ Настройки сессии
 
@@ -42,6 +43,14 @@
 |---|---|---|---|
 | `/clone user/repo` | клонировать репозиторий | — | `github.py` |
 | `/ghnew <name>` | создать репозиторий на GitHub + push | — | `github.py` |
+
+## 🔀 Git
+
+| Команда | Что делает | Лимит | Модуль |
+|---|---|---|---|
+| `/worktree <name> <branch>` | создать рабочее дерево и ветку | — | `commands.py` |
+| `/stage <file1> [file2 ...]` | добавить выбранные файлы в индекс | — | `commands.py` |
+| `/commit <message>` | создать локальный коммит | — | `commands.py` |
 
 ## 🔍 Просмотр кода
 
