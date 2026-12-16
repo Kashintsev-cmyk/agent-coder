@@ -75,10 +75,8 @@ async def startup(bot=None) -> None:
         },
         workspace_provider=_list_projects,
         default_write=True,
-        protected_repositories={Path("/home/botuser/bots/futures_3.0")},
         protected_paths={
             config.SESSIONS_DIR.resolve(),
-            Path("/home/botuser/bots/futures_3.0").resolve(),
             *profiles.values(),
         },
         profiles=profiles,
