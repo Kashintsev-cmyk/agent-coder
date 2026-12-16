@@ -17,7 +17,7 @@ from aiogram import F
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
-from .shared import _get_active_session, router
+from .shared import _get_active_session, require_agent, router
 
 READ_DEFAULT_LINES = 200
 READ_MAX_LINES = 400
@@ -71,6 +71,8 @@ async def _run_git(workspace: str, *args: str, limit: int = DIFF_MAX_LINES) -> s
 
 @router.message(Command("read"))
 async def cmd_read(message: Message, command: CommandObject) -> None:
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии. /projects — выбрать проект.")
@@ -117,6 +119,8 @@ async def cmd_read(message: Message, command: CommandObject) -> None:
 
 @router.message(Command("grep"))
 async def cmd_grep(message: Message, command: CommandObject) -> None:
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии. /projects — выбрать проект.")
@@ -172,6 +176,8 @@ async def cmd_grep(message: Message, command: CommandObject) -> None:
 
 @router.message(Command("diff"))
 async def cmd_diff(message: Message, command: CommandObject) -> None:
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии.")
@@ -199,6 +205,8 @@ async def cmd_diff(message: Message, command: CommandObject) -> None:
 
 @router.message(Command("status"))
 async def cmd_status(message: Message) -> None:
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии.")
@@ -209,6 +217,8 @@ async def cmd_status(message: Message) -> None:
 
 @router.message(Command("log"))
 async def cmd_log(message: Message, command: CommandObject) -> None:
+    if not await require_agent(message):
+        return
     session = _get_active_session(message.chat.id)
     if session is None:
         await message.answer("Нет активной сессии.")

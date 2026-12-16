@@ -8,7 +8,6 @@ Core — agent_coder.migrate.migrate_one; здесь только UI.
 from __future__ import annotations
 
 import logging
-from contextlib import suppress
 
 from aiogram import F
 from aiogram.filters import Command
@@ -25,11 +24,11 @@ from agent_coder.standard import (
     render_markdown,
     summarize,
 )
-from agent_coder.telegram import keyboards
+from agent_coder.telegram import codex_menu, keyboards
 from agent_coder.telegram.renderer import html_escape
 
 from .project_utils import _validate_project_name
-from .shared import router
+from .shared import panel_callbacks, router
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +104,8 @@ async def cmd_migrate(message: Message) -> None:
                 "❌ Нет проектов с pyproject.toml в bots/", parse_mode="HTML"
             )
             return
-        await message.answer(
+        await codex_menu.open_panel(
+            message,
             "🔧 <b>Миграция</b>\nВыбери проект:",
             reply_markup=keyboards.migrate_projects_keyboard(names),
             parse_mode="HTML",
@@ -122,33 +122,30 @@ async def cmd_migrate(message: Message) -> None:
             f"❌ Нет проекта: <code>{html_escape(name)}</code>", parse_mode="HTML"
         )
         return
-    await message.answer(
+    await codex_menu.open_panel(
+        message,
         _dry_run_report(name),
         reply_markup=keyboards.migrate_confirm_keyboard(name),
         parse_mode="HTML",
     )
 
 
-@router.callback_query(F.data.startswith("mig:dry:"))
+@panel_callbacks(F.data.startswith("mig:dry:"))
 async def cb_migrate_dry(query: CallbackQuery) -> None:
     name = query.data.split(":", 2)[2]
     err = _validate_project_name(name)
     if err:
         await query.answer("Некорректное имя", show_alert=True)
         return
-    try:
-        await query.message.edit_text(
-            _dry_run_report(name),
-            reply_markup=keyboards.migrate_confirm_keyboard(name),
-            parse_mode="HTML",
-        )
-    except Exception as e:
-        logger.warning("mig:dry edit failed: %s", e)
-        await query.answer("Не удалось обновить", show_alert=True)
+    await codex_menu.edit_panel(
+        query.message,
+        _dry_run_report(name),
+        reply_markup=keyboards.migrate_confirm_keyboard(name),
+    )
     await query.answer()
 
 
-@router.callback_query(F.data.startswith("mig:apply:"))
+@panel_callbacks(F.data.startswith("mig:apply:"))
 async def cb_migrate_apply(query: CallbackQuery) -> None:
     name = query.data.split(":", 2)[2]
     err = _validate_project_name(name)
@@ -158,31 +155,33 @@ async def cb_migrate_apply(query: CallbackQuery) -> None:
     await query.answer("Применяю...")
     r = migrate_one(name, write=True)
     if "error" in r:
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             _error_text(name, r),
             parse_mode="HTML",
         )
         return
     changed = "changed" if r["md_changed"] else "unchanged"
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"✅ <b>{html_escape(name)}</b>\n\n"
         f"Score: <b>{r['score']}</b> "
         f"(major={r['majors']}, minor={r['minors']})\n"
         f"state: <code>{html_escape(r['state'])}</code>\n"
         f"md: <code>{html_escape(r['md'])}</code> ({changed})",
         reply_markup=keyboards.migrate_report_keyboard(name),
+        replace=True,
         parse_mode="HTML",
     )
 
 
-@router.callback_query(F.data.startswith("mig:no"))
+@panel_callbacks(F.data.startswith("mig:no"))
 async def cb_migrate_no(query: CallbackQuery) -> None:
-    with suppress(Exception):
-        await query.message.edit_text("❌ Отменено", reply_markup=None)
+    await codex_menu.edit_panel(query.message, "❌ Отменено", replace=True)
     await query.answer()
 
 
-@router.callback_query(F.data.startswith("mig:diff:"))
+@panel_callbacks(F.data.startswith("mig:diff:"))
 async def cb_migrate_diff(query: CallbackQuery) -> None:
     name = query.data.split(":", 2)[2]
     err = _validate_project_name(name)
@@ -205,7 +204,7 @@ async def cb_migrate_diff(query: CallbackQuery) -> None:
         )
 
 
-@router.callback_query(F.data.startswith("mig:revert:"))
+@panel_callbacks(F.data.startswith("mig:revert:"))
 async def cb_migrate_revert(query: CallbackQuery) -> None:
     name = query.data.split(":", 2)[2]
     err = _validate_project_name(name)
@@ -215,15 +214,18 @@ async def cb_migrate_revert(query: CallbackQuery) -> None:
     await query.answer("Откатываю...")
     r = await run_shell(f"git checkout -- {name}.md", cwd=notes_dir(), timeout=15)
     if r.ok and not r.stderr.strip():
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             f"↩️ <b>Откат {html_escape(name)}.md</b>\n"
             f"<code>{html_escape(r.stdout.strip() or 'ok')}</code>",
             reply_markup=keyboards.migrate_report_keyboard(name),
+            replace=True,
             parse_mode="HTML",
         )
     else:
         err_text = (r.stderr or r.output or r.error or "?")[:300]
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             f"❌ Откат не удался: <code>{html_escape(err_text)}</code>",
             parse_mode="HTML",
         )

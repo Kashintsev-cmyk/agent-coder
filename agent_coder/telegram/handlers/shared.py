@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from html import escape
 from pathlib import Path
 
 from aiogram import Bot, F, Router
@@ -65,6 +66,18 @@ async def shutdown(bot: Bot) -> None:
 # Единый роутер — регистрируется в handlers/__init__.py.
 # Все подмодули вешают свои хендлеры через @router.message / @router.callback_query
 router = Router()
+# Only dispatched after verification of the private panel capability.
+panel_callbacks = Router().callback_query
+
+
+async def require_agent(message) -> bool:
+    if executor_state.get_executor(message.chat.id) == "agent":
+        return True
+    await message.answer(
+        "Команда доступна в Agent Coder. Выбери исполнителя вручную в /start."
+    )
+    return False
+
 
 # Ограничиваем доступ одним пользователем
 router.message.filter(F.from_user.id == config.TELEGRAM_USER_ID)
@@ -101,8 +114,8 @@ def _fmt_cost(value: float) -> str:
 def _session_summary(s: Session) -> str:
     icon = "📁"
     return (
-        f"{icon} <b>{s.title or '(без названия)'}</b>\n"
-        f"   <code>{s.id}</code> · "
+        f"{icon} <b>{escape(s.title or '(без названия)')}</b>\n"
+        f"   <code>{escape(s.id)}</code> · "
         f"{_fmt_cost(s.total_usage.cost)} · {s.age_str()}"
     )
 

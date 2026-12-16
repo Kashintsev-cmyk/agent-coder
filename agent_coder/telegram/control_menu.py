@@ -21,6 +21,7 @@ from agent_coder.telegram.handlers.project_utils import (
 from agent_coder.telegram.handlers.shared import (
     _list_projects,
     _running,
+    _session_summary,
 )
 from agent_coder.telegram.renderer import html_escape
 
@@ -149,7 +150,7 @@ async def screen(chat: int, action: str):
             raise ValueError("Session unavailable")
         state.set_project(chat, Path(local_session.workspace))
         tg_state.set_active_session(chat, local_session.id)
-        return await screen(chat, "home")
+        return await screen(chat, "current")
 
     if name == "open_codex":
         if executor != "codex":
@@ -163,7 +164,7 @@ async def screen(chat: int, action: str):
             raise ValueError("Session unavailable")
         state.set_project(chat, session.workspace)
         state.set_codex_session(chat, session.id)
-        return await screen(chat, "home")
+        return await screen(chat, "current")
 
     if name == "home":
         return render_dashboard(
@@ -295,6 +296,50 @@ async def screen(chat: int, action: str):
         await rt.cancel(chat, arg)
         return await screen(chat, "tasks")
 
+    if name == "current":
+        engine = "Codex" if executor == "codex" else "Agent Coder"
+        text = f"💬 <b>Текущая сессия · {engine}</b>\n"
+        if project:
+            text += f"📂 <code>{escape(str(project))}</code>\n"
+        rows = [[button("💬 Сессии", "sessions"), button("📋 Задачи", "tasks")]]
+        if executor == "agent" and agent:
+            reasoning, verbosity, tier = agent.effective_model_settings()
+            usage = agent.total_usage
+            text += (
+                f"{_session_summary(agent)}\nМодель: <code>{escape(agent.model)}</code>\n"
+                f"Reasoning: {escape(reasoning or '—')} · Verbosity: {escape(verbosity or '—')} · Tier: {escape(tier or '—')}\n"
+                f"YOLO: {'вкл' if agent.yolo else 'выкл'} · {'Выполняется' if agent_running(chat) else 'Нет активной задачи'}\n"
+                f"Запросов: {agent.request_count} · Токены: {usage.input_tokens} вход / {usage.output_tokens} выход"
+            )
+            if agent.task_state.get("id"):
+                text += f"\nЗадача: <code>{escape(str(agent.task_state['id']))}</code>"
+            return text, keyboards.session_menu_keyboard(agent)
+        if executor == "codex" and codex:
+            profile = state.pref(chat, "profile", "default")
+            model = state.pref(chat, "model:" + profile, "CLI")
+            text += (
+                f"ID: <code>{escape(codex.id)}</code> · {escape(codex.status.value)}\n"
+                f"Профиль: {escape(profile)} · Модель: {escape(model)}\n"
+                f"Доступ: {'Workspace-write' if rt.manager().writing(codex.id) else 'Read-only'}"
+            )
+            if codex.last_task_id:
+                text += f"\nПоследняя задача: <code>{escape(codex.last_task_id)}</code>"
+                try:
+                    last_task = await rt.manager().get_task(
+                        rt.owner(chat), codex.last_task_id
+                    )
+                    text += " · " + escape(last_task.status.value)
+                except Exception:
+                    text += " · статус недоступен"
+            rows.insert(0, [button("⚙️ Настройки", "settings")])
+        else:
+            text += (
+                "Codex недоступен."
+                if executor == "codex" and not rt.available()
+                else "Нет активной сессии."
+            )
+        return text, panel(rows)
+
     if executor == "codex":
         if not rt.available():
             return "Codex недоступен. Переключи исполнитель вручную.", panel([])
@@ -309,7 +354,7 @@ async def screen(chat: int, action: str):
             ),
             panel([]),
         )
-    if name in {"settings", "current"}:
+    if name == "settings":
         if agent:
             return (
                 f"⚙️ <b>Настройки · Agent Coder</b>\n"
@@ -335,3 +380,47 @@ async def screen(chat: int, action: str):
             ),
         )
     raise ValueError("Unknown menu action")
+
+
+async def navigate(message, action: str, *, replace: bool = False, reset: bool = False):
+    """Only store renderable destinations. Back must never repeat an operation."""
+    chat = message.chat.id
+    back = action == "back"
+    if back:
+        if len(codex_menu.trail) < 2:
+            action = "home"
+        else:
+            previous = codex_menu.trail[-2]
+            if not previous.route and previous.context != codex_menu.selection(chat):
+                # Never reissue a session-specific keyboard for another selection.
+                await navigate(message, "current", reset=True)
+                return
+            if not previous.route:
+                await codex_menu.show(
+                    message,
+                    previous.text,
+                    previous.markup.model_copy(deep=True),
+                    back=True,
+                )
+                return
+            action = previous.route
+    name = action.partition(":")[0]
+    target = {
+        "project": "sessions",
+        "new_session": "home",
+        "open_agent": "current",
+        "open_codex": "current",
+        "agent": "home",
+        "codex": "home",
+        "stop": "tasks",
+        "stop_agent": "tasks",
+        "model": "settings",
+        "profile": "settings",
+        "write": "settings",
+        "readonly": "settings",
+        "review": "settings",
+    }.get(name, action)
+    result = await screen(chat, action)
+    await codex_menu.show(
+        message, *result, route=target, back=back, replace=replace, reset=reset
+    )

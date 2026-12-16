@@ -323,8 +323,8 @@ def model_card_keyboard(model_id: str, is_current: bool) -> InlineKeyboardMarkup
         )
     row.append(
         InlineKeyboardButton(
-            text="⬅️ К списку",
-            callback_data="menu_model",
+            text="⬅️ Назад",
+            callback_data="ui:back",
         )
     )
     return InlineKeyboardMarkup(inline_keyboard=[row])

@@ -15,7 +15,7 @@ from aiogram.types import CallbackQuery, Message
 
 from agent_coder.config import config
 from agent_coder.shell_runner import run_shell
-from agent_coder.telegram import keyboards
+from agent_coder.telegram import codex_menu, keyboards
 from agent_coder.telegram.renderer import html_escape
 
 from .project_utils import (
@@ -24,7 +24,7 @@ from .project_utils import (
     _create_session,
     _validate_project_name,
 )
-from .shared import router
+from .shared import panel_callbacks, require_agent, router
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +100,8 @@ async def cmd_ghnew(message: Message) -> None:
 
     Формат: /ghnew <name>
     """
+    if not await require_agent(message):
+        return
     if not config.GITHUB_TOKEN:
         await message.answer(
             "❌ <code>GITHUB_TOKEN</code> не задан в <code>.env</code>.\n"
@@ -132,14 +134,15 @@ async def cmd_ghnew(message: Message) -> None:
         )
         return
 
-    await message.answer(
+    await codex_menu.open_panel(
+        message,
         f"🐙 Создаём <b>{html_escape(name)}</b>…\n\nВыбери приватность репозитория:",
         reply_markup=keyboards.gh_private_keyboard(name),
         parse_mode="HTML",
     )
 
 
-@router.callback_query(F.data.startswith("gh:pub:") | F.data.startswith("gh:priv:"))
+@panel_callbacks(F.data.startswith("gh:pub:") | F.data.startswith("gh:priv:"))
 async def cb_ghnew_create(query: CallbackQuery) -> None:
     data = query.data
     if data.startswith("gh:pub:"):
@@ -158,16 +161,18 @@ async def cb_ghnew_create(query: CallbackQuery) -> None:
 
     target = (_PROJECTS_DEFAULT_DIR / name).resolve()
     if target.exists():
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             f"❌ <code>{html_escape(str(target))}</code> уже существует.",
-            parse_mode="HTML",
+            replace=True,
         )
         await query.answer()
         return
 
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"⏺ Создаю {label} репо <b>{html_escape(name)}</b>…",
-        parse_mode="HTML",
+        replace=True,
     )
     await query.answer()
 
@@ -178,24 +183,26 @@ async def cb_ghnew_create(query: CallbackQuery) -> None:
         html_url = await _gh_create_and_push(name, private=private, path=path)
     except Exception as e:
         logger.exception("ghnew failed")
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             f"❌ Не удалось:\n<code>{html_escape(str(e))}</code>",
-            parse_mode="HTML",
+            replace=True,
         )
         return
 
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"✅ Готово\n\n"
         f"📁 Локально: <code>{html_escape(str(path))}</code>\n"
         f"🌐 GitHub: {html_escape(html_url)}",
-        parse_mode="HTML",
+        replace=True,
     )
-    await _create_session(query.message.chat.id, query.message, str(path))
+    await _create_session(query.message.chat.id, query.message, str(path), edit=True)
 
 
-@router.callback_query(F.data == "gh:skip")
+@panel_callbacks(F.data == "gh:skip")
 async def cb_ghnew_skip(query: CallbackQuery) -> None:
-    await query.message.edit_text("⏭ Пропущено.")
+    await codex_menu.edit_panel(query.message, "⏭ Пропущено.", replace=True)
     await query.answer()
 
 
@@ -244,6 +251,8 @@ async def _clone_repo(ssh_url: str, dest: Path) -> None:
 @router.message(Command("clone"))
 async def cmd_clone(message: Message) -> None:
     """Склонировать GitHub-репозиторий в ~/bots/<name>."""
+    if not await require_agent(message):
+        return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip():
         await message.answer(
@@ -305,31 +314,34 @@ async def cmd_clone(message: Message) -> None:
     await _create_session(message.chat.id, message, str(dest))
 
 
-@router.callback_query(F.data == "ghnew_hint")
+@panel_callbacks(F.data == "ghnew_hint")
 async def cb_ghnew_hint(query: CallbackQuery) -> None:
     if not config.GITHUB_TOKEN:
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             "🌐 <b>Создать репо на GitHub</b>\n\n"
             "❌ <code>GITHUB_TOKEN</code> не задан в <code>.env</code>.\n"
             "Создай токен на github.com/settings/tokens (scope: repo).",
-            parse_mode="HTML",
+            replace=True,
         )
         await query.answer()
         return
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         "🌐 <b>Создать репо на GitHub</b>\n\n"
         "Отправь: <code>/ghnew my-project</code>\n\n"
         f"• Репо создастся на GitHub (приватный или публичный — выберешь кнопкой)\n"
         f"• Локально: <code>{_PROJECTS_DEFAULT_DIR}/&lt;name&gt;</code>\n"
         "• git init + README.md + .gitignore + push",
-        parse_mode="HTML",
+        replace=True,
     )
     await query.answer()
 
 
-@router.callback_query(F.data == "clone_hint")
+@panel_callbacks(F.data == "clone_hint")
 async def cb_clone_hint(query: CallbackQuery) -> None:
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         "🐙 <b>Клонировать репозиторий</b>\n\n"
         "Отправь: <code>/clone user/repo</code>\n\n"
         "Поддерживаются формы:\n"
@@ -337,14 +349,12 @@ async def cb_clone_hint(query: CallbackQuery) -> None:
         "• <code>https://github.com/user/repo</code>\n"
         "• <code>git@github.com:user/repo.git</code>\n\n"
         f"Клонируется в <code>{_PROJECTS_DEFAULT_DIR}/&lt;repo&gt;</code>",
-        parse_mode="HTML",
+        replace=True,
     )
     await query.answer()
 
 
-@router.callback_query(
-    F.data.startswith("gh:pub_new:") | F.data.startswith("gh:priv_new:")
-)
+@panel_callbacks(F.data.startswith("gh:pub_new:") | F.data.startswith("gh:priv_new:"))
 async def cb_gh_offer_create(query: CallbackQuery) -> None:
     """Создание GitHub-репо после локального /new."""
     data = query.data
@@ -362,9 +372,10 @@ async def cb_gh_offer_create(query: CallbackQuery) -> None:
         await query.answer("Проект не найден", show_alert=True)
         return
 
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"⏺ Создаю {label} репо <b>{html_escape(name)}</b> на GitHub…",
-        parse_mode="HTML",
+        replace=True,
     )
     await query.answer()
 
@@ -372,24 +383,26 @@ async def cb_gh_offer_create(query: CallbackQuery) -> None:
         html_url = await _gh_create_and_push(name, private=private, path=path)
     except Exception as e:
         logger.exception("gh offer create failed")
-        await query.message.edit_text(
+        await codex_menu.edit_panel(
+            query.message,
             f"⚠️ Локально проект есть, но на GitHub не удалось:\n"
             f"<code>{html_escape(str(e))}</code>\n\n"
             f"Можно повторить: <code>/ghnew {html_escape(name)}</code>",
-            parse_mode="HTML",
+            replace=True,
         )
         return
 
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"✅ Готово\n\n"
         f"📁 <code>{html_escape(str(path))}</code>\n"
         f"🌐 {html_escape(html_url)}",
-        parse_mode="HTML",
+        replace=True,
     )
-    await _create_session(query.message.chat.id, query.message, str(path))
+    await _create_session(query.message.chat.id, query.message, str(path), edit=True)
 
 
-@router.callback_query(F.data.startswith("gh:skip_new:"))
+@panel_callbacks(F.data.startswith("gh:skip_new:"))
 async def cb_gh_offer_skip(query: CallbackQuery) -> None:
     """Пропустить создание GitHub-репо — просто открыть сессию."""
     name = query.data[len("gh:skip_new:") :]
@@ -397,10 +410,11 @@ async def cb_gh_offer_skip(query: CallbackQuery) -> None:
     if not path.is_dir():
         await query.answer("Проект не найден", show_alert=True)
         return
-    await query.message.edit_text(
+    await codex_menu.edit_panel(
+        query.message,
         f"✅ Проект создан: <code>{html_escape(str(path))}</code>\n"
         f"<i>Без GitHub-репозитория.</i>",
-        parse_mode="HTML",
+        replace=True,
     )
     await query.answer("Пропущено")
-    await _create_session(query.message.chat.id, query.message, str(path))
+    await _create_session(query.message.chat.id, query.message, str(path), edit=True)
