@@ -27,6 +27,7 @@ SECRET_PATTERNS = (
     "*secret*",
     "*token*",
     ".codex",
+    ".codex-work",
 )
 
 
@@ -66,6 +67,7 @@ async def run_git(
     worktree: Path | None = None,
     missing_ok: bool = False,
     ssh: bool = False,
+    bundle_fetch: bool = False,
 ) -> bytes:
     env = {
         "PATH": "/usr/bin:/bin",
@@ -81,6 +83,10 @@ async def run_git(
         "GIT_NO_LAZY_FETCH": "1",
         "GIT_LITERAL_PATHSPECS": "1",
     }
+    if bundle_fetch:
+        if ssh or not args or args[0] != "fetch":
+            raise ValueError("Invalid bundle operation")
+        env["GIT_ALLOW_PROTOCOL"] = "file"
     if ssh:
         if not args or args[0] not in {"ls-remote", "push"}:
             raise ValueError("Network operation not allowed")
@@ -367,6 +373,11 @@ async def operation(
 
             return fingerprint, "Commit: " + args[0] + "\n" + "\n".join(files)
 
+        if kind == "isolate":
+            return await clone_operation(
+                path, lease, clean, args, head, fingerprint, expected
+            )
+
         if kind != "worktree" or len(args) != 2:
             raise ValueError("Укажи имя worktree и новую ветку")
 
@@ -423,6 +434,152 @@ async def operation(
                 )
 
         return fingerprint, f"Worktree: {target}\nВетка: {branch}"
+
+
+async def clone_operation(
+    path: Path,
+    lease: WorkspaceLease,
+    clean: Path,
+    args: list[str],
+    head: str,
+    fingerprint: str,
+    expected: str | None,
+) -> tuple[str, str]:
+    """Copy only committed HEAD and its history, without source configuration."""
+    from agent_coder.workspace_env import sensitive_data_path
+
+    if len(args) != 2 or not head:
+        raise ValueError("Формат: /isolate <имя> <новая-ветка>; нужен HEAD")
+    name, branch = args
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}", name) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", branch
+    ):
+        raise ValueError("Некорректное имя или ветка")
+    ref = "refs/heads/" + branch
+    await run_git(path, lease, clean, "check-ref-format", ref)
+    target = path.parent / name
+    if os.path.lexists(target):
+        raise ValueError("Каталог уже существует")
+    # No symlinks, gitlinks or known secret/data paths in initial checkout.
+    tree = await run_git(path, lease, clean, "ls-tree", "-r", "-z", head)
+    for item in tree.split(b"\0"):
+        if not item:
+            continue
+        meta, raw = item.split(b"\t", 1)
+        filename = raw.decode("utf-8")
+        if (
+            meta.split(b" ", 1)[0] not in {b"100644", b"100755"}
+            or sensitive_data_path(filename)
+            or any(ord(char) < 32 or ord(char) == 127 for char in filename)
+        ):
+            raise ValueError(
+                "HEAD содержит ссылки, submodule или потенциальные секреты/БД"
+            )
+    if expected is not None:
+        # Git bundle transfers reachable objects, not local config, hooks,
+        # reflogs, other branches, untracked data or hardlinks.
+        bundle = clean / "source.bundle"
+        await run_git(path, lease, clean, "bundle", "create", str(bundle), "HEAD")
+        # Hidden staging directory on the same filesystem as the final target.
+        # Publish only a complete clone; renameat2 never replaces an existing dir.
+        with TemporaryDirectory(prefix=".agent-clone-", dir=path.parent) as tmp:
+            stage = Path(tmp)
+            gitdir = stage / ".git"
+            await run_git(
+                path,
+                lease,
+                gitdir,
+                "init",
+                "--template=",
+                "--initial-branch=" + branch,
+                worktree=stage,
+            )
+            await run_git(
+                path,
+                lease,
+                gitdir,
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--",
+                str(bundle),
+                "HEAD",
+                worktree=stage,
+                bundle_fetch=True,
+            )
+            await run_git(
+                path, lease, gitdir, "update-ref", ref, head, "0" * 40, worktree=stage
+            )
+            await run_git(
+                path, lease, gitdir, "read-tree", "--reset", "-u", head, worktree=stage
+            )
+            layout = git_layout(stage)
+            if layout != (gitdir, gitdir):
+                raise RuntimeError("Независимый Git не подтверждён")
+            lease.checked_cwd(path)
+            rename_no_replace(stage, target)
+    return fingerprint, (
+        f"Изолированный clone: {target}\nВетка: {branch}\nHEAD: {head}\n"
+        "Только закоммиченная история HEAD, без локальных данных, .venv и origin. "
+        "Секреты в содержимом или истории автоматически не гарантированно исключены. "
+        "После создания выбери новый проект в /projects."
+    )
+
+
+def rename_no_replace(source: Path, target: Path) -> None:
+    """Linux atomic publication, fail closed when unsupported."""
+    import ctypes
+
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise RuntimeError("renameat2 unavailable")
+    if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), target)
+
+
+async def local_checkpoint(
+    path: Path, lease: WorkspaceLease, files: list[str], message: str
+) -> str:
+    """Explicitly opted-in clone only; no preexisting staged edits, no push."""
+    from agent_coder.isolated_tests import check_allowed
+    from agent_coder.workspace_env import sensitive_data_path
+
+    if not check_allowed(path, True):
+        raise ValueError("Autonomous checkpoint not enabled for this workspace")
+    if git_layout(path) != (path / ".git", path / ".git"):
+        raise ValueError("Checkpoint requires independent Git")
+    if not isinstance(message, str) or not message.strip() or len(message) > 200:
+        raise ValueError("Invalid commit message")
+    if not isinstance(files, list) or not all(isinstance(item, str) for item in files):
+        raise ValueError("Invalid files")
+    if any(sensitive_data_path(item) for item in files):
+        raise ValueError("Potentially sensitive data path")
+    stage_paths(path, files)
+    with TemporaryDirectory() as tmp:
+        clean = Path(tmp)
+        lease.checked_cwd(path)
+        if not await asyncio.to_thread(_metadata, path, clean):
+            raise ValueError("Git metadata not verified")
+        branch = (
+            (await run_git(path, lease, clean, "symbolic-ref", "HEAD")).decode().strip()
+        )
+        if not branch.startswith("refs/heads/") or branch in {
+            "refs/heads/main",
+            "refs/heads/master",
+        }:
+            raise ValueError("Checkpoint requires non-production branch")
+        changes = await run_git(
+            path, lease, clean, "diff", "--cached", "--name-only", "-z"
+        )
+        if changes:
+            raise ValueError("Index already contains staged changes; review manually")
+    token, _ = await operation(path, lease, "stage", files)
+    await operation(path, lease, "stage", files, expected=token)
+    token, _ = await operation(path, lease, "commit", [message])
+    _, result = await operation(path, lease, "commit", [message], expected=token)
+    return result
 
 
 def github_origin(value: str) -> str:

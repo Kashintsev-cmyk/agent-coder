@@ -43,6 +43,7 @@
 |---|---|---|---|
 | `/clone user/repo` | клонировать репозиторий | — | `github.py` |
 | `/ghnew <name>` | создать репозиторий на GitHub + push | — | `github.py` |
+| `/isolate <имя> <ветка>` | независимая копия проекта из HEAD | — | `commands.py` |
 
 ## 🔀 Git
 
@@ -57,6 +58,7 @@
 
 | Команда | Что делает | Лимит | Модуль |
 |---|---|---|---|
+| `/test preflight|pytest|ruff` | проверка в изолированном окружении | — | `commands.py` |
 | `/read <path> [start:end]` | файл или диапазон строк | 200 строк (max 400) | `inspect.py` |
 | `/grep <pattern> [path]` | поиск по файлам | 50 совпадений (max 200) | `inspect.py` |
 | `/diff [path]` | git diff | 200 строк | `inspect.py` |

@@ -137,6 +137,20 @@ COMMANDS: tuple[CommandSpec, ...] = (
         module="commands.py",
     ),
     CommandSpec(
+        "isolate",
+        "github",
+        "независимая копия проекта из HEAD",
+        "/isolate <имя> <ветка>",
+        module="commands.py",
+    ),
+    CommandSpec(
+        "test",
+        "inspect",
+        "проверка в изолированном окружении",
+        "/test preflight|pytest|ruff",
+        module="commands.py",
+    ),
+    CommandSpec(
         "commit",
         "git",
         "создать локальный коммит",

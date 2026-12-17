@@ -14,6 +14,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from agent_coder.codex.git_operations import operation, stage_digest
 from agent_coder.codex.profiles import homes
 from agent_coder.config import config
+from agent_coder.isolated_tests import command, run_suite
 from agent_coder.scaffold import bootstrap_project
 from agent_coder.telegram import codex_menu, control_menu
 from agent_coder.telegram import codex_runtime as rt
@@ -83,9 +84,9 @@ async def selected(message) -> Selection:
 
 
 def check_target(session, kind, args):
-    if kind == "worktree":
+    if kind in {"worktree", "isolate"}:
         if len(args) != 2:
-            raise ValueError("Формат: /worktree <имя> <ветка>")
+            raise ValueError(f"Формат: /{kind} <имя> <ветка>")
         target = session.workspace.parent / args[0]
         if not write_allowed(target.resolve()):
             raise ValueError("Новый каталог вне разрешённых проектов")
@@ -94,6 +95,29 @@ def check_target(session, kind, args):
 
 
 async def run_operation(session, lease, kind, args, *, expected=None):
+    if kind == "test":
+        if len(args) != 1 or args[0] not in {"preflight", "pytest", "ruff"}:
+            raise ValueError("Формат: /test preflight|pytest|ruff")
+        check = args[0]
+        lease.checked_cwd(session.workspace)
+        await asyncio.to_thread(command, session.workspace, check)
+        fingerprint = await asyncio.to_thread(
+            stage_digest,
+            session.workspace,
+            ["pyproject.toml", "uv.lock", "pytest.ini", "setup.cfg", "tox.ini"],
+        )
+        if expected is None:
+            return fingerprint, (
+                f"Изолированная проверка: {check}\n"
+                "Текущие файлы выбранного проекта, только чтение; "
+                "без внешней сети, HOME хоста и Git metadata. "
+                "Сначала preflight. Только для доверенной копии без секретов."
+            )
+        if expected != fingerprint:
+            raise ValueError("Конфигурация тестов изменилась. Повтори /test")
+        ok, output = await run_suite(session.workspace, lease, check)
+        return fingerprint, ("✅ " if ok else "❌ ") + output[-2800:]
+
     if kind != "bootstrap":
         return await operation(session.workspace, lease, kind, args, expected=expected)
 

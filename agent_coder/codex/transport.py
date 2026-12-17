@@ -7,7 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from agent_coder.workspace_env import network_allowed, project_uv_env
+from agent_coder.workspace_env import network_allowed, project_temp_env, project_uv_env
 from agent_coder.workspace_lock import (
     WorkspaceBusy,
     WorkspaceLease,
@@ -60,7 +60,7 @@ class Transport:
         try:
             args = []
             if self.write:
-                uv_env = project_uv_env(self.cwd)
+                uv_env = {**project_uv_env(self.cwd), **project_temp_env(self.cwd)}
                 uv_env["UV_PYTHON_DOWNLOADS"] = "never"
                 env.update(uv_env)
                 for key, value in uv_env.items():

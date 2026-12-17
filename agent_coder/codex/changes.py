@@ -96,6 +96,7 @@ async def _inspect(path: Path, lease: WorkspaceLease, clean: Path, diff: bool) -
         "*secret*",
         "*token*",
         ".codex/**",
+        ".codex-work/**",
     ]
     paths = [":(exclude,icase,glob)**/" + name for name in exclusions] if diff else []
     proc = await spawn(

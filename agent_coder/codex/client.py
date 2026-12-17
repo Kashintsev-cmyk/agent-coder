@@ -7,6 +7,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
+from agent_coder.isolated_tests import check_allowed, run_suite
 from agent_coder.workspace_lock import WorkspaceLease
 
 from .approvals import describe
@@ -41,6 +42,7 @@ class CodexClient:
         self._on_turn = on_turn_started
         self.terminal_status: str | None = None
         self._io = Transport(workspace, binary, home, write)
+        self._managed_tests = lease is not None and check_allowed(self._io.cwd, write)
         self._binding = binding
         self._model = model
         self._reader: asyncio.Task[None] | None = None
@@ -65,10 +67,12 @@ class CodexClient:
                 if not (self._io.proc):
                     raise RuntimeError("Codex process unavailable")
                 await self._on_process(self._io.proc.pid)
-            info = await self._call(
-                "initialize",
-                {"clientInfo": {"name": "agent_coder_telegram", "version": "0.1.0"}},
-            )
+            init: Message = {
+                "clientInfo": {"name": "agent_coder_telegram", "version": "0.1.0"}
+            }
+            if self._managed_tests:
+                init["capabilities"] = {"experimentalApi": True}
+            info = await self._call("initialize", init)
             self.user_agent = info["userAgent"]
             await self._io.send({"method": "initialized"})
             account = await self._call("account/read", {"refreshToken": False})
@@ -135,6 +139,63 @@ class CodexClient:
             async with asyncio.timeout(2):
                 await self._io.send(response)
 
+    async def _managed_check(self, msg: Message) -> None:
+        """Only fixed checks, same admitted lease, no caller-supplied paths or shell."""
+        response: Message = {
+            "id": msg["id"],
+            "result": {
+                "success": False,
+                "contentItems": [{"type": "inputText", "text": "Check not permitted"}],
+            },
+        }
+        try:
+            await self._ready.wait()
+            params = msg["params"]
+            args = params.get("arguments") if isinstance(params, dict) else None
+            if (
+                self._managed_tests
+                and self._io.write
+                and check_allowed(self._io.cwd, True)
+                and self._lease is not None
+                and not self._closing
+                and not self._finished.is_set()
+                and params.get("threadId") == self.thread_id
+                and params.get("turnId") == self.turn_id
+                and isinstance(args, dict)
+            ):
+                if (
+                    params.get("tool") == "agent_coder_check"
+                    and set(args) == {"check"}
+                    and args["check"] in ("preflight", "pytest", "ruff")
+                ):
+                    ok, output = await run_suite(
+                        self._io.cwd, self._lease, args["check"]
+                    )
+                elif params.get("tool") == "agent_coder_checkpoint" and set(args) == {
+                    "files",
+                    "message",
+                }:
+                    from .git_operations import local_checkpoint
+
+                    output = await local_checkpoint(
+                        self._io.cwd, self._lease, args["files"], args["message"]
+                    )
+                    ok = True
+                else:
+                    ok, output = False, "Unknown tool or invalid arguments"
+                response["result"] = {
+                    "success": ok,
+                    "contentItems": [{"type": "inputText", "text": output}],
+                }
+        except (OSError, RuntimeError, ValueError, AttributeError, KeyError, TypeError):
+            response["result"]["contentItems"][0]["text"] = (
+                "Operation unavailable: verify clone, allowed files, index, local venv and bwrap."
+            )
+        if not self._closing and not self._finished.is_set():
+            with suppress(Exception):
+                async with asyncio.timeout(2):
+                    await self._io.send(response)
+
     async def _read(self) -> None:
         failure = CodexError("Client closed")
         try:
@@ -144,6 +205,20 @@ class CodexClient:
                     if "id" in msg:
                         key = str(msg["id"])
                         if (
+                            self._managed_tests
+                            and self._io.write
+                            and not self._closing
+                            and self.thread_id
+                            and msg["method"] == "item/tool/call"
+                            and key not in self._requested
+                            and len(self._requested) < 100
+                            and not self._decisions
+                        ):
+                            self._requested.add(key)
+                            decision = asyncio.create_task(self._managed_check(msg))
+                            self._decisions.add(decision)
+                            decision.add_done_callback(self._decisions.discard)
+                        elif (
                             self._approve
                             and self._io.write
                             and not self._closing
@@ -232,6 +307,49 @@ class CodexClient:
         params = dict(
             options, sandbox="workspace-write" if self._io.write else "read-only"
         )
+        if self._managed_tests and resume is None:
+            params["dynamicTools"] = [
+                {
+                    "name": "agent_coder_check",
+                    "description": (
+                        "Run an offline isolated check in the selected clone "
+                        "using bwrap. No arbitrary commands or network. "
+                        "Select preflight, pytest or ruff."
+                    ),
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "check": {
+                                "type": "string",
+                                "enum": ["preflight", "pytest", "ruff"],
+                            }
+                        },
+                        "required": ["check"],
+                        "additionalProperties": False,
+                    },
+                },
+                {
+                    "name": "agent_coder_checkpoint",
+                    "description": (
+                        "Create a local commit in the opted-in independent clone. "
+                        "Index must be initially empty; list explicit files and message. "
+                        "Never pushes or merges."
+                    ),
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "files": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "maxItems": 50,
+                            },
+                            "message": {"type": "string", "maxLength": 200},
+                        },
+                        "required": ["files", "message"],
+                        "additionalProperties": False,
+                    },
+                },
+            ]
         if self._model:
             params["model"] = self._model
         if resume is not None:
