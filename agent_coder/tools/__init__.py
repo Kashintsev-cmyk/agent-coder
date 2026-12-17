@@ -1,5 +1,9 @@
 """Регистрация всех инструментов."""
 
+from agent_coder.tools.autonomous import (
+    agent_coder_check_tool,
+    agent_coder_checkpoint_tool,
+)
 from agent_coder.tools.check_project_standard import check_project_standard_tool
 from agent_coder.tools.edit_file import edit_file_tool
 from agent_coder.tools.git import (
@@ -36,6 +40,8 @@ def build_registry(*, include_web_search: bool = True) -> ToolRegistry:
     registry.register(search_history_tool)
     registry.register(check_project_standard_tool)
     registry.register(run_checks_tool)
+    registry.register(agent_coder_check_tool)
+    registry.register(agent_coder_checkpoint_tool)
     # Интернет (в отличие от search — тот ищет по локальному проекту).
     # В web UI инструмент включается только по явному выбору пользователя.
     if include_web_search:

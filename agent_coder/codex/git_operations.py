@@ -111,6 +111,7 @@ async def run_git(
 
     proc = await spawn(
         "/usr/bin/git",
+        "--no-optional-locks",
         "--no-pager",
         "-c",
         "core.hooksPath=/dev/null",
@@ -455,6 +456,8 @@ async def clone_operation(
         r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", branch
     ):
         raise ValueError("Некорректное имя или ветка")
+    if branch in {"main", "master"}:
+        raise ValueError("Для независимой копии нужна ветка разработки")
     ref = "refs/heads/" + branch
     await run_git(path, lease, clean, "check-ref-format", ref)
     target = path.parent / name
@@ -523,7 +526,8 @@ async def clone_operation(
         f"Изолированный clone: {target}\nВетка: {branch}\nHEAD: {head}\n"
         "Только закоммиченная история HEAD, без локальных данных, .venv и origin. "
         "Секреты в содержимом или истории автоматически не гарантированно исключены. "
-        "После создания выбери новый проект в /projects."
+        "Подтверждение создаёт и выбирает новую сессию, разрешает ей "
+        "офлайн-проверки и локальные checkpoints. Сеть, push и merge не разрешаются."
     )
 
 

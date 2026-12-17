@@ -38,11 +38,22 @@ BWRAP = Path("/usr/bin/bwrap")
 
 
 def check_allowed(workspace: Path, write: bool) -> bool:
-    """Opt in to the autonomous Codex tool only for exact canonical paths."""
+    """Both executors: exact operator paths or owner-confirmed clone identity."""
+    if not write:
+        return False
+    try:
+        if not workspace.is_dir() or workspace.resolve(strict=True) != workspace:
+            return False
+    except (OSError, RuntimeError):
+        return False
     allowed = os.getenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", "")
-    return write and str(workspace) in {
+    if str(workspace) in {
         item.strip() for item in allowed.split(os.pathsep) if item.strip()
-    }
+    }:
+        return True
+    from agent_coder.autonomy_grants import granted
+
+    return granted(workspace)
 
 
 def check_project_files(workspace: Path) -> None:
@@ -111,6 +122,14 @@ def command(workspace: Path, check: str) -> list[str]:
         ]
     elif check == "ruff":
         args = ["-B", "-m", "ruff", "check", "--no-cache", "."]
+    elif check in {"mypy-v2", "mypy-legacy"}:
+        args = ["-B", "-m", "mypy", "--cache-dir=/tmp/mypy"]
+        if check == "mypy-legacy":
+            args.append(".")
+    elif check == "bandit-v2":
+        args = ["-B", "-m", "bandit", "-q", "-r", "src"]
+    elif check == "bandit-legacy":
+        args = ["-B", "-m", "bandit", "-r", ".", "-c", "bandit.yaml"]
     else:
         raise ValueError("Неизвестная проверка")
     scratch = "/tmp"  # nosec B108 - new private tmpfs inside bwrap only
@@ -271,10 +290,19 @@ async def _run(
 async def run_suite(
     workspace: Path, lease: WorkspaceLease, check: str
 ) -> tuple[bool, str]:
-    if check not in {"preflight", "pytest", "ruff"}:
-        raise ValueError("Разрешены preflight, pytest и ruff")
+    timeouts = {
+        "preflight": 15,
+        "pytest": 600,
+        "ruff": 60,
+        "mypy-v2": 180,
+        "mypy-legacy": 180,
+        "bandit-v2": 180,
+        "bandit-legacy": 180,
+    }
+    if check not in timeouts:
+        raise ValueError("Неизвестная проверка")
     if check != "preflight":
         ok, output = await _run(workspace, lease, "preflight", 15)
         if not ok:
             return False, "Sandbox preflight не прошёл. Тесты не запущены.\n" + output
-    return await _run(workspace, lease, check, 600 if check == "pytest" else 30)
+    return await _run(workspace, lease, check, timeouts[check])

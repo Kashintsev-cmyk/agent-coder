@@ -35,7 +35,9 @@ _WORKSPACE_SNAPSHOT_EXCLUDED = frozenset(
 )
 
 # Инструменты, меняющие только git-индекс/историю.
-_INDEX_ONLY_TOOLS = frozenset({"git_add", "git_unstage", "git_commit"})
+_INDEX_ONLY_TOOLS = frozenset(
+    {"git_add", "git_unstage", "git_commit", "agent_coder_checkpoint"}
+)
 
 
 def _workspace_snapshot(workspace: str | Path) -> dict[str, tuple[Any, ...]] | None:

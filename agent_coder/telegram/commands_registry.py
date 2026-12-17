@@ -137,6 +137,20 @@ COMMANDS: tuple[CommandSpec, ...] = (
         module="commands.py",
     ),
     CommandSpec(
+        "integrate",
+        "github",
+        "перенести коммиты в новую review-ветку",
+        "/integrate <копия> <имя-review>",
+        module="commands.py",
+    ),
+    CommandSpec(
+        "autonomy",
+        "settings",
+        "показать или отозвать разрешение",
+        "/autonomy [off]",
+        module="commands.py",
+    ),
+    CommandSpec(
         "isolate",
         "github",
         "независимая копия проекта из HEAD",

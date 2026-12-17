@@ -3,15 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from agent_coder import workspace_lock
+from agent_coder.codex.changes import _metadata
+from agent_coder.codex.git_operations import run_git, secret_path
+from agent_coder.isolated_tests import check_allowed
+from agent_coder.log_safety import mask_secrets
 from agent_coder.tools.registry import (
     Tool,
     ToolContext,
     ToolExecutionResult,
     ToolStatus,
 )
+from agent_coder.workspace_env import sensitive_data_path
 
 
 def _error(output: str) -> ToolExecutionResult:
@@ -28,7 +36,126 @@ MAX_DIFF_LINES = 200
 GIT_TIMEOUT = 30
 
 
+def _safe_paths(raw: bytes) -> None:
+    names = [item for item in raw.decode("utf-8").split("\0") if item]
+    if any(secret_path(name) or sensitive_data_path(name) for name in names):
+        raise ValueError("Diff содержит потенциально секретные пути")
+
+
+async def _isolated_read(
+    ctx: ToolContext, args: tuple[str, ...]
+) -> tuple[int, str, str]:
+    """Legacy read tools on autonomous clones use the same clean Git metadata."""
+    from agent_coder.tools.autonomous import admitted
+
+    try:
+        path, lease = admitted(ctx)
+        if not args or args[0] not in {"status", "diff", "log", "show"}:
+            raise ValueError("Используй checkpoint или подтверждённую команду Telegram")
+        with TemporaryDirectory() as tmp:
+            clean = Path(tmp)
+            if not await asyncio.to_thread(_metadata, path, clean):
+                raise ValueError("Git metadata not verified")
+            command = args[0]
+            tail = list(args[1:])
+            if command == "diff":
+                if "--" in tail:
+                    sep = tail.index("--")
+                    flags, paths = tail[:sep], tail[sep + 1 :]
+                else:
+                    flags, paths = tail, []
+                if any(flag not in {"--staged", "--stat"} for flag in flags):
+                    raise ValueError("Недопустимый diff")
+                if any(
+                    Path(name).is_absolute()
+                    or ".." in Path(name).parts
+                    or secret_path(name)
+                    or sensitive_data_path(name)
+                    for name in paths
+                ):
+                    raise ValueError("Недопустимый путь diff")
+                selected = [flag for flag in flags if flag == "--staged"]
+                safe = ["--no-ext-diff", "--no-textconv", "--no-renames"]
+                names = await run_git(
+                    path,
+                    lease,
+                    clean,
+                    "diff",
+                    *selected,
+                    *safe,
+                    "--name-only",
+                    "-z",
+                    "--",
+                    *paths,
+                )
+                _safe_paths(names)
+                tail = [*flags, *safe, "--", *paths]
+            elif command == "show":
+                # All callers provide fixed --no-color --stat --patch flags.
+                if tail[:3] != ["--no-color", "--stat", "--patch"] or len(tail) < 4:
+                    raise ValueError("Недопустимый show")
+                rev = tail[3]
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_./-]*(?:~[0-9]+)?", rev):
+                    raise ValueError("Недопустимая ревизия")
+                commit = (
+                    (
+                        await run_git(
+                            path,
+                            lease,
+                            clean,
+                            "rev-parse",
+                            "--verify",
+                            "--end-of-options",
+                            rev + "^{commit}",
+                        )
+                    )
+                    .decode()
+                    .strip()
+                )
+                if not re.fullmatch(r"[0-9a-f]{40}", commit):
+                    raise ValueError("Некорректный commit")
+                remaining = tail[4:]
+                if remaining and (len(remaining) != 2 or remaining[0] != "--"):
+                    raise ValueError("Недопустимый путь")
+                paths = remaining[1:]
+                if any(
+                    Path(name).is_absolute()
+                    or ".." in Path(name).parts
+                    or secret_path(name)
+                    or sensitive_data_path(name)
+                    for name in paths
+                ):
+                    raise ValueError("Недопустимый путь show")
+                safe = ["--no-ext-diff", "--no-textconv", "--no-renames"]
+                names = await run_git(
+                    path,
+                    lease,
+                    clean,
+                    "show",
+                    "-m",
+                    "--format=",
+                    "--name-only",
+                    "-z",
+                    *safe,
+                    commit,
+                    "--",
+                    *paths,
+                )
+                _safe_paths(names)
+                tail = [*tail[:3], *safe, commit, "--", *paths]
+            output = await run_git(path, lease, clean, command, *tail)
+        return 0, mask_secrets(output.decode("utf-8", errors="replace")), ""
+    except (OSError, RuntimeError, ValueError):
+        return (
+            -1,
+            "",
+            "Изолированная Git-операция недоступна или содержит чувствительные пути",
+        )
+
+
 async def _run_git(ctx: ToolContext, *args: str, timeout: int = GIT_TIMEOUT):
+    if check_allowed(Path(ctx.workspace).resolve(), True):
+        return await _isolated_read(ctx, args)
     proc = await workspace_lock.spawn(
         "git",
         *args,
@@ -250,6 +377,8 @@ git_log_tool = Tool(
 
 
 async def _commit_result(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResult:
+    if check_allowed(Path(ctx.workspace).resolve(), True):
+        return _error("Используй agent_coder_checkpoint; индекс должен быть пуст.")
     message = (args.get("message") or "").strip()
     if not message:
         return _error("Ошибка: пустое сообщение коммита")
@@ -348,6 +477,8 @@ async def _staged_names(ctx: ToolContext, paths: list[str]) -> list[str]:
 
 
 async def _add_result(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResult:
+    if check_allowed(Path(ctx.workspace).resolve(), True):
+        return _error("Используй agent_coder_checkpoint с явным списком файлов.")
     checked = _validate_paths(args.get("paths"))
     if isinstance(checked, str):
         return _error(checked)
@@ -391,6 +522,10 @@ git_add_tool = Tool(
 async def _unstage_result(
     args: dict[str, Any], ctx: ToolContext
 ) -> ToolExecutionResult:
+    if check_allowed(Path(ctx.workspace).resolve(), True):
+        return _error(
+            "Для исправления индекса используй SSH или подтверждённый ручной workflow."
+        )
     checked = _validate_paths(args.get("paths"))
     if isinstance(checked, str):
         return _error(checked)
@@ -470,6 +605,8 @@ git_show_tool = Tool(
 
 
 async def _push_result(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResult:
+    if check_allowed(Path(ctx.workspace).resolve(), True):
+        return _error("Push — только подтверждённая команда /push.")
     code, out, err = await _run_git(ctx, "status", "--porcelain=v1")
     if code != 0:
         return _error(f"git status упал (код {code}): {err.strip()}")

@@ -6,8 +6,10 @@ import shlex
 from pathlib import Path
 from typing import Any
 
+from agent_coder.isolated_tests import check_allowed, run_suite
 from agent_coder.project_profile import is_v2, read_pyproject
 from agent_coder.shell_runner import clean_env, run_shell
+from agent_coder.tools.autonomous import admitted
 from agent_coder.tools.registry import (
     Tool,
     ToolContext,
@@ -90,10 +92,55 @@ def _is_not_configured(result: Any) -> bool:
     return any(marker in blob for marker in _SKIP_MARKERS)
 
 
+async def _isolated_result(ctx: ToolContext) -> ToolExecutionResult:
+    try:
+        workspace, lease = admitted(ctx)
+        ok, output = await run_suite(workspace, lease, "preflight")
+        parts = ["Изолированные проверки проекта (bwrap)", output]
+        if not ok:
+            return ToolExecutionResult(
+                "\n\n".join(parts), ToolStatus.ERROR, exit_code=1
+            )
+        data, _ = read_pyproject(workspace)
+        v2 = is_v2(data or {})
+        checks = [
+            ("ruff", False),
+            ("pytest", False),
+            ("mypy-v2" if v2 else "mypy-legacy", not v2),
+            ("bandit-v2" if v2 else "bandit-legacy", not v2),
+        ]
+        failed = False
+        for check, soft in checks:
+            ok, output = await run_suite(workspace, lease, check)
+            if (
+                not ok
+                and soft
+                and not output.startswith("Sandbox preflight")
+                and any(marker in output.lower() for marker in _SKIP_MARKERS)
+            ):
+                parts.append(f"{check}: пропущено — инструмент не настроен")
+                continue
+            failed |= not ok
+            parts.append(output)
+        return ToolExecutionResult(
+            "\n\n".join(parts),
+            ToolStatus.ERROR if failed else ToolStatus.SUCCESS_NO_CHANGE,
+            exit_code=1 if failed else 0,
+        )
+    except (OSError, RuntimeError, ValueError):
+        return ToolExecutionResult(
+            "Изолированные проверки недоступны; обычный shell не запускался.",
+            ToolStatus.ERROR,
+            exit_code=1,
+        )
+
+
 async def _execute_result(
     args: dict[str, Any], ctx: ToolContext
 ) -> ToolExecutionResult:
     workspace = Path(ctx.workspace).resolve()
+    if check_allowed(workspace, True):
+        return await _isolated_result(ctx)
     project_venv = workspace / ".venv"
     if not project_venv.is_dir():
         return ToolExecutionResult(

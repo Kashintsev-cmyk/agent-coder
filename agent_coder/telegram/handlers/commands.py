@@ -131,6 +131,20 @@ async def cmd_isolate(message: Message) -> None:
     await prompt_operation(message, "isolate")
 
 
+@router.message(Command("integrate"))
+async def cmd_integrate(message: Message) -> None:
+    from agent_coder.telegram.git_operations import prompt_operation
+
+    await prompt_operation(message, "integrate")
+
+
+@router.message(Command("autonomy"))
+async def cmd_autonomy(message: Message) -> None:
+    from agent_coder.telegram.git_operations import autonomy_status
+
+    await autonomy_status(message)
+
+
 @router.message(Command("test"))
 async def cmd_isolated_test(message: Message) -> None:
     from agent_coder.telegram.git_operations import prompt_operation
@@ -187,8 +201,7 @@ async def cb_dashboard(query: CallbackQuery) -> None:
             if action.startswith("gitop:"):
                 from agent_coder.telegram.git_operations import confirm_operation
 
-                await confirm_operation(message, action)
-                action = "git"
+                action = (await confirm_operation(message, action)) or "git"
             elif action.startswith(("git:", "diff:")):
                 if executor_state.get_executor(chat) != "codex":
                     raise ValueError("Codex not selected")
