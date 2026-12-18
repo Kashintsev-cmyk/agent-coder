@@ -1211,7 +1211,7 @@ class AgentLoop:
                             and tool_outcome.exit_code in (None, 0)
                         )
                     )
-                )
+                ) or _sandbox_check_passed(tc, tool_outcome)
                 if local_check and tc is calls[-1]:
                     local_check_passed = (
                         check_succeeded
@@ -1724,3 +1724,16 @@ def _build_user_content(task: str, images: list | None) -> str | list[dict[str, 
             }
         )
     return blocks
+
+
+def _sandbox_check_passed(tc: object, outcome: object) -> bool:
+    """agent_coder_check (pytest/ruff в bwrap) — такая же проверка, как run_checks."""
+    args = getattr(tc, "arguments", None)
+    return (
+        getattr(tc, "name", "") == "agent_coder_check"
+        and isinstance(args, dict)
+        and args.get("check") in ("pytest", "ruff")
+        and getattr(outcome, "status", None) == ToolStatus.SUCCESS_NO_CHANGE
+        and getattr(outcome, "exit_code", None) == 0
+        and not getattr(outcome, "changed_paths", ())
+    )
