@@ -343,6 +343,9 @@ class CodexClient:
         params = dict(
             options, sandbox="workspace-write" if self._io.write else "read-only"
         )
+        from .protocol import developer_rules
+
+        params["developerInstructions"] = developer_rules(self._managed_tests)
         if self._managed_tests and resume is None:
             params["dynamicTools"] = [
                 {

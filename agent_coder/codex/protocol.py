@@ -25,6 +25,30 @@ def sandbox_policy(write: bool, network: bool = False) -> Message:
     return {"type": "readOnly", "networkAccess": False}
 
 
+MANAGED_RULES = (
+    "agent-coder rules. Run tests only with the agent_coder_check tool: it runs "
+    "pytest, ruff or preflight in an isolated sandbox where loopback sockets work "
+    "and external network is off; do not run pytest or ruff in your shell. "
+    "Create commits only with agent_coder_checkpoint; never run git add or git "
+    "commit yourself. Never request sandbox escalation or commands outside the "
+    "sandbox. Never push or merge."
+)
+UNMANAGED_RULES = (
+    "agent-coder rules. This workspace has no agent_coder_check or "
+    "agent_coder_checkpoint tools. Your sandbox cannot write .git, open sockets "
+    "or use the network, and escalation requests are always declined, so never "
+    "request them. Make the edits and run only checks that work offline without "
+    "sockets. If the task needs socket-based tests or a commit, finish the edits "
+    "and tell the user to run /isolate and /autonomy, or /test and /commit. "
+    "Never push or merge."
+)
+
+
+def developer_rules(managed: bool) -> str:
+    """Executor rules sent on every Codex turn, including resumed threads."""
+    return MANAGED_RULES if managed else UNMANAGED_RULES
+
+
 def check_thread(
     result: Message, cwd: Path, write: bool = False, network: bool = False
 ) -> str:
