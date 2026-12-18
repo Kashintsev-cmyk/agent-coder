@@ -16,9 +16,13 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
+import subprocess  # nosec B404
+import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 EXCLUDED_ENV = "AGENT_CODER_PIPELINE_EXCLUDED"
 EXCLUDED_DEFAULT = "futures_3.0"
@@ -117,27 +121,154 @@ async def prepare(source: Path, task: str, *, now: datetime | None = None) -> Pr
 
 
 async def setup(prepared: Prepared) -> str:
-    """Фаза подготовки (с сетью): зависимости и smoke-тест в копии."""
-    from agent_coder.scaffold import bootstrap_project
+    """Фаза подготовки (с сетью): окружение проекта в .venv копии.
 
-    clone = prepared.clone
-    if not (clone / "pyproject.toml").is_file():
-        return "Подготовка пропущена: в проекте нет pyproject.toml"
-    await asyncio.to_thread(bootstrap_project, clone, workspace=clone.parent)
-    return "Окружение готово"
+    Тип проекта определяется на каждой задаче: проекты v2 идут через штатный
+    bootstrap со smoke-тестом, остальные (старые и проекты в разработке) —
+    через общий путь, как «setup script» у облачных агентов. При ошибке
+    разрешение копии снимается.
+    """
+    try:
+        return await asyncio.to_thread(_setup_sync, prepared.clone)
+    except Exception as exc:
+        from agent_coder.autonomy_grants import revoke
+
+        revoke(prepared.clone)
+        raise ValueError(f"Не удалось подготовить окружение: {exc}") from exc
+
+
+def _pyproject(clone: Path) -> dict[str, Any]:
+    path = clone / "pyproject.toml"
+    if not path.is_file() or path.is_symlink():
+        return {}
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def _is_v2(data: dict[str, Any]) -> bool:
+    from agent_coder.scaffold import is_v2
+
+    return bool(data) and bool(is_v2(data))
+
+
+def _setup_sync(clone: Path) -> str:
+    data = _pyproject(clone)
+    if _is_v2(data):
+        from agent_coder.scaffold import bootstrap_project
+
+        bootstrap_project(clone, workspace=clone.parent)
+        return "Окружение готово (стандарт v2, smoke-тест пройден)"
+    return _generic_setup(clone, data)
+
+
+def _generic_setup(clone: Path, data: dict[str, Any], timeout: int = 600) -> str:
+    """.venv на системном Python + зависимости проекта + pytest и ruff."""
+    uv = shutil.which("uv")
+    if uv is None:
+        raise RuntimeError("uv не найден")
+    for name in (".venv", "requirements.txt", "requirements-dev.txt", "pyproject.toml"):
+        if (clone / name).is_symlink():
+            raise ValueError(f"{name} — ссылка; подготовка остановлена")
+    cache = Path.home() / ".cache" / "agent-coder"
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(cache / "setup-home"),
+        "UV_CACHE_DIR": str(cache / "uv"),
+        "UV_PYTHON_DOWNLOADS": "never",
+        "LANG": "C.UTF-8",
+    }
+    Path(env["HOME"]).mkdir(parents=True, exist_ok=True)
+
+    def run(args: list[str]) -> None:
+        try:
+            subprocess.run(  # nosec B603 - fixed argv, trusted owner project
+                args,
+                cwd=clone,
+                env=env,
+                check=True,
+                timeout=timeout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+        except subprocess.CalledProcessError as exc:
+            tail = (exc.stdout or b"").decode(errors="replace")[-800:]
+            raise RuntimeError(
+                f"{args[1]} {args[2]}: exit {exc.returncode}\n{tail}"
+            ) from exc
+
+    python = clone / ".venv" / "bin" / "python"
+    if not python.exists():
+        run([uv, "venv", "--python", "/usr/bin/python3", str(clone / ".venv")])
+    sources: list[str] = []
+    for name in ("requirements.txt", "requirements-dev.txt"):
+        if (clone / name).is_file():
+            sources += ["-r", name]
+    project = data.get("project", {})
+    packages = [str(item) for item in project.get("dependencies", []) or []]
+    dev = data.get("dependency-groups", {}).get("dev", []) or []
+    packages += [item for item in dev if isinstance(item, str)]
+    run(
+        [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            str(python),
+            *sources,
+            *packages,
+            "pytest",
+            "ruff",
+        ]
+    )
+    return "Окружение готово (общая подготовка: .venv, зависимости, pytest, ruff)"
+
+
+def has_tests(clone: Path) -> bool:
+    skip = {".venv", ".git", "node_modules", ".cache"}
+    for path in clone.rglob("*.py"):
+        if skip.intersection(path.relative_to(clone).parts):
+            continue
+        if path.name.startswith("test_") or path.name.endswith("_test.py"):
+            return True
+    return False
+
+
+def uses_ruff(clone: Path) -> bool:
+    data = _pyproject(clone)
+    return (
+        _is_v2(data)
+        or "ruff" in data.get("tool", {})
+        or (clone / "ruff.toml").is_file()
+        or (clone / ".ruff.toml").is_file()
+    )
+
+
+def planned_checks(clone: Path) -> list[str]:
+    """Только то, что в проекте реально есть: тесты и настроенный ruff."""
+    checks = []
+    if has_tests(clone):
+        checks.append("pytest")
+    if uses_ruff(clone):
+        checks.append("ruff")
+    return checks
 
 
 async def verify(prepared: Prepared) -> tuple[bool, str]:
-    """Офлайн-проверки в bwrap: pytest, затем ruff. Сеть и .git недоступны."""
+    """Офлайн-проверки в bwrap. Сеть и .git недоступны."""
     from agent_coder.isolated_tests import check_allowed, run_suite
     from agent_coder.workspace_lock import acquire
 
     if not check_allowed(prepared.clone, True):
         raise ValueError("Для копии нет разрешения на автономные проверки")
+    checks = planned_checks(prepared.clone)
+    if not checks:
+        return True, (
+            "⚠️ В проекте нет тестов и настроенного ruff: "
+            "автоматически результат не проверен."
+        )
     reports: list[str] = []
     lease = await acquire(prepared.clone)
     try:
-        for check in ("pytest", "ruff"):
+        for check in checks:
             ok, output = await run_suite(prepared.clone, lease, check)
             reports.append(f"{check}: {'ok' if ok else 'FAIL'}\n{output[-1500:]}")
             if not ok:

@@ -61,3 +61,57 @@ def test_pipeline_never_pushes_or_merges() -> None:
     code = source.split('"""', 2)[2]
     for forbidden in ("push_operation", '"push"', "merge --", "gh pr merge"):
         assert forbidden not in code
+
+
+def _project(
+    tmp_path: Path, pyproject: str = "", files: dict[str, str] | None = None
+) -> Path:
+    root = tmp_path / "proj"
+    root.mkdir()
+    if pyproject:
+        (root / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    for name, text in (files or {}).items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def test_checks_only_what_project_has(tmp_path: Path) -> None:
+    bare = _project(tmp_path, files={"bot.py": "print(1)\n"})
+    assert tp.planned_checks(bare) == []
+
+
+def test_tests_without_ruff_config_skip_ruff(tmp_path: Path) -> None:
+    root = _project(tmp_path, "[project]\nname='x'\n", {"tests/test_a.py": ""})
+    assert tp.planned_checks(root) == ["pytest"]
+
+
+def test_ruff_when_configured(tmp_path: Path) -> None:
+    root = _project(
+        tmp_path, "[tool.ruff]\nline-length = 88\n", {"tests/test_a.py": ""}
+    )
+    assert tp.planned_checks(root) == ["pytest", "ruff"]
+
+
+def test_tests_inside_venv_are_ignored(tmp_path: Path) -> None:
+    root = _project(tmp_path, files={".venv/lib/test_x.py": ""})
+    assert tp.planned_checks(root) == []
+
+
+def test_setup_failure_revokes_grant(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    revoked: list[Path] = []
+    monkeypatch.setattr("agent_coder.autonomy_grants.revoke", revoked.append)
+
+    def boom(clone: Path) -> str:
+        raise RuntimeError("uv failed")
+
+    monkeypatch.setattr(tp, "_setup_sync", boom)
+    prepared = tp.Prepared(
+        source=tmp_path, clone=tmp_path / "c", branch="agent/x", slug="x"
+    )
+    with pytest.raises(ValueError, match="Не удалось подготовить окружение"):
+        asyncio.run(tp.setup(prepared))
+    assert revoked == [tmp_path / "c"]
