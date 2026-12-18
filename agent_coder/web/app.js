@@ -80,7 +80,7 @@ function appendAssistantChunk(text) {
     stream().lastElementChild === currentAssistantBubble
   ) {
     const body = currentAssistantBubble.querySelector(".message-body");
-    if (body) body.textContent += text;
+    if (body) setMessageBody(body, "assistant", (rawText.get(body) ?? body.textContent) + text);
   } else {
     currentAssistantBubble = makeAssistantBubble(text);
     appendToStream(currentAssistantBubble);
@@ -93,14 +93,14 @@ function makeAssistantBubble(text) {
   const box = document.createElement("article");
   box.className = "message assistant";
   const label = document.createElement("span"); label.className = "role"; label.textContent = "agent-coder";
-  const body = document.createElement("div"); body.className = "message-body"; body.textContent = text;
+  const body = document.createElement("div"); body.className = "message-body"; setMessageBody(body, "assistant", text);
   const actions = document.createElement("div"); actions.className = "message-actions";
   const copy = document.createElement("button");
   copy.className = "message-copy"; copy.type = "button"; copy.textContent = "⧉";
   copy.title = "Копировать"; copy.setAttribute("aria-label", "Копировать сообщение");
   copy.onclick = async () => {
     try {
-      await navigator.clipboard.writeText(body.textContent);
+      await navigator.clipboard.writeText(rawText.get(body) ?? body.textContent);
       copy.textContent = "✓";
       setTimeout(() => { copy.textContent = "⧉"; }, 1500);
     } catch { copy.textContent = "✗"; }
@@ -120,6 +120,158 @@ async function api(path, options = {}) {
   return data;
 }
 
+// --- Markdown для ответов (порт из chat_bot, только DOM, без innerHTML) ---
+const rawText = new WeakMap();
+const INLINE_MARKDOWN =
+  /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|\*\*(?!\s)(.+?)(?<!\s)\*\*|(?<![*\w])\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?![*\w])/g;
+const MD_HEADING = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
+const MD_BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
+const MD_ORDERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
+const MD_QUOTE = /^\s{0,3}>\s?(.*)$/;
+const MD_TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+function appendInlineMarkdown(container, text) {
+  let lastIndex = 0;
+  for (const match of text.matchAll(INLINE_MARKDOWN)) {
+    if (match.index > lastIndex) container.append(document.createTextNode(text.slice(lastIndex, match.index)));
+    if (match[1] !== undefined) {
+      const code = document.createElement("code"); code.textContent = match[1]; container.append(code);
+    } else if (match[2] !== undefined) {
+      const link = document.createElement("a");
+      link.href = match[3]; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = match[2];
+      container.append(link);
+    } else if (match[4] !== undefined) {
+      const strong = document.createElement("strong"); appendInlineMarkdown(strong, match[4]); container.append(strong);
+    } else if (match[5] !== undefined) {
+      const em = document.createElement("em"); appendInlineMarkdown(em, match[5]); container.append(em);
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) container.append(document.createTextNode(text.slice(lastIndex)));
+}
+
+function splitTableRow(line) {
+  let row = line.trim();
+  if (row.startsWith("|")) row = row.slice(1);
+  if (row.endsWith("|")) row = row.slice(0, -1);
+  return row.split("|").map((cell) => cell.trim());
+}
+
+function tableAlignment(cell) {
+  const starts = cell.startsWith(":"), ends = cell.endsWith(":");
+  if (starts && ends) return "center";
+  if (ends) return "right";
+  return starts ? "left" : "";
+}
+
+function renderMarkdownTable(container, header, alignments, rows) {
+  const wrap = document.createElement("div"); wrap.className = "md-table-wrap";
+  const table = document.createElement("table"); table.className = "md-table";
+  const headRow = table.createTHead().insertRow();
+  header.forEach((text, index) => {
+    const th = document.createElement("th"); th.scope = "col";
+    if (alignments[index]) th.style.textAlign = alignments[index];
+    appendInlineMarkdown(th, text); headRow.append(th);
+  });
+  const body = table.createTBody();
+  for (const cells of rows) {
+    const tr = body.insertRow();
+    header.forEach((_, index) => {
+      const td = tr.insertCell();
+      if (alignments[index]) td.style.textAlign = alignments[index];
+      appendInlineMarkdown(td, cells[index] ?? "");
+    });
+  }
+  wrap.append(table); container.append(wrap);
+}
+
+function renderMarkdownText(container, text) {
+  const lines = text.split("\n");
+  let paragraph = null, list = null, quote = null;
+  const closeBlocks = () => { paragraph = null; list = null; quote = null; };
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const nextLine = lines[index + 1];
+    if (line.includes("|") && nextLine !== undefined && nextLine.includes("|") && MD_TABLE_SEPARATOR.test(nextLine)) {
+      closeBlocks();
+      const header = splitTableRow(line);
+      const alignments = splitTableRow(nextLine).map(tableAlignment);
+      const rows = [];
+      index += 2;
+      while (index < lines.length && lines[index].trim() !== "" && lines[index].includes("|")) {
+        rows.push(splitTableRow(lines[index])); index += 1;
+      }
+      index -= 1;
+      renderMarkdownTable(container, header, alignments, rows);
+      continue;
+    }
+    const heading = line.match(MD_HEADING);
+    const bullet = line.match(MD_BULLET);
+    const ordered = line.match(MD_ORDERED);
+    const quoteLine = line.match(MD_QUOTE);
+    if (heading) {
+      closeBlocks();
+      const title = document.createElement("div"); title.className = "md-heading";
+      appendInlineMarkdown(title, heading[1]); container.append(title);
+    } else if (bullet || ordered) {
+      paragraph = null; quote = null;
+      const tag = bullet ? "UL" : "OL";
+      if (!list || list.tagName !== tag) {
+        list = document.createElement(tag.toLowerCase()); list.className = "md-list";
+        if (ordered) list.start = Number(ordered[1]);
+        container.append(list);
+      }
+      const item = document.createElement("li");
+      appendInlineMarkdown(item, bullet ? bullet[1] : ordered[2]); list.append(item);
+    } else if (quoteLine) {
+      paragraph = null; list = null;
+      if (!quote) { quote = document.createElement("blockquote"); quote.className = "md-quote"; container.append(quote); }
+      else quote.append(document.createElement("br"));
+      appendInlineMarkdown(quote, quoteLine[1]);
+    } else if (line.trim() === "") {
+      closeBlocks();
+    } else {
+      list = null; quote = null;
+      if (!paragraph) { paragraph = document.createElement("p"); paragraph.className = "md-p"; container.append(paragraph); }
+      else paragraph.append(document.createElement("br"));
+      appendInlineMarkdown(paragraph, line);
+    }
+  }
+}
+
+async function copyWithFeedback(button, text, idle, done = "✓", fail = "✗") {
+  try { await navigator.clipboard.writeText(text); button.textContent = done; }
+  catch { button.textContent = fail; }
+  setTimeout(() => { button.textContent = idle; }, 1500);
+}
+
+function renderAssistantText(container, text) {
+  const codeFence = /```([^\n`]*)\r?\n([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = codeFence.exec(text)) !== null) {
+    if (match.index > lastIndex) renderMarkdownText(container, text.slice(lastIndex, match.index));
+    const panel = document.createElement("section"); panel.className = "code-panel";
+    const toolbar = document.createElement("div"); toolbar.className = "code-toolbar";
+    const language = document.createElement("span"); language.textContent = match[1].trim() || "код";
+    const codeText = match[2];
+    const copy = document.createElement("button");
+    copy.type = "button"; copy.className = "copy-code"; copy.textContent = "Копировать";
+    copy.addEventListener("click", () => copyWithFeedback(copy, codeText, "Копировать", "Скопировано", "Ошибка"));
+    const pre = document.createElement("pre");
+    const code = document.createElement("code"); code.textContent = codeText;
+    pre.append(code); toolbar.append(language, copy); panel.append(toolbar, pre); container.append(panel);
+    lastIndex = codeFence.lastIndex;
+  }
+  if (lastIndex < text.length) renderMarkdownText(container, text.slice(lastIndex));
+}
+
+function setMessageBody(body, role, text) {
+  rawText.set(body, text);
+  if (role === "assistant") { body.replaceChildren(); renderAssistantText(body, text); }
+  else body.textContent = text;
+}
+
 function showError(message) { $("login-error").textContent = message; }
 
 function appendToStream(el) {
@@ -136,8 +288,8 @@ function addMessage(role, text) {
   const box = document.createElement("article");
   box.className = `message ${role}`;
   const label = document.createElement("span"); label.className = "role"; label.textContent = role === "user" ? "Вы" : "agent-coder";
-  const body = document.createElement("div"); body.className = "message-body"; body.textContent = text;
-  
+  const body = document.createElement("div"); body.className = "message-body"; setMessageBody(body, role, text);
+
   const actions = document.createElement("div"); actions.className = "message-actions";
   const copy = document.createElement("button"); 
   copy.className = "message-copy"; copy.type = "button"; copy.textContent = "⧉"; copy.title = "Копировать";
