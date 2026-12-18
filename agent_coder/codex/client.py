@@ -310,6 +310,7 @@ class CodexClient:
         if self._managed_tests and resume is None:
             params["dynamicTools"] = [
                 {
+                    "type": "function",
                     "name": "agent_coder_check",
                     "description": (
                         "Run an offline isolated check in the selected clone "
@@ -329,6 +330,7 @@ class CodexClient:
                     },
                 },
                 {
+                    "type": "function",
                     "name": "agent_coder_checkpoint",
                     "description": (
                         "Create a local commit in the opted-in independent clone. "
