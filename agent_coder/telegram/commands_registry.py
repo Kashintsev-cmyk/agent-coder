@@ -151,13 +151,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
         module="commands.py",
     ),
     CommandSpec(
-        "turnkey",
-        "settings",
-        "задача под ключ: копия, работа, проверки, отчёт",
-        "/turnkey [on|off]",
-        module="turnkey.py",
-    ),
-    CommandSpec(
         "isolate",
         "github",
         "независимая копия проекта из HEAD",

@@ -15,7 +15,6 @@ import os
 from pathlib import Path
 
 from aiogram import Bot, F
-from aiogram.filters import Command
 from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -263,24 +262,6 @@ async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
         codex_runtime.jobs.add(job)
         job.add_done_callback(codex_runtime.jobs.discard)
     return True
-
-
-@router.message(Command("turnkey"))
-async def cmd_turnkey(message: Message) -> None:
-    arg = (message.text or "").partition(" ")[2].strip().lower()
-    if arg in {"on", "off"}:
-        _enabled[message.chat.id] = arg == "on"
-    elif arg:
-        await message.answer("Формат: /turnkey on или /turnkey off")
-        return
-    state = "включён" if enabled(message.chat.id) else "выключен"
-    await message.answer(
-        f"Режим «под ключ» {state}.\n"
-        "Когда включён: напиши задачу — я сделаю отдельную копию проекта, "
-        "выполню задачу, проверю тестами и пришлю отчёт с кнопками. "
-        f"Исключены: {', '.join(sorted(tp.excluded_projects())) or 'нет'}.",
-        parse_mode=None,
-    )
 
 
 @router.callback_query(F.data.startswith("tk:"))
