@@ -43,6 +43,17 @@ def enabled(chat_id: int) -> bool:
     return _enabled.get(chat_id, os.getenv(TURNKEY_ENV, "1") != "0")
 
 
+_done: dict[str, tp.Prepared] = {}  # слитые задачи: кнопки «Обновить»/«Перезапустить»
+
+
+def _buttons(items: list[tuple[str, str, str]]) -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(text=t, callback_data=f"tk:{a}:{slug}")]
+        for t, a, slug in items
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 def task_for(path: Path) -> tp.Prepared | None:
     for prepared in _tasks.values():
         if prepared.clone == path:
@@ -356,7 +367,7 @@ async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
 @router.callback_query(F.data.startswith("tk:"))
 async def cb_turnkey(query: CallbackQuery) -> None:
     _, action, slug = (query.data or "").split(":", 2)
-    prepared = _tasks.get(slug)
+    prepared = _tasks.get(slug) or _done.get(slug)
     await query.answer()
     if query.message is None:
         return
@@ -381,18 +392,47 @@ async def cb_turnkey(query: CallbackQuery) -> None:
             else:
                 await query.message.answer(
                     f"🔀 Pull request открыт: {pr}\n"
-                    "На GitHub запустится CI. Слияние — только тобой.",
+                    "На GitHub запущен CI. Когда он станет зелёным — жми «Слить».",
+                    reply_markup=_buttons([("🔀 Слить", "merge", slug)]),
                     parse_mode=None,
                 )
         elif action == "drop":
-            from agent_coder.autonomy_grants import revoke
-
-            revoke(prepared.clone)
-            _tasks.pop(slug, None)
-            tp.save_tasks(_tasks)
+            await asyncio.to_thread(discard, prepared)
+            await query.message.answer("🗑 Отклонено. Копия удалена.", parse_mode=None)
+        elif action == "merge":
+            url = await tp.merge_pull_request(prepared)
+            await asyncio.to_thread(discard, prepared)
+            _done[slug] = prepared
             await query.message.answer(
-                f"🗑 Отклонено. Разрешения копии сняты, файлы оставлены: {prepared.clone}",
+                f"✅ Слито на GitHub: {url}\nКопия удалена.",
+                reply_markup=_buttons(
+                    [("⬇️ Обновить проект на сервере", "update", slug)]
+                ),
                 parse_mode=None,
             )
+        elif action == "update":
+            head = await asyncio.to_thread(tp.update_project, prepared.source)
+            services = tp.project_services(prepared.source)
+            await query.message.answer(
+                f"⬇️ {prepared.source.name} обновлён: {head}",
+                reply_markup=_buttons(
+                    [
+                        (f"🔄 Перезапустить {n}", f"restart.{i}", slug)
+                        for i, n in enumerate(services)
+                    ]
+                )
+                if services
+                else None,
+                parse_mode=None,
+            )
+        elif action.startswith("restart."):
+            services = tp.project_services(prepared.source)
+            index = action.removeprefix("restart.")
+            if not index.isdigit() or int(index) >= len(services):
+                raise ValueError("Служба не относится к проекту")
+            name = services[int(index)]
+            await query.message.answer(f"🔄 Перезапускаю {name}…", parse_mode=None)
+            await asyncio.to_thread(tp.restart_service, name)
+            await query.message.answer(f"✅ {name} перезапущена", parse_mode=None)
     except Exception as exc:
         await query.message.answer(f"❌ {_redact(str(exc))[:800]}", parse_mode=None)

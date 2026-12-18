@@ -59,7 +59,7 @@ def test_prepare_refuses_excluded_before_git(
 def test_pipeline_never_pushes_or_merges() -> None:
     source = Path(tp.__file__).read_text(encoding="utf-8")
     code = source.split('"""', 2)[2]
-    for forbidden in ("push_operation", "merge --", "gh pr merge", '"merge"'):
+    for forbidden in ("push_operation", "--force", "--admin", "--auto"):
         assert forbidden not in code
     # Push только review-ветки задачи, никогда текущей/основной.
     assert code.count('"push"') == 2
@@ -158,3 +158,31 @@ def test_tasks_survive_restart(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     tp.save_tasks({"x": item})
     assert tp.load_tasks() == {"x": item}
     assert (tmp_path / "tasks.json").stat().st_mode & 0o077 == 0
+
+
+def test_ci_state() -> None:
+    ok = [{"status": "COMPLETED", "conclusion": "SUCCESS"}]
+    assert tp.ci_state(ok) == "success"
+    assert tp.ci_state([]) == "success"
+    assert tp.ci_state(ok + [{"status": "IN_PROGRESS"}]) == "pending"
+    assert (
+        tp.ci_state(ok + [{"status": "COMPLETED", "conclusion": "FAILURE"}])
+        == "failure"
+    )
+
+
+def test_origin_repo(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text(
+        '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:me/app.git\n'
+    )
+    assert tp.origin_repo(tmp_path) == "me/app"
+
+
+def test_project_services(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    script = tmp_path / ".local" / "bin" / "botproject"
+    script.parent.mkdir(parents=True)
+    script.write_text("x=1\nSERVICES={'app':['app-bot','bad;rm'],'other':['o']}\n")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert tp.project_services(tmp_path / "app") == ["app-bot"]
+    assert tp.project_services(tmp_path / "none") == []

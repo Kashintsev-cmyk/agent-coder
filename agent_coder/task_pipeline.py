@@ -445,3 +445,140 @@ async def open_pull_request(prepared: Prepared, url: str) -> str:
             "--head", review_branch(prepared), "--title", title, "--body", body,
         ],
     )  # fmt: skip
+
+
+# --- Финал: слияние на GitHub, обновление проекта на сервере, перезапуск -----
+
+
+def origin_repo(source: Path) -> str:
+    """owner/repo из remote.origin.url проекта (только GitHub SSH)."""
+    from agent_coder.codex.git_operations import github_origin
+
+    config = (source / ".git" / "config").read_text(encoding="utf-8")
+    section = re.search(r'\[remote "origin"\]([^\[]*)', config)
+    url = (
+        re.search(r"^\s*url\s*=\s*(\S+)\s*$", section.group(1), re.M)
+        if section
+        else None
+    )
+    if url is None:
+        raise ValueError("У проекта нет GitHub origin")
+    return repo_slug(github_origin(url.group(1)))
+
+
+def ci_state(rollup: list[dict[str, Any]]) -> str:
+    """success | pending | failure по statusCheckRollup pull request."""
+    state = "success"
+    for item in rollup:
+        status = str(item.get("status") or item.get("state") or "").upper()
+        conclusion = str(item.get("conclusion") or "").upper()
+        if status in {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "EXPECTED"}:
+            state = "pending"
+        elif conclusion in {
+            "FAILURE",
+            "CANCELLED",
+            "TIMED_OUT",
+            "ACTION_REQUIRED",
+        } or status in {
+            "FAILURE",
+            "ERROR",
+        }:
+            return "failure"
+    return state
+
+
+async def merge_pull_request(prepared: Prepared) -> str:
+    """Слить pull request review-ветки на GitHub — только при зелёном CI."""
+    import json
+
+    repo = origin_repo(prepared.source)
+    branch = review_branch(prepared)
+    raw = await asyncio.to_thread(
+        _gh,
+        ["pr", "view", branch, "--repo", repo, "--json", "url,state,statusCheckRollup"],
+    )
+    info = json.loads(raw)
+    if info.get("state") == "MERGED":
+        return str(info.get("url", ""))
+    if info.get("state") != "OPEN":
+        raise ValueError("Pull request закрыт")
+    ci = ci_state(info.get("statusCheckRollup") or [])
+    if ci == "pending":
+        raise ValueError("CI ещё идёт — нажми «Слить» чуть позже")
+    if ci == "failure":
+        raise ValueError("CI красный — слияние остановлено")
+    await asyncio.to_thread(
+        _gh, ["pr", "merge", branch, "--repo", repo, "--merge"], 120
+    )
+    return str(info.get("url", ""))
+
+
+def update_project(source: Path) -> str:
+    """git pull --ff-only в проекте: только своя базовая ветка, чистые файлы, без хуков."""
+    base = base_branch(source)
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(Path.home()),
+        "LANG": "C.UTF-8",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+
+    def git(*args: str) -> str:
+        result = subprocess.run(  # nosec B603 - fixed argv, owner project
+            ["git", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=source,
+            env=env,
+            check=False,
+            timeout=120,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout).strip()[-500:])
+        return result.stdout.strip()
+
+    if git("status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("В проекте есть незакоммиченные изменения — обнови вручную")
+    git("pull", "--ff-only", "--no-rebase", "origin", base)
+    return git("log", "--oneline", "-1")
+
+
+def project_services(source: Path) -> list[str]:
+    """Службы проекта по карте botproject (SERVICES={'проект': [служба, ...]})."""
+    import ast
+
+    script = Path.home() / ".local" / "bin" / "botproject"
+    try:
+        text = script.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    match = re.search(r"^SERVICES=(\{.*\})\s*$", text, re.M)
+    if match is None:
+        return []
+    try:
+        mapping = ast.literal_eval(match.group(1))
+    except (ValueError, SyntaxError):
+        return []
+    names = mapping.get(source.name, []) if isinstance(mapping, dict) else []
+    return [
+        n
+        for n in names
+        if isinstance(n, str) and re.fullmatch(r"[A-Za-z0-9_.@-]{1,80}", n)
+    ]
+
+
+def restart_service(name: str) -> None:
+    """Перезапуск через systemd/polkit (без sudo); правило polkit задаёт владелец."""
+    result = subprocess.run(  # nosec B603 B607 - fixed argv
+        ["systemctl", "restart", "--no-ask-password", f"{name}.service"],
+        check=False,
+        timeout=60,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            (result.stderr or "").strip()[-300:]
+            or "Нет права на перезапуск: нужно правило polkit для botuser"
+        )

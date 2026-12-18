@@ -106,3 +106,11 @@ def test_snapshot_ignores_git_and_caches(tmp_path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("y")
     assert set(turnkey.snapshot(tmp_path)) == {"a.py"}
+
+
+def test_merge_requires_button_and_never_force() -> None:
+    code = Path(turnkey.__file__).read_text(encoding="utf-8")
+    assert '"merge"' in code and "merge_pull_request" in code
+    pipeline = Path(tp.__file__).read_text(encoding="utf-8")
+    assert "--force" not in pipeline and "--admin" not in pipeline
+    assert '"--ff-only"' in pipeline
