@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 EXCLUDED_ENV = "AGENT_CODER_PIPELINE_EXCLUDED"
-EXCLUDED_DEFAULT = "futures_3.0"
+EXCLUDED_DEFAULT = ""  # все проекты; закрыть можно переменной окружения
 MAX_FIX_ATTEMPTS = 3
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")

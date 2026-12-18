@@ -29,10 +29,10 @@ def test_clone_name_fits_isolate_rules() -> None:
     assert name.endswith("-1218234507")  # метка времени не обрезается
 
 
-def test_futures_excluded_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_projects_excluded_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(tp.EXCLUDED_ENV, raising=False)
-    assert tp.is_excluded(Path("/home/botuser/bots/futures_3.0"))
-    assert not tp.is_excluded(Path("/home/botuser/bots/agent-coder"))
+    assert tp.excluded_projects() == set()
+    assert not tp.is_excluded(Path("/home/botuser/bots/futures_3.0"))
 
 
 def test_exclusion_list_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -46,7 +46,7 @@ def test_prepare_refuses_excluded_before_git(
 ) -> None:
     project = tmp_path / "futures_3.0"
     project.mkdir()
-    monkeypatch.delenv(tp.EXCLUDED_ENV, raising=False)
+    monkeypatch.setenv(tp.EXCLUDED_ENV, "futures_3.0")
 
     async def boom(*args: object, **kwargs: object) -> None:
         raise AssertionError("Git operation must not start")

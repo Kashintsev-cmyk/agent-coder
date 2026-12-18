@@ -45,7 +45,7 @@ def test_excluded_project_runs_normally(
     project = tmp_path / "futures_3.0"
     project.mkdir()
     turnkey._enabled[1] = True
-    monkeypatch.delenv(tp.EXCLUDED_ENV, raising=False)
+    monkeypatch.setenv(tp.EXCLUDED_ENV, "futures_3.0")
     monkeypatch.setattr(turnkey.executor_state, "get_project", lambda chat: project)
     msg = _message()
     assert asyncio.run(turnkey.maybe_start(None, msg, "задача")) is False  # type: ignore[arg-type]
