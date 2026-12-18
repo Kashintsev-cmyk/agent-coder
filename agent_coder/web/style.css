@@ -559,7 +559,7 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
 .chat-search button:hover { background: var(--surface-4); }
 .topbar.search-open .conversation-title,
 .topbar.search-open #chat-search-toggle { display: none; }
-.topbar.search-open .topbar-actions { flex: 1 1 auto; max-width: var(--content-w); overflow: hidden; }
+.topbar.search-open .topbar-actions { flex: 1 1 auto; overflow: hidden; }
 .topbar.search-open .topbar-end { display: none; }
 mark.chat-search-hit { border-radius: 3px; background: rgb(255 214 10 / 28%); color: inherit; }
 mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
