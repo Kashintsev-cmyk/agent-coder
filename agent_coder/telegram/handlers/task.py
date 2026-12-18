@@ -305,6 +305,10 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_task(message: Message, bot: Bot) -> None:
+    from .turnkey import maybe_start
+
+    if await maybe_start(bot, message, message.text or ""):
+        return
     chat_id = message.chat.id
     if executor_state.get_executor(chat_id) == "codex":
         await _start_codex_task(bot, message, message.text or "")

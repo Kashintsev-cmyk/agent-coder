@@ -1,0 +1,292 @@
+"""«Задача под ключ» в Telegram: своя копия, работа агента, проверки, отчёт.
+
+Пользователь пишет задачу как обычно. Если режим включён (/turnkey on),
+бот сам делает копию проекта с веткой agent/<задача>, ставит зависимости,
+запускает выбранного исполнителя, гоняет офлайн-проверки (до трёх попыток
+исправления) и присылает отчёт с кнопками. Уточнения после отчёта идут в ту
+же копию и ту же ветку. Push, слияние и перезапуск служб здесь не делаются.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from pathlib import Path
+
+from aiogram import Bot, F
+from aiogram.filters import Command
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+
+from agent_coder import task_pipeline as tp
+from agent_coder.telegram import codex_runtime, executor_state
+
+from .shared import _get_active_session, _running, router
+
+logger = logging.getLogger(__name__)
+
+TURNKEY_ENV = "AGENT_CODER_TURNKEY"
+_enabled: dict[int, bool] = {}
+_tasks: dict[str, tp.Prepared] = {}
+
+
+def enabled(chat_id: int) -> bool:
+    return _enabled.get(chat_id, os.getenv(TURNKEY_ENV, "0") == "1")
+
+
+def task_for(path: Path) -> tp.Prepared | None:
+    for prepared in _tasks.values():
+        if prepared.clone == path:
+            return prepared
+    return None
+
+
+def _redact(text: str) -> str:
+    from agent_coder.telegram.codex_monitor import redact
+
+    return redact(text)
+
+
+def report_keyboard(prepared: tp.Prepared, ok: bool) -> InlineKeyboardMarkup:
+    row = []
+    if ok:
+        row.append(
+            InlineKeyboardButton(
+                text="📤 Опубликовать", callback_data=f"tk:publish:{prepared.slug}"
+            )
+        )
+    row.append(
+        InlineKeyboardButton(
+            text="🗑 Отклонить", callback_data=f"tk:drop:{prepared.slug}"
+        )
+    )
+    return InlineKeyboardMarkup(inline_keyboard=[row])
+
+
+def report_text(prepared: tp.Prepared, ok: bool, report: str) -> str:
+    head = (
+        "✅ Готово, проверки прошли."
+        if ok
+        else "⚠️ Не удалось довести до зелёных проверок."
+    )
+    tail = (
+        "«Опубликовать» перенесёт результат в ветку review проекта."
+        if ok
+        else "Напиши уточнение — продолжу в этой же копии."
+    )
+    return (
+        f"{head}\n📂 {prepared.clone.name}\n🌿 {prepared.branch}\n\n"
+        f"{_redact(report)[-2500:]}\n\n{tail}"
+    )
+
+
+async def has_new_commits(prepared: tp.Prepared) -> bool:
+    """Предпросмотр integrate: «Нет новых коммитов» означает, что сохранять нечего."""
+    from agent_coder.codex.integration import integrate
+    from agent_coder.workspace_lock import acquire
+
+    lease = await acquire(prepared.source)
+    try:
+        await integrate(prepared.source, lease, [prepared.clone.name, prepared.review])
+    except ValueError as exc:
+        if "Нет новых коммитов" in str(exc):
+            return False
+        raise
+    finally:
+        lease.release()
+    return True
+
+
+async def _activate(chat_id: int, executor: str, clone: Path, task: str) -> str:
+    """Новая сессия в копии; история исходной сессии не переносится."""
+    if executor == "codex":
+        manager = codex_runtime.manager()
+        if clone not in manager.workspaces or not manager.can_write(clone):
+            raise ValueError("Копия не разрешена Codex")
+        session = await manager.create_session(codex_runtime.owner(chat_id), clone)
+        executor_state.set_project(chat_id, clone)
+        executor_state.set_codex_session(chat_id, session.id)
+        return str(session.id)
+    from .project_utils import _new_agent_session
+
+    return str(_new_agent_session(chat_id, clone, title=task[:60]).id)
+
+
+async def _execute(
+    bot: Bot,
+    chat_id: int,
+    executor: str,
+    prepared: tp.Prepared,
+    prompt: str,
+    request: str,
+) -> None:
+    if executor == "codex":
+        from .task import _run_codex
+
+        sid = executor_state.get_codex_session(chat_id)
+        if not sid:
+            raise ValueError("Сессия Codex для копии не выбрана")
+        await _run_codex(
+            bot, chat_id, sid, prompt, request, expected_workspace=prepared.clone
+        )
+        return
+    from .task import _run_task
+
+    session = _get_active_session(chat_id)
+    if session is None or Path(session.workspace).resolve() != prepared.clone:
+        raise ValueError("Активная сессия не в копии задачи")
+    await _run_task(bot, chat_id, session, prompt)
+
+
+async def run(
+    bot: Bot,
+    chat_id: int,
+    task: str,
+    request: str,
+    *,
+    source: Path | None = None,
+    prepared: tp.Prepared | None = None,
+) -> None:
+    executor = executor_state.get_executor(chat_id)
+    try:
+        if prepared is None:
+            assert source is not None
+            await bot.send_message(chat_id, "🧰 Готовлю отдельную копию проекта…")
+            prepared = await tp.prepare(source, task)
+            await bot.send_message(
+                chat_id,
+                f"📂 Копия: {prepared.clone.name}\n🌿 Ветка: {prepared.branch}\n"
+                "⏳ Ставлю зависимости…",
+            )
+            await bot.send_message(chat_id, "✅ " + await tp.setup(prepared))
+            await _activate(chat_id, executor, prepared.clone, task)
+            _tasks[prepared.slug] = prepared
+
+        prompt = task
+        ok, report = False, ""
+        for attempt in range(tp.MAX_FIX_ATTEMPTS + 1):
+            await _execute(
+                bot, chat_id, executor, prepared, prompt, f"{request}-{attempt}"
+            )
+            ok, report = await tp.verify(prepared)
+            if not ok:
+                prompt = (
+                    "Офлайн-проверки не прошли. Исправь причину и сохрани изменения "
+                    "через agent_coder_checkpoint.\n\n" + report[-3000:]
+                )
+                continue
+            if not await has_new_commits(prepared):
+                ok, report = False, "Изменения не сохранены в коммит."
+                prompt = (
+                    "Сохрани сделанные изменения через agent_coder_checkpoint: "
+                    "явный список файлов и короткое сообщение."
+                )
+                continue
+            break
+        await bot.send_message(
+            chat_id,
+            report_text(prepared, ok, report),
+            reply_markup=report_keyboard(prepared, ok),
+            parse_mode=None,
+        )
+    except asyncio.CancelledError:
+        await bot.send_message(chat_id, "⏹ Задача под ключ остановлена.")
+        raise
+    except Exception as exc:
+        logger.warning("Turnkey task failed", exc_info=True)
+        await bot.send_message(
+            chat_id,
+            f"❌ Задача под ключ остановлена: {_redact(str(exc))[:800]}",
+            parse_mode=None,
+        )
+
+
+async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
+    """True, если задачу взял конвейер; False — обычный запуск."""
+    chat_id = message.chat.id
+    if not enabled(chat_id) or not task.strip():
+        return False
+    project = executor_state.get_project(chat_id)
+    if project is None:
+        return False
+    project = Path(project).resolve()
+    prepared = task_for(project)
+    if prepared is None:
+        if tp.is_excluded(project):
+            await message.answer(
+                f"ℹ️ {project.name} исключён из режима «под ключ», выполняю как обычно."
+            )
+            return False
+        if "--" in project.name:
+            return False  # копия из прошлого запуска бота: обычная работа в ней
+    running = _running.get(chat_id)
+    if running and not running.done():
+        await message.answer("⚠️ Другая задача уже выполняется. /cancel чтобы прервать.")
+        return True
+    job = asyncio.create_task(
+        run(
+            bot,
+            chat_id,
+            task,
+            str(message.message_id),
+            source=project,
+            prepared=prepared,
+        )
+    )
+    _running[chat_id] = job
+    if executor_state.get_executor(chat_id) == "codex":
+        codex_runtime.jobs.add(job)
+        job.add_done_callback(codex_runtime.jobs.discard)
+    return True
+
+
+@router.message(Command("turnkey"))
+async def cmd_turnkey(message: Message) -> None:
+    arg = (message.text or "").partition(" ")[2].strip().lower()
+    if arg in {"on", "off"}:
+        _enabled[message.chat.id] = arg == "on"
+    elif arg:
+        await message.answer("Формат: /turnkey on или /turnkey off")
+        return
+    state = "включён" if enabled(message.chat.id) else "выключен"
+    await message.answer(
+        f"Режим «под ключ» {state}.\n"
+        "Когда включён: напиши задачу — я сделаю отдельную копию проекта, "
+        "выполню задачу, проверю тестами и пришлю отчёт с кнопками. "
+        f"Исключены: {', '.join(sorted(tp.excluded_projects())) or 'нет'}.",
+        parse_mode=None,
+    )
+
+
+@router.callback_query(F.data.startswith("tk:"))
+async def cb_turnkey(query: CallbackQuery) -> None:
+    _, action, slug = (query.data or "").split(":", 2)
+    prepared = _tasks.get(slug)
+    await query.answer()
+    if query.message is None:
+        return
+    if prepared is None:
+        await query.message.answer(
+            "Задача не найдена (бот перезапускался?). Работай в копии вручную."
+        )
+        return
+    try:
+        if action == "publish":
+            result = await tp.publish_review(prepared)
+            await query.message.answer("📤 " + _redact(result)[:2500], parse_mode=None)
+        elif action == "drop":
+            from agent_coder.autonomy_grants import revoke
+
+            revoke(prepared.clone)
+            _tasks.pop(slug, None)
+            await query.message.answer(
+                f"🗑 Отклонено. Разрешения копии сняты, файлы оставлены: {prepared.clone}",
+                parse_mode=None,
+            )
+    except Exception as exc:
+        await query.message.answer(f"❌ {_redact(str(exc))[:800]}", parse_mode=None)

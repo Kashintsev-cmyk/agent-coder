@@ -1,0 +1,79 @@
+"""Режим «под ключ» в Telegram: включение, маршрутизация и кнопки отчёта."""
+
+import ast
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from agent_coder import task_pipeline as tp
+from agent_coder.telegram.handlers import turnkey
+
+PREPARED = tp.Prepared(
+    source=Path("/b/app"), clone=Path("/b/app--fix-1218000000"),
+    branch="agent/fix-1218000000", slug="fix-1218000000",
+)  # fmt: skip
+
+
+def _message(chat: int = 1) -> SimpleNamespace:
+    answers: list[str] = []
+
+    async def answer(text: str, **_: object) -> None:
+        answers.append(text)
+
+    return SimpleNamespace(
+        chat=SimpleNamespace(id=chat), message_id=7, answer=answer, answers=answers
+    )
+
+
+def test_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(turnkey.TURNKEY_ENV, raising=False)
+    turnkey._enabled.clear()
+    assert not turnkey.enabled(1)
+    msg = _message()
+    assert asyncio.run(turnkey.maybe_start(None, msg, "задача")) is False  # type: ignore[arg-type]
+
+
+def test_excluded_project_runs_normally(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project = tmp_path / "futures_3.0"
+    project.mkdir()
+    turnkey._enabled[1] = True
+    monkeypatch.delenv(tp.EXCLUDED_ENV, raising=False)
+    monkeypatch.setattr(turnkey.executor_state, "get_project", lambda chat: project)
+    msg = _message()
+    assert asyncio.run(turnkey.maybe_start(None, msg, "задача")) is False  # type: ignore[arg-type]
+    assert "исключён" in msg.answers[0]
+    turnkey._enabled.clear()
+
+
+def test_report_buttons() -> None:
+    ok = turnkey.report_keyboard(PREPARED, True).inline_keyboard[0]
+    assert [b.callback_data for b in ok] == [
+        "tk:publish:fix-1218000000",
+        "tk:drop:fix-1218000000",
+    ]
+    bad = turnkey.report_keyboard(PREPARED, False).inline_keyboard[0]
+    assert [b.callback_data for b in bad] == ["tk:drop:fix-1218000000"]
+
+
+def test_text_tasks_go_through_turnkey_first() -> None:
+    import agent_coder.telegram.handlers.task as task_mod
+
+    tree = ast.parse(Path(task_mod.__file__).read_text(encoding="utf-8"))
+    handler = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef) and n.name == "handle_task"
+    )
+    assert "maybe_start" in ast.unparse(
+        handler.body[0]
+    ) or "maybe_start" in ast.unparse(handler.body[1])
+
+
+def test_turnkey_never_pushes_or_merges() -> None:
+    code = Path(turnkey.__file__).read_text(encoding="utf-8").split('"""', 2)[2]
+    for forbidden in ("push_operation", "gh pr merge", "merge --", "systemctl"):
+        assert forbidden not in code
