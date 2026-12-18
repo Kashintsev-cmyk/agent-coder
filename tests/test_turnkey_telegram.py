@@ -88,3 +88,21 @@ def test_report_is_short_on_success() -> None:
     text = turnkey.report_text(PREPARED, True, raw)
     assert "Тесты: 8 прошли" in text
     assert "exit 0" not in text and "[100%]" not in text
+
+
+def test_questions_go_to_project_tasks_to_copy() -> None:
+    assert turnkey.is_question("посмотри незакоммиченные файлы")
+    assert turnkey.is_question("Почему падает CI?")
+    assert turnkey.is_question("какие службы запущены")
+    assert not turnkey.is_question("исправь ошибки в calc.py")
+    assert not turnkey.is_question("посмотри и исправь падающий тест")
+    assert not turnkey.is_question("добавь раздел в README")
+
+
+def test_snapshot_ignores_git_and_caches(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x")
+    for skipped in (".git/HEAD", ".venv/bin/python", "pkg/__pycache__/m.pyc"):
+        path = tmp_path / skipped
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("y")
+    assert set(turnkey.snapshot(tmp_path)) == {"a.py"}

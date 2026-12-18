@@ -161,6 +161,81 @@ async def _execute(
     await _run_task(bot, chat_id, session, prompt)
 
 
+_QUESTION_START = (
+    "посмотри",
+    "проверь",
+    "покажи",
+    "объясни",
+    "расскажи",
+    "почему",
+    "зачем",
+    "что ",
+    "как ",
+    "где ",
+    "когда ",
+    "какие",
+    "какой",
+    "какая",
+    "сколько",
+    "найди",
+    "есть ли",
+    "статус",
+    "логи",
+    "проанализируй",
+    "оцени",
+)
+_ACTION = (
+    "исправ", "добав", "сделай", "реализ", "удали", "перепиш", "обнови",
+    "создай", "почини", "поменя", "измени", "внедри", "напиши", "закоммит",
+    "рефактор", "переименуй", "подключи", "настрой", "убери", "перенеси",
+)  # fmt: skip
+
+
+def is_question(task: str) -> bool:
+    """Вопрос о проекте (Ask), а не задача на изменения (Code)."""
+    text = " ".join(task.lower().split())
+    if any(verb in text for verb in _ACTION):
+        return False
+    return text.endswith("?") or text.startswith(_QUESTION_START)
+
+
+def snapshot(clone: Path) -> dict[str, tuple[int, int]]:
+    """Отпечаток рабочего дерева копии без .git, .venv и кэшей."""
+    skip = {
+        ".git",
+        ".venv",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+    }
+    state: dict[str, tuple[int, int]] = {}
+    for path in clone.rglob("*"):
+        rel = path.relative_to(clone)
+        if skip.intersection(rel.parts) or not path.is_file() or path.is_symlink():
+            continue
+        info = path.stat()
+        state[str(rel)] = (info.st_size, info.st_mtime_ns)
+    return state
+
+
+def discard(prepared: tp.Prepared) -> None:
+    """Снять разрешение и удалить копию, созданную этой задачей."""
+    import shutil
+
+    from agent_coder.autonomy_grants import revoke
+
+    revoke(prepared.clone)
+    _tasks.pop(prepared.slug, None)
+    tp.save_tasks(_tasks)
+    if (
+        prepared.clone != prepared.source
+        and prepared.clone.parent == prepared.source.parent
+        and "--" in prepared.clone.name
+    ):
+        shutil.rmtree(prepared.clone, ignore_errors=True)
+
+
 async def run(
     bot: Bot,
     chat_id: int,
@@ -189,9 +264,21 @@ async def run(
         prompt = task + TURNKEY_HINT
         ok, report = False, ""
         for attempt in range(tp.MAX_FIX_ATTEMPTS + 1):
+            before = await asyncio.to_thread(snapshot, prepared.clone)
             await _execute(
                 bot, chat_id, executor, prepared, prompt, f"{request}-{attempt}"
             )
+            edited = await asyncio.to_thread(snapshot, prepared.clone) != before
+            committed = await has_new_commits(prepared)
+            if attempt == 0 and not edited and not committed:
+                # Ответ без изменений кода: не требуем коммит, копия не нужна.
+                await asyncio.to_thread(discard, prepared)
+                await bot.send_message(
+                    chat_id,
+                    "💬 Ответ без изменений в коде. Копия удалена.",
+                    parse_mode=None,
+                )
+                return
             ok, report = await tp.verify(prepared)
             if not ok:
                 prompt = (
@@ -202,8 +289,8 @@ async def run(
             if not await has_new_commits(prepared):
                 ok, report = False, "Изменения не сохранены в коммит."
                 prompt = (
-                    "Сохрани сделанные изменения через agent_coder_checkpoint: "
-                    "явный список файлов и короткое сообщение."
+                    "Ты изменил файлы, но не сохранил их. Сохрани через "
+                    "agent_coder_checkpoint: явный список файлов и короткое сообщение."
                 )
                 continue
             break
@@ -230,6 +317,8 @@ async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
     chat_id = message.chat.id
     if not enabled(chat_id) or not task.strip():
         return False
+    if is_question(task):
+        return False  # вопрос — в самом проекте, как раньше
     project = executor_state.get_project(chat_id)
     if project is None:
         return False
