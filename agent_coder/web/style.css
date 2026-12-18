@@ -560,6 +560,7 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
 .topbar.search-open .conversation-title,
 .topbar.search-open #chat-search-toggle { display: none; }
 .topbar.search-open .topbar-actions { flex: 1 1 auto; max-width: var(--content-w); overflow: hidden; }
+.topbar.search-open .topbar-end { display: none; }
 mark.chat-search-hit { border-radius: 3px; background: rgb(255 214 10 / 28%); color: inherit; }
 mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
 
@@ -955,7 +956,6 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   .composer { padding: 10px; }
   .composer textarea { min-height: 44px; }
   .model-select { max-width: 96px; }
-  .topbar.search-open .topbar-end { display: none; }
   .setting-pill { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
   .popover { right: -6px; }
   .settings-panel { width: 100%; }
