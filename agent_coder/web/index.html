@@ -7,6 +7,7 @@
   <meta name="description" content="Личный веб-интерфейс agent-coder">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="agent-coder">
   <meta name="mobile-web-app-capable" content="yes">
   <title>agent-coder</title>
   <link rel="manifest" href="/manifest.webmanifest">
@@ -27,65 +28,47 @@
     </section>
 
     <section id="workspace" class="workspace hidden">
-      <aside id="sessions-sidebar" class="sidebar">
+      <aside id="sessions-sidebar" class="sidebar" aria-label="Проекты и сессии">
         <div class="sidebar-top">
-          <div class="sidebar-brand-info">
-            <a class="brand" href="/" aria-label="agent-coder">
-              <img class="brand-mark" src="/icons/icon.svg" alt="">
-              <span class="brand-name">agent-coder</span>
-            </a>
-            <label class="project-picker">
-              Проект
-              <select id="project" aria-label="Выбрать проект"></select>
-            </label>
-          </div>
-          <div class="sidebar-top-actions">
-            <button id="chat-search-toggle" type="button" class="icon-btn"
-              aria-label="Поиск по чату" title="Поиск (Ctrl+F)">⌕</button>
-          </div>
+          <a class="brand" href="/" aria-label="agent-coder">
+            <img class="brand-mark" src="/icons/icon.svg" alt="">
+            <span class="brand-name">agent-coder</span>
+          </a>
         </div>
 
-        <details class="project-create">
+        <label class="field">
+          <span>Проект</span>
+          <select id="project" aria-label="Выбрать проект"></select>
+        </label>
+
+        <div class="field">
+          <span>Исполнитель новой сессии</span>
+          <div class="segmented" role="group" aria-label="Исполнитель новой сессии">
+            <button type="button" class="segment" data-executor="agent" aria-pressed="true">Agent Coder</button>
+            <button type="button" class="segment" data-executor="codex" aria-pressed="false">Codex</button>
+          </div>
+          <select id="executor-select" class="hidden" aria-hidden="true" tabindex="-1">
+            <option value="agent">Agent Coder</option>
+            <option value="codex">Codex</option>
+          </select>
+        </div>
+
+        <button id="new-session" class="new-chat-button" type="button">
+          <span class="new-chat-icon" aria-hidden="true">＋</span><span>Новая сессия</span>
+        </button>
+
+        <div id="session-list" class="session-list" role="listbox" aria-label="Сессии проекта"></div>
+
+        <div class="sidebar-footer">
+          <details class="sidebar-section">
             <summary>Создать проект</summary>
             <form id="create-project">
-              <input name="name" maxlength="40" placeholder="my-project" required>
+              <input name="name" maxlength="40" placeholder="my-project" required aria-label="Имя проекта">
               <div id="project-options"></div>
               <button type="submit">Создать без установки</button>
               <output id="project-result"></output>
             </form>
-        </details>
-        <details class="project-create">
-          <summary>Git и окружение</summary>
-          <label>Исполнитель новой сессии
-            <select id="executor-select">
-              <option value="agent">Agent Coder</option>
-              <option value="codex">Codex</option>
-            </select>
-          </label>
-          <label>Действие в текущей сессии
-            <select id="project-operation">
-              <option value="status">Git status</option>
-              <option value="diff">Git diff</option>
-              <option value="stage">Git add файлов</option>
-              <option value="commit">Локальный commit</option>
-              <option value="worktree">Создать worktree</option>
-              <option value="bootstrap">Подготовить окружение (uv)</option>
-            </select>
-          </label>
-          <button id="project-operation-run" type="button">Выполнить</button>
-          <button id="codex-access" class="quiet hidden" type="button">Режим доступа</button>
-        </details>
-        <div class="sidebar-heading">
-          <h2>Сессии</h2>
-          <button id="new-session" class="new-session-btn" type="button">
-            <span aria-hidden="true">＋</span><span>Новая сессия</span>
-          </button>
-        </div>
-
-        <div id="session-list" class="session-list" role="listbox"
-          aria-label="Список сессий"></div>
-
-        <div class="sidebar-bottom">
+          </details>
           <button id="logout" class="quiet hidden" type="button">Выйти</button>
         </div>
       </aside>
@@ -94,27 +77,62 @@
 
       <section class="chat-main">
         <header class="chat-heading">
-          <button id="sidebar-toggle" type="button" class="icon-btn"
-            aria-label="Свернуть или открыть меню" title="Меню">☰</button>
-          <div class="conversation-title">
-            <div class="eyebrow">РАБОЧАЯ СЕССИЯ</div>
-            <h1 id="current-session-title">Выберите сессию</h1>
-            <small id="current-session-scope"></small>
+          <div class="topbar">
+            <div class="topbar-actions">
+              <button id="sidebar-toggle" type="button" class="icon-btn"
+                aria-label="Открыть или скрыть меню" title="Меню">☰</button>
+              <button id="topbar-new-session" type="button" class="icon-btn"
+                aria-label="Новая сессия" title="Новая сессия">＋</button>
+              <button id="chat-search-toggle" type="button" class="icon-btn"
+                aria-label="Поиск по чату" title="Поиск (Ctrl+F)">⌕</button>
+            </div>
+            <div class="conversation-title">
+              <h1 id="current-session-title">Выберите сессию</h1>
+              <small id="current-session-scope"></small>
+            </div>
+            <div class="topbar-end">
+              <span id="status" class="status" aria-live="polite">Готов</span>
+              <div class="popover-anchor">
+                <button id="git-toggle" type="button" class="icon-btn" aria-expanded="false"
+                  aria-controls="git-panel" aria-label="Git и окружение" title="Git и окружение">⎇</button>
+                <div id="git-panel" class="popover hidden" role="dialog" aria-label="Git и окружение">
+                  <label class="field">
+                    <span>Действие в текущей сессии</span>
+                    <select id="project-operation">
+                      <option value="status">Git status</option>
+                      <option value="diff">Git diff</option>
+                      <option value="stage">Git add файлов</option>
+                      <option value="commit">Локальный commit</option>
+                      <option value="worktree">Создать worktree</option>
+                      <option value="bootstrap">Подготовить окружение (uv)</option>
+                    </select>
+                  </label>
+                  <button id="project-operation-run" class="primary-btn" type="button">Выполнить</button>
+                  <button id="codex-access" class="quiet hidden" type="button">Режим доступа</button>
+                </div>
+              </div>
+              <div class="popover-anchor">
+                <button id="session-actions" type="button" class="icon-btn" aria-expanded="false"
+                  aria-controls="session-actions-menu" aria-label="Действия с сессией" title="Действия с сессией">⋯</button>
+                <div id="session-actions-menu" class="popover menu hidden" role="menu">
+                  <button type="button" class="session-menu-action" data-action="fork" role="menuitem">Продолжить в новой сессии</button>
+                  <button type="button" class="session-menu-action" data-action="rename" role="menuitem">Переименовать</button>
+                  <button type="button" class="session-menu-action" data-action="download" role="menuitem">Скачать Markdown</button>
+                  <button type="button" class="session-menu-action danger" data-action="delete" role="menuitem">Удалить</button>
+                </div>
+              </div>
+            </div>
           </div>
-          <span id="status" class="status" aria-live="polite">Готов</span>
-        </header>
 
-        <div id="chat-search" class="chat-search hidden" role="search">
-          <input id="chat-search-input" type="search"
-            placeholder="Найти в этой сессии…" aria-label="Поиск по чату">
-          <span id="chat-search-count" class="chat-search-count" aria-live="polite"></span>
-          <button id="chat-search-prev" type="button"
-            aria-label="Предыдущее совпадение">↑</button>
-          <button id="chat-search-next" type="button"
-            aria-label="Следующее совпадение">↓</button>
-          <button id="chat-search-close" type="button"
-            aria-label="Закрыть поиск">×</button>
-        </div>
+          <div id="chat-search" class="chat-search hidden" role="search">
+            <input id="chat-search-input" type="search"
+              placeholder="Найти в этой сессии…" aria-label="Поиск по чату">
+            <span id="chat-search-count" class="chat-search-count" aria-live="polite"></span>
+            <button id="chat-search-prev" type="button" aria-label="Предыдущее совпадение">↑</button>
+            <button id="chat-search-next" type="button" aria-label="Следующее совпадение">↓</button>
+            <button id="chat-search-close" type="button" aria-label="Закрыть поиск">×</button>
+          </div>
+        </header>
 
         <div class="stream-wrapper">
           <div id="stream" class="stream" aria-live="polite">
@@ -127,37 +145,46 @@
 
         <div class="composer-wrapper">
           <form id="prompt-form" class="composer">
+            <div id="settings-panel" class="popover settings-panel hidden" role="dialog" aria-label="Параметры запуска">
+              <div class="setting-row">
+                <span>Поиск в интернете</span>
+                <button id="web-search-toggle" type="button" class="switch"
+                  aria-pressed="false" title="Умный веб-поиск">Выкл</button>
+              </div>
+              <label class="setting-row"><span>Рассуждение</span>
+                <select id="reasoning-select" aria-label="Уровень рассуждений"></select></label>
+              <label class="setting-row"><span>Подробность</span>
+                <select id="verbosity-select" aria-label="Подробность ответа"></select></label>
+              <label class="setting-row"><span>Тариф</span>
+                <select id="tier-select" aria-label="Тариф обслуживания"></select></label>
+            </div>
             <textarea id="prompt" maxlength="12000" rows="1"
-              placeholder="Напишите сообщение…" aria-label="Ваше сообщение"
+              placeholder="Опишите задачу…" aria-label="Ваше сообщение"
               required></textarea>
             <div class="composer-toolbar">
-              <label class="tool-btn" for="prompt-file">📎 MD/TXT</label>
+              <label class="round-btn" for="prompt-file" title="Прикрепить MD/TXT" aria-label="Прикрепить MD/TXT">＋</label>
               <input id="prompt-file" type="file" accept=".md,.txt,.markdown,text/plain,text/markdown" class="hidden">
-              <button id="codex-cancel" type="button" class="tool-btn hidden">■ Стоп</button>
+              <button id="settings-toggle" type="button" class="round-btn" aria-expanded="false"
+                aria-controls="settings-panel" aria-label="Параметры запуска" title="Параметры">⚙</button>
+              <div id="setting-pills" class="setting-pills"></div>
+              <span class="composer-spacer"></span>
               <select id="model-select" class="model-select" aria-label="Выбрать модель">
                 <option value="">Авто</option>
               </select>
-              <button id="web-search-toggle" type="button" class="tool-btn"
-                aria-pressed="false" title="Умный веб-поиск">🌐 Поиск</button>
-              <select id="reasoning-select" class="reasoning-select" aria-label="Уровень рассуждений"></select>
-              <select id="verbosity-select" class="reasoning-select" aria-label="Подробность ответа"></select>
-              <select id="tier-select" class="reasoning-select" aria-label="Тариф обслуживания"></select>
-              <div class="composer-spacer"></div>
-              <button id="send" type="submit" class="send-btn"
-                aria-label="Отправить">↑</button>
+              <button id="codex-cancel" type="button" class="send-btn stop hidden"
+                aria-label="Остановить" title="Остановить">■</button>
+              <button id="send" type="submit" class="send-btn" aria-label="Отправить">↑</button>
             </div>
           </form>
-          <div id="session-stats-bar" class="composer-note session-stats"
-            aria-label="Статистика сессии">
-            <span class="stats-caption">За сессию</span>
-            <span>Вход <b id="stat-in">0</b></span>
-            <span>Кэш <b id="stat-cache">0</b></span>
-            <span>Выход <b id="stat-out">0</b></span>
+          <button id="session-stats-bar" type="button" class="session-stats"
+            aria-label="Статистика сессии" aria-expanded="false" title="Подробнее">
+            <span class="stats-detail stats-caption">За сессию</span>
+            <span class="stats-detail">Вход <b id="stat-in">0</b></span>
+            <span class="stats-detail">Кэш <b id="stat-cache">0</b></span>
+            <span class="stats-detail">Выход <b id="stat-out">0</b></span>
+            <span class="context-usage">Контекст <b id="stat-ctx">0 / 0</b></span>
             <span>Стоимость <b id="stat-cost">0.00 ₽</b></span>
-            <span class="context-usage">Контекст последнего запроса
-              <b id="stat-ctx">0 / 0</b>
-            </span>
-          </div>
+          </button>
         </div>
       </section>
     </section>

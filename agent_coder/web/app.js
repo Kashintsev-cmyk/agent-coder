@@ -534,8 +534,8 @@ function updateModelSettings(modelId, session = {}) {
   ]) {
     const sel = $(id);
     sel.replaceChildren(
-      new Option(`${label}: ${fallback || "не задано"} (профиль)`, ""),
-      ...(levels || []).map((value) => new Option(`${label}: ${value}`, value)),
+      new Option(`Профиль: ${fallback || "не задано"}`, ""),
+      ...(levels || []).map((value) => new Option(value, value)),
     );
     sel.disabled = !levels?.length;
     sel.value = levels?.includes(selected) ? selected : "";
@@ -547,8 +547,9 @@ function updateWebSearchButton(enabled) {
   if (!btn) return;
   btn.setAttribute("aria-pressed", String(Boolean(enabled)));
   btn.classList.toggle("active", Boolean(enabled));
-  btn.textContent = enabled ? "🌐 Поиск ✓" : "🌐 Поиск";
+  btn.textContent = enabled ? "Вкл" : "Выкл";
   btn.title = enabled ? "Поиск в интернете включён" : "Поиск в интернете выключен";
+  renderSettingPills();
 }
 
 function toggleWebSearch() {
@@ -556,9 +557,7 @@ function toggleWebSearch() {
   const active = btn.getAttribute("aria-pressed") === "true";
   const next = !active;
   btn.setAttribute("aria-pressed", String(next));
-  btn.classList.toggle("active", next);
-  btn.textContent = next ? "🌐 Поиск ✓" : "🌐 Поиск";
-  btn.title = next ? "Умный веб-поиск включён" : "Умный веб-поиск выключен";
+  updateWebSearchButton(next);
 }
 
 async function enterApp() {
@@ -587,10 +586,22 @@ async function enterApp() {
   }
 }
 
+let lastSessions = [];
 function renderSessions(sessions) {
+  lastSessions = sessions;
   const list = $("session-list");
   list.replaceChildren();
-  for (const session of sessions) {
+  const project = $("project").value;
+  const visible = project
+    ? sessions.filter((item) => !item.workspace || item.workspace === project)
+    : sessions;
+  if (!visible.length) {
+    const empty = document.createElement("p");
+    empty.className = "session-empty";
+    empty.textContent = "В этом проекте сессий пока нет.";
+    list.append(empty);
+  }
+  for (const session of visible) {
     const row = document.createElement("div");
     row.className = `session-row${session.id === currentSessionId ? " active" : ""}`;
     row.dataset.sessionId = session.id;
@@ -791,9 +802,12 @@ async function loadSession(id) {
   $("codex-access").disabled = currentWrite ? false : !session.can_write;
   $("codex-access").textContent = currentWrite ? "Переключить на Read-only" : "Разрешить запись";
   for (const name of ["model-select", "web-search-toggle", "reasoning-select",
-    "verbosity-select", "tier-select", "session-stats-bar"]) {
+    "verbosity-select", "tier-select", "session-stats-bar", "settings-toggle",
+    "session-actions"]) {
     $(name).classList.toggle("hidden", currentExecutor === "codex");
   }
+  closePopovers();
+  syncExecutorSwitch();
   const usage = session.total_usage || {};
   $("stat-in").textContent = Number(usage.input_tokens || 0).toLocaleString();
   $("stat-cache").textContent = Number(usage.cache_read_tokens || 0).toLocaleString();
@@ -814,6 +828,7 @@ async function loadSession(id) {
   }
   if (currentExecutor === "agent") updateModelSettings(modelSelect?.value || session.model || "", session);
   updateWebSearchButton(Boolean(session.web_search));
+  renderSettingPills();
   stream().scrollTop = stream().scrollHeight;
   if (currentExecutor === "codex" && data.active_task?.id) {
     resetTaskUi();
@@ -1117,6 +1132,108 @@ $("codex-cancel").addEventListener("click", async () => {
 
 $("prompt-form").addEventListener("submit", startTask);
 $("logout").addEventListener("click", async () => { try { await api("/logout", { method: "POST", body: "{}" }); } finally { location.reload(); } });
+
+// --- Каркас chat_bot: поповеры, пилюли параметров, исполнитель ----------
+const POPOVERS = [["settings-toggle", "settings-panel"], ["git-toggle", "git-panel"],
+  ["session-actions", "session-actions-menu"]];
+function closePopovers(except = "") {
+  for (const [button, panel] of POPOVERS) {
+    if (panel === except) continue;
+    $(panel).classList.add("hidden");
+    $(button).setAttribute("aria-expanded", "false");
+  }
+}
+for (const [button, panel] of POPOVERS) {
+  $(button).addEventListener("click", (event) => {
+    event.stopPropagation();
+    const opening = $(panel).classList.contains("hidden");
+    closePopovers(panel);
+    $(panel).classList.toggle("hidden", !opening);
+    $(button).setAttribute("aria-expanded", String(opening));
+  });
+  $(panel).addEventListener("click", (event) => event.stopPropagation());
+}
+document.addEventListener("click", () => closePopovers());
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closePopovers(); });
+
+function optionLabel(select) {
+  return select.options[select.selectedIndex]?.textContent || select.value;
+}
+function makePill(text, title, onClick) {
+  const pill = document.createElement("button");
+  pill.type = "button"; pill.className = "setting-pill";
+  pill.textContent = text; pill.title = title;
+  pill.addEventListener("click", onClick);
+  return pill;
+}
+function renderSettingPills() {
+  const box = $("setting-pills");
+  if (!box) return;
+  box.replaceChildren();
+  if (currentExecutor === "codex") {
+    box.append(makePill(currentWrite ? "Codex · запись" : "Codex · чтение",
+      "Переключить режим доступа", () => $("codex-access").click()));
+    return;
+  }
+  if ($("web-search-toggle").getAttribute("aria-pressed") === "true") {
+    box.append(makePill("Поиск ×", "Выключить поиск", () => updateWebSearchButton(false)));
+  }
+  for (const [id, label] of [["reasoning-select", "Рассуждение"], ["verbosity-select", "Подробность"], ["tier-select", "Тариф"]]) {
+    const select = $(id);
+    if (select.disabled || !select.value) continue;
+    box.append(makePill(`${label}: ${optionLabel(select)} ×`,
+      "Вернуть значение профиля", () => { select.value = ""; renderSettingPills(); }));
+  }
+}
+for (const id of ["reasoning-select", "verbosity-select", "tier-select", "model-select"]) {
+  $(id).addEventListener("change", () => renderSettingPills());
+}
+
+function syncExecutorSwitch() {
+  const value = $("executor-select").value;
+  document.querySelectorAll(".segment[data-executor]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.executor === value));
+  });
+}
+document.querySelectorAll(".segment[data-executor]").forEach((button) => {
+  button.addEventListener("click", () => {
+    $("executor-select").value = button.dataset.executor;
+    syncExecutorSwitch();
+  });
+});
+
+$("project").addEventListener("change", () => renderSessions(lastSessions));
+$("topbar-new-session").addEventListener("click", () => $("new-session").click());
+
+$("session-actions-menu").addEventListener("click", async (event) => {
+  const action = event.target.closest(".session-menu-action");
+  if (!action || !currentSessionId) return;
+  closePopovers();
+  const row = document.querySelector(`.session-row[data-session-id="${CSS.escape(currentSessionId)}"]`);
+  if (!row) { addEvent("Ошибка", "Сессия не найдена в списке текущего проекта."); return; }
+  try { await handleSessionAction(action.dataset.action, currentSessionId, row); }
+  catch (error) { addEvent("Ошибка", error.message); }
+});
+
+$("session-stats-bar").addEventListener("click", () => {
+  const bar = $("session-stats-bar");
+  const expanded = bar.getAttribute("aria-expanded") !== "true";
+  bar.setAttribute("aria-expanded", String(expanded));
+  bar.classList.toggle("expanded", expanded);
+});
+
+$("prompt").addEventListener("input", () => {
+  const area = $("prompt");
+  area.style.height = "auto";
+  area.style.height = `${Math.min(area.scrollHeight, 240)}px`;
+});
+$("prompt-form").addEventListener("submit", () => { $("prompt").style.height = ""; });
+$("prompt").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    $("prompt-form").requestSubmit();
+  }
+});
 
 async function loginConfig() {
   const config = await api("/public-config");
