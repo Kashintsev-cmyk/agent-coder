@@ -365,12 +365,14 @@ function appendTaskStats() {
 // --- поиск по чату ---
 function openSearch() {
   $("chat-search").classList.remove("hidden");
+  document.querySelector(".topbar").classList.add("search-open");
   const input = $("chat-search-input");
   input.focus();
   input.select();
 }
 function closeSearch() {
   $("chat-search").classList.add("hidden");
+  document.querySelector(".topbar").classList.remove("search-open");
   clearSearchHighlights();
   searchMatches = [];
   searchIndex = -1;

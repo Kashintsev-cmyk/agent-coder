@@ -85,6 +85,14 @@
                 aria-label="Новая сессия" title="Новая сессия">＋</button>
               <button id="chat-search-toggle" type="button" class="icon-btn"
                 aria-label="Поиск по чату" title="Поиск (Ctrl+F)">⌕</button>
+              <div id="chat-search" class="chat-search hidden" role="search">
+                <input id="chat-search-input" type="search"
+                  placeholder="Найти в этой сессии…" aria-label="Поиск по чату">
+                <span id="chat-search-count" class="chat-search-count" aria-live="polite"></span>
+                <button id="chat-search-prev" type="button" aria-label="Предыдущее совпадение">↑</button>
+                <button id="chat-search-next" type="button" aria-label="Следующее совпадение">↓</button>
+                <button id="chat-search-close" type="button" aria-label="Закрыть поиск">×</button>
+              </div>
             </div>
             <div class="conversation-title">
               <h1 id="current-session-title">Выберите сессию</h1>
@@ -122,15 +130,6 @@
                 </div>
               </div>
             </div>
-          </div>
-
-          <div id="chat-search" class="chat-search hidden" role="search">
-            <input id="chat-search-input" type="search"
-              placeholder="Найти в этой сессии…" aria-label="Поиск по чату">
-            <span id="chat-search-count" class="chat-search-count" aria-live="polite"></span>
-            <button id="chat-search-prev" type="button" aria-label="Предыдущее совпадение">↑</button>
-            <button id="chat-search-next" type="button" aria-label="Следующее совпадение">↓</button>
-            <button id="chat-search-close" type="button" aria-label="Закрыть поиск">×</button>
           </div>
         </header>
 

@@ -520,23 +520,19 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
 #git-panel .primary-btn,
 #git-panel .quiet { width: 100%; text-align: center; }
 
-/* Поиск по чату */
+/* Поиск по чату: разворачивается внутри «пилюли», как в chat_bot */
 .chat-search {
   display: flex;
+  flex: 1 1 90px;
   align-items: center;
   gap: 2px;
-  width: min(100%, var(--content-w));
-  margin: 6px auto 0;
-  padding: 3px 3px 3px 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  background: var(--surface-1);
+  min-width: 0;
 }
 .chat-search input {
-  flex: 1;
+  flex: 1 1 90px;
   min-width: 0;
-  height: 30px;
-  padding: 0 4px;
+  height: var(--control-size);
+  padding: 0 5px;
   border: 0;
   outline: 0;
   background: transparent;
@@ -544,13 +540,15 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
   font-size: var(--fs-md);
 }
 .chat-search input::placeholder { color: #929292; }
-.chat-search-count { flex: 0 0 auto; min-width: 34px; color: #aaa; font-size: var(--fs-xs); text-align: center; }
+.chat-search input::-webkit-search-cancel-button { display: none; }
+.chat-search-count { flex: 0 0 auto; color: #aaa; font-size: var(--fs-2xs); white-space: nowrap; }
 .chat-search button {
   display: inline-flex;
+  flex: 0 0 var(--control-size);
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: var(--control-size);
+  height: var(--control-size);
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -559,6 +557,9 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
   font-size: var(--fs-xl);
 }
 .chat-search button:hover { background: var(--surface-4); }
+.topbar.search-open .conversation-title,
+.topbar.search-open #chat-search-toggle { display: none; }
+.topbar.search-open .topbar-actions { flex: 1 1 auto; max-width: var(--content-w); overflow: hidden; }
 mark.chat-search-hit { border-radius: 3px; background: rgb(255 214 10 / 28%); color: inherit; }
 mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
 
@@ -954,6 +955,7 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   .composer { padding: 10px; }
   .composer textarea { min-height: 44px; }
   .model-select { max-width: 96px; }
+  .topbar.search-open .topbar-end { display: none; }
   .setting-pill { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
   .popover { right: -6px; }
   .settings-panel { width: 100%; }
