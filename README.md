@@ -89,14 +89,16 @@ remote-helper'ов, с точным учётом стоимости каждой
 - `agent-coder-bot` — Telegram-бот (нужен `TELEGRAM_TOKEN`)
 - `agent-coder-migrate` — утилита миграции
 - `agent-coder-scaffold` — создание проекта по шаблону
-- `agent-coder-web` — личный веб-интерфейс (PWA, опционально)
+- `agent-coder-web` — личный веб-интерфейс (PWA) отдельным процессом; в production веб встроен в `agent-coder-bot` (`AGENT_CODER_WEB_EMBEDDED=1`)
 
 ### Первый запуск (веб, личный PWA)
 
 1. В `.env` задай `TELEGRAM_TOKEN`, `WEB_TELEGRAM_BOT_USERNAME` (username бота
    без `@`), `WEB_ALLOWED_USER_IDS` (разрешённые Telegram user ID через запятую)
    и длинный случайный `WEB_SESSION_SECRET`.
-2. Запусти `agent-coder-web` из установленного окружения.
+2. В production задай `AGENT_CODER_WEB_EMBEDDED=1` для `agent-coder-bot`:
+   веб поднимется в том же процессе. Для локальной отладки можно
+   запустить отдельно `agent-coder-web`.
 3. Открой `http://127.0.0.1:8770` на той же машине. Для доступа через сеть
    оставь сервис за HTTPS reverse proxy и не выставляй порт напрямую в интернет.
 

@@ -166,8 +166,11 @@
 Код: `agent_coder/serve.py` (новый), `pyproject.toml` (`[project.scripts]`),
 `deploy/agent-coder-bot.service` → `ExecStart=.../agent-coder-serve`.
 
-Пока (2026-12-09) web запущен **отдельным** systemd-юнитом
-`agent-coder-web.service`; это временное решение, не SSOT.
+Статус (2026-12-18): сделано без отдельного `agent-coder-serve`. Веб встроен
+в `agent-coder-bot` и включается `AGENT_CODER_WEB_EMBEDDED=1` (drop-in
+`agent-coder-bot.service.d/embedded-web.conf`). `agent-coder-web.service`
+отключён и оставлен только для отката; отдельные entry points остаются
+для отладки.
 
 ## P3. Мультиагентность
 

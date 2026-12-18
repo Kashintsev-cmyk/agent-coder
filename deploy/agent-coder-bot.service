@@ -19,6 +19,8 @@ Environment=PYTHONUNBUFFERED=1
 # чтобы к ним был доступ с хоста (отладка, отчёты, разбор упавших прогонов).
 #
 Environment=PYTHONDONTWRITEBYTECODE=1
+# Web UI в том же процессе (на сервере задаётся drop-in embedded-web.conf)
+Environment=AGENT_CODER_WEB_EMBEDDED=1
 Environment=TMPDIR=/home/botuser/.cache/agent-coder/tmp
 Environment=TEMP=/home/botuser/.cache/agent-coder/tmp
 Environment=TMP=/home/botuser/.cache/agent-coder/tmp
