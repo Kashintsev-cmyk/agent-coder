@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from agent_coder.codex.errors import NotFound
+from agent_coder.codex.model_settings import Catalog, ModelSettings
 from agent_coder.telegram import codex_menu
 from agent_coder.telegram import control_menu as menu
 from agent_coder.telegram import executor_state as state
@@ -46,6 +47,8 @@ def env(monkeypatch, tmp_path):
             workspace=path,
             status=SimpleNamespace(value="ready"),
             last_task_id=None,
+            model_settings=None,
+            next_model_settings=None,
             revision=1,
         )
         sessions[sid] = session
@@ -63,6 +66,9 @@ def env(monkeypatch, tmp_path):
         ),
         profiles={"default": tmp_path},
         read_limits=AsyncMock(return_value={}),
+        effective_model_settings=AsyncMock(return_value=ModelSettings()),
+        model_defaults=AsyncMock(return_value=ModelSettings()),
+        read_models=AsyncMock(return_value=Catalog((), True)),
     )
     monkeypatch.setattr(menu.rt, "manager", lambda: mgr)
     return a, b, denied, mgr
@@ -128,7 +134,14 @@ async def test_codex_settings_and_executors_are_separate(env):
     _, executors = await menu.screen(CHAT, "executors")
     assert callbacks(executors) == {"ui:agent", "ui:codex", "ui:home"}
     _, settings = await menu.screen(CHAT, "settings")
-    assert {"ui:profiles", "ui:models", "ui:write:" + sid} <= callbacks(settings)
+    assert {
+        "ui:profiles",
+        "ui:models:profile",
+        "ui:models:session",
+        "ui:models:effort-session",
+        "ui:models:next",
+        "ui:write:" + sid,
+    } <= callbacks(settings)
     mgr.writing.return_value = True
     text, _ = await menu.screen(CHAT, "home")
     assert "Workspace-write" in text
@@ -505,7 +518,7 @@ async def test_codex_submenus_and_home(env, click):
     msg = panel_message()
     await commands.cmd_start(msg)
     await click(msg, token_for("settings"))
-    await click(msg, token_for("models"))
+    await click(msg, token_for("models:profile"))
     await click(msg, token_for("back"))
     assert "profiles" in codex_menu.actions.values()
     await click(msg, token_for("home"))

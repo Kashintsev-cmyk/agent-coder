@@ -174,8 +174,10 @@ async def screen(chat: int, action: str):
             executor=executor,
             codex_session=codex.id[:10] if codex else None,
             profile=state.pref(chat, "profile", "default"),
-            codex_model=state.pref(
-                chat, "model:" + state.pref(chat, "profile", "default"), "CLI"
+            codex_model=(
+                await codex_menu.model_label(chat, codex)
+                if executor == "codex" and rt.available()
+                else "CLI"
             ),
             writing=bool(codex and rt.manager().writing(codex.id)),
             codex_available=rt.available(),
@@ -312,7 +314,7 @@ async def screen(chat: int, action: str):
             return text, keyboards.session_menu_keyboard(agent)
         if executor == "codex" and codex:
             profile = state.pref(chat, "profile", "default")
-            model = state.pref(chat, "model:" + profile, "CLI")
+            model = await codex_menu.model_label(chat, codex)
             text += (
                 f"ID: <code>{escape(codex.id)}</code> · {escape(codex.status.value)}\n"
                 f"Профиль: {escape(profile)} · Модель: {escape(model)}\n"

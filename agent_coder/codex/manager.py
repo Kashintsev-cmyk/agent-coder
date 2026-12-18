@@ -7,6 +7,7 @@ import os
 import subprocess
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
+from time import monotonic
 from typing import Self
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from agent_coder.workspace_lock import (
 from .changes import inspect_git
 from .client import CodexClient
 from .errors import Conflict
+from .model_settings import Catalog, ModelSettings, fallback_catalog, valid_model
 from .models import (
     ACTIVE_STATUSES,
     CodexSession,
@@ -94,7 +96,9 @@ class CodexSessionManager:
             raise ValueError("Invalid execution limits")
         self.profiles = profiles or {}
         self.profile = "default"
+        # Legacy profile preference, used only until owner saves new defaults.
         self.model: str | None = None
+        self._model_catalog: dict[str, tuple[float, Catalog]] = {}
         self._limit = max_concurrent_tasks
         self._timeout = task_timeout
         self._binary = binary.resolve(strict=True)
@@ -349,9 +353,115 @@ class CodexSessionManager:
     def _client(self, path: Path) -> CodexClient:
         home = self.profiles.get(self.profile)
         binding = self._store.path.parent / f"{self.profile}.pin" if home else None
-        return CodexClient(
-            path, self._binary, home=home, binding=binding, model=self.model
-        )
+        return CodexClient(path, self._binary, home=home, binding=binding)
+
+    async def model_defaults(self, owner: OwnerRef) -> ModelSettings:
+        self._check()
+        saved = await self._store.model_defaults(owner, self.profile)
+        if saved is not None:
+            return saved
+        return ModelSettings(self.model if valid_model(self.model) else None)
+
+    async def effective_model_settings(
+        self,
+        owner: OwnerRef,
+        session: CodexSession | None = None,
+    ) -> ModelSettings:
+        self._check()
+        if session is not None:
+            if session.owner != owner or session.profile_id != self.profile:
+                raise Conflict("Session unavailable")
+            if session.model_settings is not None:
+                return session.model_settings
+        return await self.model_defaults(owner)
+
+    async def _models_locked(self, *, refresh: bool = False) -> Catalog:
+        cached = self._model_catalog.get(self.profile)
+        if not refresh and cached is not None and monotonic() - cached[0] < 120:
+            return cached[1]
+        if self._active:
+            raise Conflict("Busy")
+        probe = self._store.path.parent / "account-check"
+        probe.mkdir(mode=0o700, exist_ok=True)
+        if probe.resolve(strict=True) != probe:
+            raise Conflict("Unexpected profile inspection workspace")
+        try:
+            async with asyncio.timeout(20), self._client(probe) as client:
+                result = await client.list_models()
+        except (CodexError, OSError, RuntimeError, ValueError, TimeoutError):
+            return fallback_catalog(os.getenv("TELEGRAM_CODEX_MODELS", ""))
+        self._model_catalog[self.profile] = (monotonic(), result)
+        return result
+
+    async def read_models(self, *, refresh: bool = False) -> Catalog:
+        self._check()
+        async with self._gate:
+            self._check()
+            return await self._models_locked(refresh=refresh)
+
+    async def set_model_settings(
+        self,
+        owner: OwnerRef,
+        settings: ModelSettings | None,
+        *,
+        profile: str,
+        session_id: str | None = None,
+    ) -> None:
+        async with self._gate:
+            self._check()
+            if self.profile != profile or self._active:
+                raise Conflict("Profile changed or task active")
+            if session_id is not None:
+                session = await self.get_session(owner, session_id)
+                self._verify(session)
+                if session.status != SessionStatus.READY:
+                    raise Conflict("Session unavailable")
+            else:
+                if settings is None:
+                    raise ValueError("Profile needs explicit defaults")
+                session = None
+            if settings is not None and settings.model is not None:
+                (await self._models_locked()).validate(settings)
+            if session is not None:
+                await self._store.set_model_settings(
+                    owner,
+                    session.id,
+                    settings,
+                    revision=session.revision,
+                )
+            elif settings is not None:
+                await self._store.set_model_defaults(owner, profile, settings)
+
+    async def set_next_effort(
+        self,
+        owner: OwnerRef,
+        sid: str,
+        effort: str | None,
+        *,
+        profile: str,
+    ) -> None:
+        async with self._gate:
+            self._check()
+            if self.profile != profile or self._active:
+                raise Conflict("Profile changed or task active")
+            session = await self.get_session(owner, sid)
+            self._verify(session)
+            current = await self.effective_model_settings(owner, session)
+            if effort is not None and current.effort is None:
+                raise ValueError(
+                    "Set a persistent reasoning effort before a one-time override"
+                )
+            chosen = (
+                ModelSettings(current.model, effort) if effort is not None else None
+            )
+            if chosen is not None:
+                (await self._models_locked()).validate(chosen)
+            await self._store.set_next_model_settings(
+                owner,
+                sid,
+                chosen,
+                revision=session.revision,
+            )
 
     async def read_limits(self, *, auth_only: bool = False) -> Message:
         self._check()
@@ -394,9 +504,17 @@ class CodexSessionManager:
             ):
                 raise Conflict("Session unavailable or concurrency limit reached")
             self._verify(session)
-            # Finish admission even if the submitting waiter goes away.
+            settings = await self.effective_model_settings(owner, session)
+            if session.next_model_settings is not None:
+                if (
+                    session.next_model_settings.model != settings.model
+                    or settings.effort is None
+                ):
+                    raise Conflict("Next-task model changed; reset the one-time effort")
+                settings = session.next_model_settings
+            # Freeze model settings before spawning the admitted worker.
             return await _join(
-                asyncio.create_task(self._admit(session, request_id, prompt))
+                asyncio.create_task(self._admit(session, request_id, prompt, settings))
             )
 
     @staticmethod
@@ -437,7 +555,11 @@ class CodexSessionManager:
                 lease.release()
 
     async def _admit(
-        self, session: CodexSession, request_id: str, prompt: str
+        self,
+        session: CodexSession,
+        request_id: str,
+        prompt: str,
+        settings: ModelSettings,
     ) -> TaskHandle:
         lease = await acquire(session.workspace)
         try:
@@ -448,7 +570,7 @@ class CodexSessionManager:
             ):
                 raise Conflict("Workspace needs review")
             task = await self._store.create_task(
-                session.owner, session.id, request_id=request_id
+                session.owner, session.id, request_id=request_id, settings=settings
             )
             if task.status != TaskStatus.QUEUED:
                 raise Conflict("Request already processed")
@@ -487,6 +609,17 @@ class CodexSessionManager:
             task = await self._store.bind_thread(
                 owner, task.id, thread_id, revision=task.revision
             )
+            if client is not None:
+                reported_model = getattr(client, "reported_model", None)
+                reported_effort = getattr(client, "reported_effort", None)
+                if reported_model is not None or reported_effort is not None:
+                    task = await self._store.record_reported_model(
+                        owner,
+                        task.id,
+                        revision=task.revision,
+                        model=reported_model,
+                        effort=reported_effort,
+                    )
 
         async def turn_started(turn_id: str) -> None:
             nonlocal task
@@ -524,7 +657,8 @@ class CodexSessionManager:
             client = CodexClient(
                 session.workspace,
                 self._binary,
-                model=self.model,
+                model=task.model_settings.model,
+                reasoning_effort=task.model_settings.effort,
                 approve=approve if self._approve else None,
                 home=home,
                 binding=self._store.path.parent / f"{session.profile_id}.pin"

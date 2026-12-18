@@ -6,6 +6,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from .errors import InvalidTransition
+from .model_settings import ModelSettings
 
 
 def check_id(value: str) -> None:
@@ -100,6 +101,8 @@ class CodexSession:
     revision: int
     profile_id: str = "default"
     write_enabled: bool = False
+    model_settings: ModelSettings | None = None
+    next_model_settings: ModelSettings | None = None
 
     def __post_init__(self) -> None:
         check_id(self.profile_id)
@@ -119,3 +122,6 @@ class CodexTask:
     finished_at: datetime | None
     error_code: ErrorCode | None
     revision: int
+    model_settings: ModelSettings = ModelSettings()
+    reported_model: str | None = None
+    reported_effort: str | None = None

@@ -15,6 +15,7 @@ from threading import Event
 from uuid import uuid4
 
 from .errors import Conflict, InvalidTransition, NotFound, SchemaError, StoreError
+from .model_settings import ModelSettings, valid_effort, valid_model
 from .models import (
     ACTIVE_STATUSES,
     CodexSession,
@@ -109,6 +110,22 @@ _MIGRATIONS = (
         "ALTER TABLE codex_sessions ADD COLUMN write_enabled INTEGER NOT NULL "
         "DEFAULT 0 CHECK(write_enabled IN (0,1))",
     ),
+    (
+        "ALTER TABLE codex_sessions ADD COLUMN model_override INTEGER NOT NULL DEFAULT 0 CHECK(model_override IN (0,1))",
+        "ALTER TABLE codex_sessions ADD COLUMN model TEXT",
+        "ALTER TABLE codex_sessions ADD COLUMN reasoning_effort TEXT",
+        "ALTER TABLE codex_sessions ADD COLUMN next_model TEXT",
+        "ALTER TABLE codex_sessions ADD COLUMN next_effort TEXT",
+        "ALTER TABLE codex_tasks ADD COLUMN model TEXT",
+        "ALTER TABLE codex_tasks ADD COLUMN reasoning_effort TEXT",
+        "ALTER TABLE codex_tasks ADD COLUMN reported_model TEXT",
+        "ALTER TABLE codex_tasks ADD COLUMN reported_effort TEXT",
+        """CREATE TABLE codex_model_defaults (
+            namespace TEXT NOT NULL, user_id TEXT NOT NULL, scope_id TEXT NOT NULL,
+            profile_id TEXT NOT NULL, model TEXT, reasoning_effort TEXT,
+            PRIMARY KEY(namespace,user_id,scope_id,profile_id)
+        )""",
+    ),
 )
 SCHEMA_VERSION = len(_MIGRATIONS)
 
@@ -140,6 +157,12 @@ def _session(row: sqlite3.Row | None) -> CodexSession:
         owner=OwnerRef(row["namespace"], row["user_id"], row["scope_id"]),
         profile_id=row["profile_id"],
         write_enabled=bool(row["write_enabled"]),
+        model_settings=ModelSettings(row["model"], row["reasoning_effort"])
+        if row["model_override"]
+        else None,
+        next_model_settings=ModelSettings(row["next_model"], row["next_effort"])
+        if row["next_model"] is not None
+        else None,
         workspace=Path(row["workspace"]),
         workspace_key=row["workspace_key"],
         directory_key=row["directory_key"],
@@ -171,6 +194,9 @@ def _task(row: sqlite3.Row | None) -> CodexTask:
         if row["finished_at"]
         else None,
         error_code=ErrorCode(row["error_code"]) if row["error_code"] else None,
+        model_settings=ModelSettings(row["model"], row["reasoning_effort"]),
+        reported_model=row["reported_model"],
+        reported_effort=row["reported_effort"],
         revision=row["revision"],
     )
 
@@ -348,6 +374,111 @@ class SessionStore:
 
         return await self._execute(update, write=True)
 
+    async def model_defaults(
+        self, owner: OwnerRef, profile: str
+    ) -> ModelSettings | None:
+        check_id(profile)
+
+        def read(db: sqlite3.Connection) -> ModelSettings | None:
+            row = db.execute(
+                """SELECT model,reasoning_effort FROM codex_model_defaults
+                WHERE namespace=? AND user_id=? AND scope_id=? AND profile_id=?""",
+                (owner.namespace, owner.user_id, owner.scope_id, profile),
+            ).fetchone()
+            return ModelSettings(row[0], row[1]) if row is not None else None
+
+        return await self._execute(read)
+
+    async def set_model_defaults(
+        self, owner: OwnerRef, profile: str, settings: ModelSettings
+    ) -> None:
+        check_id(profile)
+
+        def update(db: sqlite3.Connection) -> None:
+            db.execute(
+                """INSERT INTO codex_model_defaults
+                (namespace,user_id,scope_id,profile_id,model,reasoning_effort)
+                VALUES (?,?,?,?,?,?)
+                ON CONFLICT(namespace,user_id,scope_id,profile_id) DO UPDATE
+                SET model=excluded.model,reasoning_effort=excluded.reasoning_effort""",
+                (
+                    owner.namespace,
+                    owner.user_id,
+                    owner.scope_id,
+                    profile,
+                    settings.model,
+                    settings.effort,
+                ),
+            )
+
+        await self._execute(update, write=True)
+
+    async def set_model_settings(
+        self,
+        owner: OwnerRef,
+        session_id: str,
+        settings: ModelSettings | None,
+        *,
+        revision: int,
+    ) -> CodexSession:
+        def update(db: sqlite3.Connection) -> CodexSession:
+            session = _get_session(db, owner, session_id)
+            if session.revision != revision or session.status != SessionStatus.READY:
+                raise Conflict("Stale or unavailable session")
+            if (
+                session.last_task_id
+                and _get_task(db, owner, session.last_task_id).status in ACTIVE_STATUSES
+            ):
+                raise Conflict("Session still active")
+            db.execute(
+                """UPDATE codex_sessions SET model_override=?, model=?, reasoning_effort=?,
+                next_model=NULL,next_effort=NULL,updated_at=?,revision=revision+1 WHERE id=?""",
+                (
+                    int(settings is not None),
+                    settings.model if settings else None,
+                    settings.effort if settings else None,
+                    datetime.now(UTC).isoformat(),
+                    session_id,
+                ),
+            )
+            return _get_session(db, owner, session_id)
+
+        return await self._execute(update, write=True)
+
+    async def set_next_model_settings(
+        self,
+        owner: OwnerRef,
+        session_id: str,
+        settings: ModelSettings | None,
+        *,
+        revision: int,
+    ) -> CodexSession:
+        if settings is not None and (settings.model is None or settings.effort is None):
+            raise ValueError("Next task needs an explicit model and effort")
+
+        def update(db: sqlite3.Connection) -> CodexSession:
+            session = _get_session(db, owner, session_id)
+            if session.revision != revision or session.status != SessionStatus.READY:
+                raise Conflict("Stale or unavailable session")
+            if (
+                session.last_task_id
+                and _get_task(db, owner, session.last_task_id).status in ACTIVE_STATUSES
+            ):
+                raise Conflict("Session still active")
+            db.execute(
+                """UPDATE codex_sessions SET next_model=?,next_effort=?,
+                updated_at=?,revision=revision+1 WHERE id=?""",
+                (
+                    settings.model if settings else None,
+                    settings.effort if settings else None,
+                    datetime.now(UTC).isoformat(),
+                    session_id,
+                ),
+            )
+            return _get_session(db, owner, session_id)
+
+        return await self._execute(update, write=True)
+
     async def bind_directory(self, session: CodexSession, key: str) -> CodexSession:
         """Pin a legacy directory once, preserving the shared root and thread."""
 
@@ -400,9 +531,16 @@ class SessionStore:
         return await self._execute(update, write=True)
 
     async def create_task(
-        self, owner: OwnerRef, session_id: str, *, request_id: str
+        self,
+        owner: OwnerRef,
+        session_id: str,
+        *,
+        request_id: str,
+        settings: ModelSettings | None = None,
     ) -> CodexTask:
         """Retry with the same opaque request ID to retrieve the original task."""
+        if settings is None:
+            settings = ModelSettings()
         check_id(request_id)
 
         def create(db: sqlite3.Connection) -> CodexTask:
@@ -415,12 +553,17 @@ class SessionStore:
                 return _task(previous)
             if session.status != SessionStatus.READY:
                 raise Conflict("Session unavailable for new tasks")
+            if (
+                session.next_model_settings is not None
+                and session.next_model_settings != settings
+            ):
+                raise Conflict("Next-task model settings changed")
             tid = uuid4().hex
             now = datetime.now(UTC).isoformat()
             db.execute(
                 """INSERT INTO codex_tasks
-                (id,session_id,request_id,status,thread_id,created_at,profile_id)
-                VALUES (?,?,?,'queued',?,?,?)""",
+                (id,session_id,request_id,status,thread_id,created_at,profile_id,model,reasoning_effort)
+                VALUES (?,?,?,'queued',?,?,?,?,?)""",
                 (
                     tid,
                     session_id,
@@ -428,15 +571,44 @@ class SessionStore:
                     session.thread_id,
                     now,
                     session.profile_id,
+                    settings.model,
+                    settings.effort,
                 ),
             )
             db.execute(
-                """UPDATE codex_sessions SET last_task_id=?, updated_at=?,revision=revision+1 WHERE id=?""",
+                """UPDATE codex_sessions SET last_task_id=?, updated_at=?,revision=revision+1,
+                next_model=NULL,next_effort=NULL WHERE id=?""",
                 (tid, now, session_id),
             )
             return _get_task(db, owner, tid)
 
         return await self._execute(create, write=True)
+
+    async def record_reported_model(
+        self,
+        owner: OwnerRef,
+        task_id: str,
+        *,
+        revision: int,
+        model: str | None,
+        effort: str | None,
+    ) -> CodexTask:
+        def update(db: sqlite3.Connection) -> CodexTask:
+            task = _get_task(db, owner, task_id)
+            if task.revision != revision or task.status != TaskStatus.STARTING:
+                raise Conflict("Task not starting or stale revision")
+            db.execute(
+                """UPDATE codex_tasks SET reported_model=?,reported_effort=?,
+                revision=revision+1 WHERE id=?""",
+                (
+                    model if valid_model(model) else None,
+                    effort if valid_effort(effort) else None,
+                    task_id,
+                ),
+            )
+            return _get_task(db, owner, task_id)
+
+        return await self._execute(update, write=True)
 
     async def bind_thread(
         self, owner: OwnerRef, task_id: str, thread_id: str, *, revision: int

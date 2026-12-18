@@ -1,8 +1,6 @@
 """Private, single-message navigation. Button capabilities expire on redraw."""
 
 import asyncio
-import os
-import re
 import secrets
 from contextlib import suppress
 from dataclasses import dataclass
@@ -11,6 +9,7 @@ from html import escape
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from agent_coder.codex.model_settings import ModelSettings
 from agent_coder.telegram import codex_runtime as rt
 from agent_coder.telegram import executor_state as state
 from agent_coder.telegram import state as tg_state
@@ -213,6 +212,12 @@ async def active_session(chat: int, catalog=None):
     return session
 
 
+async def model_label(chat: int, session=None) -> str:
+    settings = await rt.manager().effective_model_settings(rt.owner(chat), session)
+    model = settings.model or "CLI / thread"
+    return f"{model} · {settings.effort or 'auto'}"
+
+
 async def screen(chat: int, action: str):
     """Codex-specific settings, resources and Git inside the common dashboard."""
     mgr = rt.manager()
@@ -224,38 +229,69 @@ async def screen(chat: int, action: str):
 
     name, _, arg = action.partition(":")
     profile = state.pref(chat, "profile", "default")
-    models = [
-        m
-        for m in os.getenv("TELEGRAM_CODEX_MODELS", "").split(",")
-        if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", m)
-    ]
-    if name in {"profile", "model"}:
+    if name == "profile":
         if rt.busy(chat):
             raise ValueError("Task active")
-        if name == "profile":
-            mgr.select_profile(arg)
-            state.update(
-                chat,
-                profile=arg,
-                codex_session=state.pref(chat, "sid:" + arg),
-                **{"sid:" + profile: state.get_codex_session(chat) or ""},
-            )
-            profile = arg
-            mgr.model = state.pref(chat, "model:" + profile) or None
-        elif arg in models:
-            state.update(chat, **{"model:" + profile: arg})
-            mgr.model = arg
-        else:
-            raise ValueError("Unknown model")
+        mgr.select_profile(arg)
+        state.update(
+            chat,
+            profile=arg,
+            codex_session=state.pref(chat, "sid:" + arg),
+            **{"sid:" + profile: state.get_codex_session(chat) or ""},
+        )
+        profile = arg
+        mgr.model = state.pref(chat, "model:" + profile) or None
         name = "settings"
 
     session = await active_session(chat)
     sid = session.id if session else ""
+    if name == "model":
+        if rt.busy(chat):
+            raise ValueError("Task active")
+        scope, operation, value = arg.split(":", 2)
+        if scope not in {"profile", "session"} or (scope == "session" and not sid):
+            raise ValueError("Session unavailable")
+        base = (
+            await mgr.model_defaults(owner)
+            if scope == "profile"
+            else await mgr.effective_model_settings(owner, session)
+        )
+        if operation == "once" and scope == "session":
+            await mgr.set_next_effort(owner, sid, value or None, profile=profile)
+            return await screen(chat, "settings")
+        if operation == "inherit" and scope == "session" and not value:
+            chosen = None
+        elif operation == "auto" and not value:
+            chosen = ModelSettings()
+        elif operation == "choose":
+            catalog = await mgr.read_models()
+            choice = next(
+                (item for item in catalog.choices if item.model == value), None
+            )
+            if choice is None:
+                raise ValueError("Unknown model")
+            chosen = ModelSettings(value, choice.default_effort)
+        elif operation == "effort":
+            chosen = ModelSettings(base.model, value or None)
+        else:
+            raise ValueError("Unknown model setting")
+        await mgr.set_model_settings(
+            owner,
+            chosen,
+            profile=profile,
+            session_id=sid if scope == "session" else None,
+        )
+        session = await active_session(chat)
+        name = "settings"
+
+    settings = await mgr.effective_model_settings(owner, session)
+    defaults = await mgr.model_defaults(owner)
+    model = settings.model or "CLI / thread"
+    effort = settings.effort or "auto"
     mode = "Workspace-write" if sid and mgr.writing(sid) else "Read-only"
-    model = state.pref(chat, "model:" + profile, "CLI")
     from agent_coder.workspace_env import network_allowed
 
-    context = f"👤 {escape(profile)} · {escape(model)} · {mode}"
+    context = f"👤 {escape(profile)} · {escape(model)} · {escape(effort)} · {mode}"
     if session and network_allowed(
         session.workspace, mgr.writing(sid) and mgr.can_write(session.workspace)
     ):
@@ -320,21 +356,116 @@ async def screen(chat: int, action: str):
                 text += "\nВход не подтверждён или клиент занят. Используй CLI login."
             add("⬅️ Назад", "back")
         elif name == "models":
-            for item in models:
-                add(("✅ " if item == model else "") + item, "model:" + item)
-            if not models:
+            scope, _, page_text = (arg or "profile").partition(":")
+            refresh = page_text == "refresh"
+            page = int(page_text) if page_text and not refresh else 0
+            one_time = scope == "next"
+            effort_menu = scope.startswith("effort-") or one_time
+            scope = "session" if one_time else scope.removeprefix("effort-")
+            if scope not in {"profile", "session"} or (scope == "session" and not sid):
+                raise ValueError("Session unavailable")
+            selected = defaults if scope == "profile" else settings
+            title = (
+                "Следующая задача"
+                if one_time
+                else ("Профиль" if scope == "profile" else "Текущая сессия")
+            )
+            text += f"\n\n{title}: <b>{escape(selected.model or 'CLI / thread')}</b>"
+            text += f" · {escape(selected.effort or 'auto')}"
+            if scope == "session" and session and session.model_settings is None:
+                text += "\nНаследует настройки профиля."
+            catalog = await mgr.read_models(refresh=refresh)
+            if not catalog.live:
                 text += (
-                    "\nМодели задаются в TELEGRAM_CODEX_MODELS; сейчас настройки CLI."
+                    "\nКаталог недоступен. Резервный список; reasoning не подтверждён."
                 )
+            if effort_menu:
+                if selected.model is None:
+                    text += "\nСначала выбери конкретную модель."
+                elif one_time and selected.effort is None:
+                    text += "\nСначала выбери постоянный reasoning для восстановления после задачи."
+                else:
+                    choice = next(
+                        (
+                            item
+                            for item in catalog.choices
+                            if item.model == selected.model
+                        ),
+                        None,
+                    )
+                    if choice and catalog.live:
+                        for item in choice.efforts:
+                            label = item + (
+                                " (default)" if item == choice.default_effort else ""
+                            )
+                            marked = (
+                                session.next_model_settings.effort
+                                if one_time and session and session.next_model_settings
+                                else None
+                                if one_time
+                                else selected.effort
+                            )
+                            add(
+                                ("✅ " if item == marked else "") + label,
+                                f"model:{scope}:{'once' if one_time else 'effort'}:{item}",
+                            )
+                    if not one_time:
+                        add(
+                            "Без явного override (CLI / thread)",
+                            f"model:{scope}:effort:",
+                        )
+                if one_time:
+                    add("Отменить разовый reasoning", "model:session:once:")
+            else:
+                add("CLI / thread (Auto)", f"model:{scope}:auto:")
+                if scope == "session":
+                    add("Наследовать профиль", "model:session:inherit:")
+                choices = catalog.choices
+                size = 18
+                pages = max(1, (len(choices) + size - 1) // size)
+                page = min(max(0, page), pages - 1)
+                for model_choice in choices[page * size : (page + 1) * size]:
+                    label = (
+                        "✅ " if model_choice.model == selected.model else ""
+                    ) + model_choice.model
+                    if model_choice.is_default:
+                        label += " (default)"
+                    add(label, f"model:{scope}:choose:{model_choice.model}")
+                if page:
+                    add("◀ Предыдущая", f"models:{scope}:{page - 1}")
+                if page + 1 < pages:
+                    add("Следующая ▶", f"models:{scope}:{page + 1}")
+                add("💭 Reasoning", f"models:effort-{scope}")
+            refresh_scope = (
+                "next" if one_time else (f"effort-{scope}" if effort_menu else scope)
+            )
+            add("🔄 Обновить каталог", f"models:{refresh_scope}:refresh")
             add("⬅️ Назад", "back")
         else:
             add("👤 Профиль", "profiles")
-            add("🤖 Модель", "models")
+            text += f"\nПрофиль по умолчанию: {escape(defaults.model or 'CLI / thread')} · {escape(defaults.effort or 'auto')}"
+            add("🤖 Модель · профиль", "models:profile")
             if session:
+                add("🤖 Модель · сессия", "models:session")
+                add("💭 Reasoning · сессия", "models:effort-session")
+                add("⚡ Reasoning · следующая задача", "models:next")
+                if session.next_model_settings:
+                    text += f"\nРазово: {escape(session.next_model_settings.model or '')} · {escape(session.next_model_settings.effort or '')}"
+                text += "\nНастройки: " + (
+                    "наследование профиля"
+                    if session.model_settings is None
+                    else "индивидуальные"
+                )
                 text += f"\n📂 {escape(session.workspace.name)} · <code>{sid[:10]}</code> · {session.status.value}"
                 if session.last_task_id:
                     last = await mgr.get_task(owner, session.last_task_id)
                     text += f"\nПоследняя задача · {last.status.value}"
+                    if last.reported_model:
+                        text += f"\nThread: {escape(last.reported_model)}"
+                    if last.reported_effort:
+                        text += f" · {escape(last.reported_effort)}"
+                    if last.model_settings.effort:
+                        text += f"\nЗапрошенный effort: {escape(last.model_settings.effort)}"
                 if mgr.writing(sid):
                     add("🔒 Вернуть Read-only", "readonly:" + sid)
                 elif (

@@ -11,6 +11,7 @@ from agent_coder.isolated_tests import check_allowed, run_suite
 from agent_coder.workspace_lock import WorkspaceLease
 
 from .approvals import describe
+from .model_settings import Catalog, ModelChoice, ModelSettings, parse_choices
 from .protocol import check_thread, identifier, policy, refuse, sandbox_policy
 from .transport import CodexError, Message, Transport
 
@@ -24,6 +25,7 @@ class CodexClient:
         home: Path | None = None,
         binding: Path | None = None,
         model: str | None = None,
+        reasoning_effort: str | None = None,
         write: bool = False,
         approve: Callable[[str], Awaitable[bool]] | None = None,
         lease: WorkspaceLease | None = None,
@@ -44,7 +46,11 @@ class CodexClient:
         self._io = Transport(workspace, binary, home, write)
         self._managed_tests = lease is not None and check_allowed(self._io.cwd, write)
         self._binding = binding
-        self._model = model
+        settings = ModelSettings(model, reasoning_effort)
+        self._model = settings.model
+        self._effort = settings.effort
+        self.reported_model: str | None = None
+        self.reported_effort: str | None = None
         self._reader: asyncio.Task[None] | None = None
         self._pending: dict[int, asyncio.Future[Message]] = {}
         self._events: asyncio.Queue[Message] = asyncio.Queue(256)
@@ -293,6 +299,36 @@ class CodexClient:
             with suppress(asyncio.QueueFull):
                 self._events.put_nowait({})
 
+    async def list_models(self) -> Catalog:
+        """Bounded, paginated server catalog; no thread or generation."""
+        choices: dict[str, ModelChoice] = {}
+        cursor: str | None = None
+        seen: set[str] = set()
+        for _ in range(8):
+            params: Message = {"limit": 50, "includeHidden": False}
+            if cursor is not None:
+                params["cursor"] = cursor
+            result = await self._call("model/list", params)
+            for choice in parse_choices(result.get("data")):
+                existing = choices.get(choice.model)
+                if existing is not None and existing != choice:
+                    raise CodexError("Inconsistent model catalog")
+                choices[choice.model] = choice
+            if len(choices) > 200:
+                raise CodexError("Model catalog too large")
+            cursor = result.get("nextCursor")
+            if cursor is None:
+                return Catalog(tuple(choices.values()), True)
+            if (
+                not isinstance(cursor, str)
+                or not cursor
+                or len(cursor) > 4096
+                or cursor in seen
+            ):
+                raise CodexError("Invalid model catalog cursor")
+            seen.add(cursor)
+        raise CodexError("Model catalog pagination limit")
+
     async def limits(self) -> Message:
         return await self._call("account/rateLimits/read", {})
 
@@ -354,6 +390,8 @@ class CodexClient:
             ]
         if self._model:
             params["model"] = self._model
+        if self._effort is not None:
+            params["config"] = {"model_reasoning_effort": self._effort}
         if resume is not None:
             params["threadId"] = resume
         result = await self._call(
@@ -366,6 +404,12 @@ class CodexClient:
         )
         if resume is not None and resume != self.thread_id:
             raise CodexError("Thread mismatch")
+        from .model_settings import valid_effort, valid_model
+
+        actual = result.get("model")
+        effort = result.get("reasoningEffort")
+        self.reported_model = actual if valid_model(actual) else None
+        self.reported_effort = effort if valid_effort(effort) else None
         if self._on_thread:
             await self._on_thread(self.thread_id)
         result = await self._call(
@@ -375,6 +419,8 @@ class CodexClient:
                 "threadId": self.thread_id,
                 "sandboxPolicy": sandbox_policy(self._io.write, self._io.network),
                 "input": [{"type": "text", "text": text}],
+                **({"model": self._model} if self._model else {}),
+                **({"effort": self._effort} if self._effort is not None else {}),
             },
         )
         self.turn_id = identifier(result, "turn")

@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from agent_coder.codex.model_settings import ModelSettings
 from agent_coder.telegram import codex_menu as menu
 from agent_coder.telegram import control_menu
 
@@ -48,6 +49,8 @@ async def test_busy_profile_and_write(monkeypatch, tmp_path):
     monkeypatch.setattr(menu.state, "STATE_PATH", tmp_path / "menu")
     monkeypatch.setattr(menu.rt.config, "TELEGRAM_USER_ID", 1)
     mgr = AsyncMock()
+    mgr.effective_model_settings.return_value = ModelSettings()
+    mgr.model_defaults.return_value = ModelSettings()
     monkeypatch.setattr(menu.rt, "manager", lambda: mgr)
     monkeypatch.setattr(menu.rt, "busy", lambda c: True)
     menu.state.set_codex_session(1, "a")
