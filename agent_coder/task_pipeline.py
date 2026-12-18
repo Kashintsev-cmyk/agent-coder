@@ -270,6 +270,11 @@ async def verify(prepared: Prepared) -> tuple[bool, str]:
     try:
         for check in checks:
             ok, output = await run_suite(prepared.clone, lease, check)
+            if not ok and output.startswith("Sandbox preflight"):
+                raise RuntimeError(
+                    "Песочница проверок не работает (инфраструктура, не код): "
+                    + output[-600:]
+                )
             reports.append(f"{check}: {'ok' if ok else 'FAIL'}\n{output[-1500:]}")
             if not ok:
                 return False, "\n\n".join(reports)

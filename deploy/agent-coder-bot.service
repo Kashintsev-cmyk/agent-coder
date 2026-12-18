@@ -40,7 +40,8 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=true
-ProtectKernelTunables=true
+# bwrap монтирует свой /proc; служба не root и с NoNewPrivileges.
+ProtectKernelTunables=no
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictRealtime=true
