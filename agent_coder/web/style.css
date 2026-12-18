@@ -979,8 +979,10 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
     z-index: var(--z-sidebar);
     inset: 0 auto 0 0;
     width: 100%;
+    max-width: min(320px, 86vw);
     height: 100dvh;
     border-right: 0;
+    border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
     transform: translateX(-100%);
     transition: transform .26s cubic-bezier(.2, .8, .2, 1);
   }
@@ -1018,4 +1020,16 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   .message-actions { transition: none; }
   .status.running::before,
   .typing::before { animation: none; }
+}
+
+/* --- PWA (standalone): правила из chat_bot ------------------------------- */
+@media (display-mode: standalone) and (pointer: coarse) {
+  .sidebar { height: 100vh; }
+  .sidebar-overlay { bottom: auto; height: 100vh; }
+}
+@media (display-mode: standalone) and (pointer: coarse) and (orientation: portrait) {
+  html,
+  body,
+  .app { height: 100vh; }
+  .session-stats { padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px)); }
 }
