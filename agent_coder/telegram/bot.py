@@ -10,6 +10,7 @@ from contextlib import suppress
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.types import BotCommand, ErrorEvent
+from aiohttp import web as aioweb
 
 from agent_coder.agent.media_cleanup import cleanup_old_media
 from agent_coder.agent.session import Session
@@ -217,11 +218,18 @@ async def _run() -> None:
 
     # Non-blocking: не ждём refresh, бот отвечает из fallback/cache.
 
+    web_runner: aioweb.AppRunner | None = None
     try:
         await codex_runtime.startup(bot)
+        web_runner = await _start_embedded_web()
         await bot.delete_webhook(drop_pending_updates=True)
         await dp.start_polling(bot)
     finally:
+        if web_runner is not None:
+            try:
+                await web_runner.cleanup()
+            except Exception as e:
+                logger.warning("embedded web cleanup failed: %s", e)
         # По SIGTERM/SIGINT aiogram сам останавливает polling и мы попадаем
         # сюда — успеваем уведомить и прервать активные задачи.
         try:
@@ -238,6 +246,28 @@ async def _run() -> None:
                 with suppress(asyncio.CancelledError, Exception):
                     await t
         await bot.session.close()
+
+
+async def _start_embedded_web() -> aioweb.AppRunner | None:
+    """Serve the web UI inside the bot process when AGENT_CODER_WEB_EMBEDDED=1."""
+    import agent_coder.config as cfg
+
+    if not cfg.WEB_EMBEDDED:
+        return None
+    from agent_coder.web import create_app
+
+    runner = aioweb.AppRunner(create_app())
+    await runner.setup()
+    try:
+        await aioweb.TCPSite(runner, cfg.WEB_HOST, int(cfg.WEB_PORT)).start()
+    except OSError as exc:
+        logger.error(
+            "Embedded web failed to bind %s:%s: %s", cfg.WEB_HOST, cfg.WEB_PORT, exc
+        )
+        await runner.cleanup()
+        return None
+    logger.info("Embedded web on %s:%s", cfg.WEB_HOST, cfg.WEB_PORT)
+    return runner
 
 
 def main() -> None:

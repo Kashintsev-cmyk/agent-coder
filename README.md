@@ -437,6 +437,7 @@ RouterAI и кэшируются на диск.
 | `SESSIONS_DIR` | `<base>/sessions` | Каталог сессий (state, история, медиа) |
 | `WORK_STATE_DEDUP` | `1` | Дедуп findings по «файл:строка» в work-state (0 — выкл) |
 | `VERIFICATION_EXCLUDE_PATHS` | пусто | Пути через запятую, не требующие проверки изменений, даже если это код (escape hatch для генераторов) |
+| `AGENT_CODER_WEB_EMBEDDED` | `0` | 1 — Web UI внутри процесса бота (agent-coder-bot), 0 — отдельная служба agent-coder-web |
 
 ## Telegram-бот
 
