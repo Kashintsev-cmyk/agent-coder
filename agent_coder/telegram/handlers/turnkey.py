@@ -33,6 +33,11 @@ logger = logging.getLogger(__name__)
 TURNKEY_ENV = "AGENT_CODER_TURNKEY"
 _enabled: dict[int, bool] = {}
 _tasks: dict[str, tp.Prepared] = {}
+TURNKEY_HINT = (
+    "\n\n[Режим «под ключ»: ты в отдельной копии проекта. После правок сам "
+    "проверь их через agent_coder_check и сохрани через agent_coder_checkpoint "
+    "(явный список файлов, короткое сообщение). Не публикуй и не сливай.]"
+)
 
 
 def enabled(chat_id: int) -> bool:
@@ -68,20 +73,34 @@ def report_keyboard(prepared: tp.Prepared, ok: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[row])
 
 
+def summarize_checks(report: str, ok: bool) -> str:
+    """Коротко для человека; полный вывод — только при неудаче."""
+    if not ok:
+        return _redact(report)[-1500:]
+    import re
+
+    lines = []
+    passed = re.search(r"(\d+) passed", report)
+    if passed:
+        lines.append(f"Тесты: {passed.group(1)} прошли")
+    if "ruff: ok" in report:
+        lines.append("Проверка стиля (ruff): без замечаний")
+    if report.startswith("⚠️"):
+        lines.append(report)
+    return "\n".join(lines) or "Проверки прошли"
+
+
 def report_text(prepared: tp.Prepared, ok: bool, report: str) -> str:
-    head = (
-        "✅ Готово, проверки прошли."
-        if ok
-        else "⚠️ Не удалось довести до зелёных проверок."
-    )
-    tail = (
-        "«Опубликовать» перенесёт результат в ветку review проекта."
-        if ok
-        else "Напиши уточнение — продолжу в этой же копии."
-    )
+    if ok:
+        return (
+            f"✅ Готово, проверки прошли.\n{summarize_checks(report, ok)}\n\n"
+            f"Ветка: {prepared.branch}\n"
+            "«Опубликовать» перенесёт результат в ветку review проекта."
+        )
     return (
-        f"{head}\n📂 {prepared.clone.name}\n🌿 {prepared.branch}\n\n"
-        f"{_redact(report)[-2500:]}\n\n{tail}"
+        "⚠️ Не удалось довести до зелёных проверок.\n\n"
+        f"{summarize_checks(report, ok)}\n\n"
+        "Напиши уточнение — продолжу в этой же копии."
     )
 
 
@@ -167,7 +186,7 @@ async def run(
             await _activate(chat_id, executor, prepared.clone, task)
             _tasks[prepared.slug] = prepared
 
-        prompt = task
+        prompt = task + TURNKEY_HINT
         ok, report = False, ""
         for attempt in range(tp.MAX_FIX_ATTEMPTS + 1):
             await _execute(

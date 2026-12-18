@@ -77,3 +77,10 @@ def test_turnkey_never_pushes_or_merges() -> None:
     code = Path(turnkey.__file__).read_text(encoding="utf-8").split('"""', 2)[2]
     for forbidden in ("push_operation", "gh pr merge", "merge --", "systemctl"):
         assert forbidden not in code
+
+
+def test_report_is_short_on_success() -> None:
+    raw = "pytest: ok\npytest: exit 0\n........ [100%]\n8 passed in 0.01s"
+    text = turnkey.report_text(PREPARED, True, raw)
+    assert "Тесты: 8 прошли" in text
+    assert "exit 0" not in text and "[100%]" not in text
