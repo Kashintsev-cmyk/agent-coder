@@ -59,8 +59,11 @@ def test_prepare_refuses_excluded_before_git(
 def test_pipeline_never_pushes_or_merges() -> None:
     source = Path(tp.__file__).read_text(encoding="utf-8")
     code = source.split('"""', 2)[2]
-    for forbidden in ("push_operation", '"push"', "merge --", "gh pr merge"):
+    for forbidden in ("push_operation", "merge --", "gh pr merge", '"merge"'):
         assert forbidden not in code
+    # Push только review-ветки задачи, никогда текущей/основной.
+    assert code.count('"push"') == 2
+    assert "args = [review_branch(prepared)]" in code
 
 
 def _project(
@@ -115,3 +118,43 @@ def test_setup_failure_revokes_grant(
     with pytest.raises(ValueError, match="Не удалось подготовить окружение"):
         asyncio.run(tp.setup(prepared))
     assert revoked == [tmp_path / "c"]
+
+
+def test_review_push_accepts_only_agent_review_branches() -> None:
+    from agent_coder.codex.git_operations import REVIEW_PUSH
+
+    assert REVIEW_PUSH.fullmatch("review/agent-fix-1218000000")
+    for bad in (
+        "master",
+        "main",
+        "review/other",
+        "review/agent-",
+        "agent/x",
+        "review/agent-x;rm",
+    ):
+        assert not REVIEW_PUSH.fullmatch(bad)
+
+
+def test_repo_slug_from_ssh_origin() -> None:
+    assert (
+        tp.repo_slug("git@github.com:Kashintsev-cmyk/agent-coder.git")
+        == "Kashintsev-cmyk/agent-coder"
+    )
+    with pytest.raises(ValueError):
+        tp.repo_slug("https://github.com/a/b.git")
+
+
+def test_base_branch_reads_head(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/master\n")
+    assert tp.base_branch(tmp_path) == "master"
+
+
+def test_tasks_survive_restart(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(tp, "_tasks_path", lambda: tmp_path / "tasks.json")
+    item = tp.Prepared(
+        source=tmp_path, clone=tmp_path / "c", branch="agent/x", slug="x", task="t"
+    )
+    tp.save_tasks({"x": item})
+    assert tp.load_tasks() == {"x": item}
+    assert (tmp_path / "tasks.json").stat().st_mode & 0o077 == 0

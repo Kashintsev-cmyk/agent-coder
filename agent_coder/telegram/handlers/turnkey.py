@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 TURNKEY_ENV = "AGENT_CODER_TURNKEY"
 _enabled: dict[int, bool] = {}
-_tasks: dict[str, tp.Prepared] = {}
+_tasks: dict[str, tp.Prepared] = tp.load_tasks()
 TURNKEY_HINT = (
     "\n\n[Режим «под ключ»: ты в отдельной копии проекта. После правок сам "
     "проверь их через agent_coder_check и сохрани через agent_coder_checkpoint "
@@ -41,7 +41,7 @@ TURNKEY_HINT = (
 
 
 def enabled(chat_id: int) -> bool:
-    return _enabled.get(chat_id, os.getenv(TURNKEY_ENV, "0") == "1")
+    return _enabled.get(chat_id, os.getenv(TURNKEY_ENV, "1") != "0")
 
 
 def task_for(path: Path) -> tp.Prepared | None:
@@ -185,6 +185,7 @@ async def run(
             await bot.send_message(chat_id, "✅ " + await tp.setup(prepared))
             await _activate(chat_id, executor, prepared.clone, task)
             _tasks[prepared.slug] = prepared
+            tp.save_tasks(_tasks)
 
         prompt = task + TURNKEY_HINT
         ok, report = False, ""
@@ -297,12 +298,28 @@ async def cb_turnkey(query: CallbackQuery) -> None:
     try:
         if action == "publish":
             result = await tp.publish_review(prepared)
-            await query.message.answer("📤 " + _redact(result)[:2500], parse_mode=None)
+            await query.message.answer("📤 " + _redact(result)[:1500], parse_mode=None)
+            try:
+                url = await tp.push_review(prepared)
+                pr = await tp.open_pull_request(prepared, url)
+            except Exception as exc:
+                await query.message.answer(
+                    "ℹ️ Ветка review сохранена локально, на GitHub не отправлена: "
+                    + _redact(str(exc))[:500],
+                    parse_mode=None,
+                )
+            else:
+                await query.message.answer(
+                    f"🔀 Pull request открыт: {pr}\n"
+                    "На GitHub запустится CI. Слияние — только тобой.",
+                    parse_mode=None,
+                )
         elif action == "drop":
             from agent_coder.autonomy_grants import revoke
 
             revoke(prepared.clone)
             _tasks.pop(slug, None)
+            tp.save_tasks(_tasks)
             await query.message.answer(
                 f"🗑 Отклонено. Разрешения копии сняты, файлы оставлены: {prepared.clone}",
                 parse_mode=None,

@@ -586,6 +586,9 @@ async def local_checkpoint(
     return result
 
 
+REVIEW_PUSH = re.compile(r"review/agent-[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
 def github_origin(value: str) -> str:
     """Accept only a literal GitHub SSH repository, without option injection."""
     match = re.fullmatch(
@@ -682,12 +685,35 @@ async def push_operation(
     expected: str | None,
 ) -> tuple[str, str]:
     if args:
-        raise ValueError("Используй /push без аргументов")
-    if not head:
-        raise ValueError("Сначала создай commit")
-    branch = (
-        (await run_git(path, lease, clean, "symbolic-ref", "HEAD")).decode().strip()
-    )
+        # Единственное исключение: review-ветка режима «под ключ».
+        if len(args) != 1 or not REVIEW_PUSH.fullmatch(args[0]):
+            raise ValueError("Используй /push без аргументов")
+        branch = "refs/heads/" + args[0]
+        await run_git(path, lease, clean, "check-ref-format", branch)
+        head = (
+            (
+                await run_git(
+                    path,
+                    lease,
+                    clean,
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    branch + "^{commit}",
+                    missing_ok=True,
+                )
+            )
+            .decode()
+            .strip()
+        )
+        if not re.fullmatch(r"[0-9a-f]{40}", head):
+            raise ValueError("Review-ветка не найдена")
+    else:
+        if not head:
+            raise ValueError("Сначала создай commit")
+        branch = (
+            (await run_git(path, lease, clean, "symbolic-ref", "HEAD")).decode().strip()
+        )
     if not re.fullmatch(r"refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,199}", branch):
         raise ValueError("Нужна обычная локальная ветка")
     await run_git(path, lease, clean, "check-ref-format", branch)

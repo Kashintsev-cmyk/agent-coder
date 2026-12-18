@@ -46,6 +46,7 @@ class Prepared:
     clone: Path
     branch: str
     slug: str
+    task: str = ""
 
     @property
     def review(self) -> str:
@@ -117,7 +118,9 @@ async def prepare(source: Path, task: str, *, now: datetime | None = None) -> Pr
 
     clone = clone.resolve(strict=True)
     grant_new_clone(clone)
-    return Prepared(source=source, clone=clone, branch=branch, slug=slug)
+    return Prepared(
+        source=source, clone=clone, branch=branch, slug=slug, task=task[:500]
+    )
 
 
 async def setup(prepared: Prepared) -> str:
@@ -296,3 +299,149 @@ async def publish_review(prepared: Prepared) -> str:
     finally:
         lease.release()
     return result
+
+
+# --- Хранение задач: кнопки в отчётах работают и после перезапуска бота ------
+
+TASKS_FILE = "turnkey-tasks.json"
+
+
+def _tasks_path() -> Path:
+    from agent_coder.config import config
+
+    return Path(config.SESSIONS_DIR) / TASKS_FILE
+
+
+def save_tasks(tasks: dict[str, Prepared]) -> None:
+    import json
+
+    path = _tasks_path()
+    data = {
+        slug: {
+            "source": str(p.source),
+            "clone": str(p.clone),
+            "branch": p.branch,
+            "slug": p.slug,
+            "task": p.task,
+        }
+        for slug, p in tasks.items()
+    }
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(data, stream, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def load_tasks() -> dict[str, Prepared]:
+    import json
+
+    try:
+        raw = json.loads(_tasks_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    tasks: dict[str, Prepared] = {}
+    for slug, item in raw.items() if isinstance(raw, dict) else []:
+        try:
+            tasks[slug] = Prepared(
+                source=Path(item["source"]),
+                clone=Path(item["clone"]),
+                branch=str(item["branch"]),
+                slug=str(item["slug"]),
+                task=str(item.get("task", "")),
+            )
+        except (KeyError, TypeError):
+            continue
+    return tasks
+
+
+# --- Публикация: review-ветка на GitHub и pull request -----------------------
+
+
+def review_branch(prepared: Prepared) -> str:
+    return f"review/{prepared.review}"
+
+
+def repo_slug(url: str) -> str:
+    match = re.fullmatch(
+        r"git@github\.com:([A-Za-z0-9-]+/[A-Za-z0-9_.-]+?)(?:\.git)?", url
+    )
+    if match is None:
+        raise ValueError("Не GitHub SSH origin")
+    return match.group(1)
+
+
+def base_branch(source: Path) -> str:
+    head = (source / ".git" / "HEAD").read_text(encoding="ascii").strip()
+    match = re.fullmatch(r"ref: refs/heads/([A-Za-z0-9][A-Za-z0-9._/-]{0,199})", head)
+    if match is None:
+        raise ValueError("Проект не на обычной ветке")
+    return match.group(1)
+
+
+async def push_review(prepared: Prepared) -> str:
+    """Отправить на GitHub ТОЛЬКО review/agent-*; вернуть SSH URL origin."""
+    from agent_coder.codex.git_operations import operation
+    from agent_coder.workspace_lock import acquire
+
+    args = [review_branch(prepared)]
+    lease = await acquire(prepared.source)
+    try:
+        token, preview = await operation(prepared.source, lease, "push", args)
+        await operation(prepared.source, lease, "push", args, expected=token)
+    finally:
+        lease.release()
+    match = re.search(r"git@github\.com:\S+", preview)
+    if match is None:
+        raise RuntimeError("Не удалось определить репозиторий GitHub")
+    return match.group(0)
+
+
+def _gh(args: list[str], timeout: int = 60) -> str:
+    gh = shutil.which("gh")
+    if gh is None:
+        raise RuntimeError("gh не установлен")
+    cache = Path.home() / ".cache" / "agent-coder" / "gh"
+    cache.mkdir(parents=True, exist_ok=True)
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(Path.home()),
+        "GH_PROMPT_DISABLED": "1",
+        "GH_NO_UPDATE_NOTIFIER": "1",
+        "XDG_CACHE_HOME": str(cache),
+        "XDG_STATE_HOME": str(cache),
+        "LANG": "C.UTF-8",
+    }
+    result = subprocess.run(  # nosec B603 - fixed argv, no shell
+        [gh, *args],
+        cwd=cache,
+        env=env,
+        check=False,
+        timeout=timeout,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or result.stdout).strip()[-600:])
+    return result.stdout.strip()
+
+
+async def open_pull_request(prepared: Prepared, url: str) -> str:
+    """Pull request review → базовая ветка. Слияние здесь не выполняется."""
+    repo = repo_slug(url)
+    base = base_branch(prepared.source)
+    title = (prepared.task.splitlines() or ["Задача агента"])[0][
+        :120
+    ] or "Задача агента"
+    body = (
+        f"Задача:\n\n{prepared.task}\n\n"
+        f"Сделано агентом в режиме «под ключ», ветка `{prepared.branch}`. "
+        "Офлайн-проверки в песочнице прошли. Слияние — только владельцем."
+    )
+    return await asyncio.to_thread(
+        _gh,
+        [
+            "pr", "create", "--repo", repo, "--base", base,
+            "--head", review_branch(prepared), "--title", title, "--body", body,
+        ],
+    )  # fmt: skip

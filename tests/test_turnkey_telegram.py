@@ -27,12 +27,16 @@ def _message(chat: int = 1) -> SimpleNamespace:
     )
 
 
-def test_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_enabled_by_default_and_switchable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(turnkey.TURNKEY_ENV, raising=False)
     turnkey._enabled.clear()
+    assert turnkey.enabled(1)
+    monkeypatch.setenv(turnkey.TURNKEY_ENV, "0")
     assert not turnkey.enabled(1)
+    turnkey._enabled[1] = False
     msg = _message()
     assert asyncio.run(turnkey.maybe_start(None, msg, "задача")) is False  # type: ignore[arg-type]
+    turnkey._enabled.clear()
 
 
 def test_excluded_project_runs_normally(
