@@ -5,6 +5,8 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -23,7 +25,10 @@ from agent_coder.workspace_lock import WorkspaceBusy, acquire
 @pytest.mark.asyncio
 async def test_socket_peer_permissions_and_single_listener(tmp_path):
     tmp_path.chmod(0o700)
-    path = tmp_path / "rpc.sock"
+    # pytest-xdist's worker/temp prefixes can exceed AF_UNIX's path limit.
+    socket_dir = Path(tempfile.mkdtemp(prefix="ac-rpc-"))
+    socket_dir.chmod(0o700)
+    path = socket_dir / "rpc.sock"
     server = LocalServer(path, AsyncMock(return_value={"ok": True}))
     await server.start()
     try:
@@ -40,6 +45,7 @@ async def test_socket_peer_permissions_and_single_listener(tmp_path):
     finally:
         await server.close()
     assert not path.exists()
+    socket_dir.rmdir()
 
 
 @pytest.mark.asyncio

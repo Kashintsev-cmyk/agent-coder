@@ -144,6 +144,7 @@ async def test_production_catalog(tmp_path, monkeypatch, both):
         "TELEGRAM_PROJECTS_DIRS",
         [root, other, tmp_path / "missing", root / "loop"],
     )
+    monkeypatch.setattr(rt.config, "SESSIONS_DIR", tmp_path / "sessions")
     monkeypatch.setattr(rt.config, "TELEGRAM_USER_ID", 42)
     monkeypatch.setattr(state, "STATE_PATH", tmp_path / "prefs")
     monkeypatch.setattr(control_menu.tg_state, "STATE_PATH", tmp_path / "agent")

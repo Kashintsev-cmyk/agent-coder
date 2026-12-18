@@ -87,6 +87,11 @@ async def test_telegram_fork_switches_active_session(
     source: Session, monkeypatch
 ) -> None:
     monkeypatch.setattr(
+        commands.executor_state,
+        "STATE_PATH",
+        config.SESSIONS_DIR / "telegram_executors.json",
+    )
+    monkeypatch.setattr(
         commands.tg_state, "STATE_PATH", config.SESSIONS_DIR / "telegram_state.json"
     )
     commands.tg_state.set_active_session(123, source.id)

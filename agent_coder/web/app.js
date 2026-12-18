@@ -16,7 +16,7 @@ const stream = () => $("stream");
 
 // --- шаг 3: прогресс + стриминг ---
 let currentAssistantBubble = null;
-let toolCallCount = 0;
+let taskPhase = "";
 let taskStartedAt = 0;
 let typingEl = null;
 let typingTimer = null;
@@ -26,16 +26,9 @@ let taskCost = 0;
 let searchMatches = [];
 let searchIndex = -1;
 
-function plural(n, one, few, many) {
-  const m10 = n % 10, m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return one;
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
-  return many;
-}
-
 function resetTaskUi() {
   currentAssistantBubble = null;
-  toolCallCount = 0;
+  taskPhase = "";
   taskStartedAt = 0;
   taskInput = 0;
   taskOutput = 0;
@@ -56,10 +49,7 @@ function showTyping() {
 function updateTyping() {
   if (!typingEl) return;
   const sec = Math.floor((Date.now() - taskStartedAt) / 1000);
-  const parts = ["agent-coder работает"];
-  if (toolCallCount) {
-    parts.push(`${toolCallCount} ${plural(toolCallCount, "инструмент", "инструмента", "инструментов")}`);
-  }
+  const parts = [taskPhase || "Работаю"];
   if (sec) parts.push(`${sec} с`);
   typingEl.textContent = parts.join(" · ") + "…";
 }
@@ -77,7 +67,7 @@ function appendAssistantChunk(text) {
   if (
     currentAssistantBubble &&
     currentAssistantBubble.isConnected &&
-    stream().lastElementChild === currentAssistantBubble
+    (typingEl?.previousElementSibling ?? stream().lastElementChild) === currentAssistantBubble
   ) {
     const body = currentAssistantBubble.querySelector(".message-body");
     if (body) setMessageBody(body, "assistant", (rawText.get(body) ?? body.textContent) + text);
@@ -277,7 +267,7 @@ function showError(message) { $("login-error").textContent = message; }
 function appendToStream(el) {
   const s = stream();
   const nearBottom = s.scrollHeight - s.scrollTop - s.clientHeight < 120;
-  s.append(el);
+  s.insertBefore(el, typingEl?.parentElement === s ? typingEl : null);
   if (nearBottom) {
     s.scrollTop = s.scrollHeight;
   }
@@ -910,6 +900,22 @@ function showCodexSnapshot(task, text) {
   stream().scrollTop = stream().scrollHeight;
 }
 
+function showTaskDetails(task) {
+  if (!task.details?.length) return;
+  const box = document.createElement("details");
+  box.className = "event task-details";
+  const label = document.createElement("summary");
+  label.textContent = "Детали · последние действия";
+  const list = document.createElement("ul");
+  for (const text of task.details) {
+    const line = document.createElement("li");
+    line.textContent = text;
+    list.append(line);
+  }
+  box.append(label, list);
+  appendToStream(box);
+}
+
 async function pollEvents() {
   if (!activeTask || polling) return;
   polling = true;
@@ -917,13 +923,18 @@ async function pollEvents() {
     const result = await api(`/tasks/${encodeURIComponent(activeTask.id)}/events?after=${activeTask.after}`);
     for (const item of result.events) {
       activeTask.after = Math.max(activeTask.after, item.id);
-      if (item.type === "assistant") appendAssistantChunk(item.text);
-      else if (item.type === "approval_required") {
+      if (item.type === "assistant") {
+        taskPhase = "";
+        appendAssistantChunk(item.text);
+      } else if (item.type === "approval_required") {
         if (Array.isArray(result.pending_approvals) &&
             !result.pending_approvals.includes(item.request_id)) continue;
         const taskId = activeTask.id;
         const card = document.createElement("div"); card.className = "event approval";
-        const description = document.createElement("div"); description.textContent = `${item.tool}: ${JSON.stringify(item.arguments)}`;
+        const args = item.tool === "run_command" && typeof item.arguments?.command === "string"
+          ? item.arguments.command : JSON.stringify(item.arguments);
+        const description = document.createElement("div");
+        description.textContent = `${item.workspace ? `Рабочая папка: ${item.workspace}\n` : ""}${item.tool}: ${args}`;
         const yes = document.createElement("button"); yes.textContent = "Разрешить"; yes.onclick = () => answerApproval(taskId, item.request_id, true);
         const no = document.createElement("button"); no.textContent = "Отклонить"; no.className = "deny"; no.onclick = () => answerApproval(taskId, item.request_id, false);
         card.append(description, yes, no);
@@ -931,25 +942,29 @@ async function pollEvents() {
         appendToStream(card);
       } else if (item.type === "complete") {
         if (item.summary) addEvent("Итог", item.summary);
-        if (item.changed_paths?.length) addEvent("Изменённые файлы", item.changed_paths.join(", "));
-        addEvent("Проверки", item.verification_required ? (item.verification_passed ? "Пройдены" : "Требуют внимания") : "Не требовались");
         appendTaskStats();
-      } else if (item.type === "tool_call") {
-        toolCallCount += 1;
+      } else if (item.type === "tool_phase") {
         breakAssistantStream();
-        addEvent("Инструмент", `${item.tool}: ${JSON.stringify(item.arguments)}`);
-      }
-      else if (item.type === "usage") updateStats(item);
+        taskPhase = item.text;
+      } else if (item.type === "tool_detail") {
+        const details = activeTask.details ??= [];
+        details.push(item.text);
+        if (details.length > 30) details.shift();
+        taskPhase = "";
+      } else if (item.type === "usage") updateStats(item);
       else if (item.type === "error") addEvent("Ошибка", item.text);
-      else if (item.type === "tool_result") addEvent("Результат инструмента", `${item.tool}: ${item.result}`);
     }
     if (typeof result.output === "string") showCodexSnapshot(activeTask, result.output);
     $("status").textContent = result.status === "running" ? "В работе…"
       : result.status === "waiting_approval" ? "Ожидает подтверждения"
       : ["complete", "completed"].includes(result.status) ? "Завершено"
       : result.status === "cancelled" ? "Отменено" : `Завершено: ${result.status}`;
+    if (result.status === "waiting_approval") taskPhase = "Ожидаю подтверждения";
+    else if (taskPhase === "Ожидаю подтверждения") taskPhase = "";
+    updateTyping();
     if (!["running", "waiting_approval"].includes(result.status)) {
       hideTyping();
+      showTaskDetails(activeTask);
       clearInterval(pollTimer); activeTask = null; $("send").disabled = false;
       $("codex-cancel").classList.add("hidden");
       await refreshSessions();

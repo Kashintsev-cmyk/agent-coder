@@ -696,6 +696,8 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   overflow-wrap: anywhere;
 }
 .event > .kind + div { max-height: 320px; overflow: auto; }
+.task-details > summary { cursor: pointer; }
+.task-details > ul { margin: 6px 0 0; padding-inline-start: 20px; }
 .event .kind {
   display: block;
   margin-bottom: 3px;

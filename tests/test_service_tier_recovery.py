@@ -85,7 +85,7 @@ async def test_telegram_provider_error_offers_resume_without_auto_run(monkeypatc
             pass
 
     class Runner:
-        def __init__(self, *_):
+        def __init__(self, *_, **__):
             pass
 
         def events(self):

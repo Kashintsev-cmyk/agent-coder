@@ -632,7 +632,12 @@ async def _run_task(
             await bot.send_message(chat_id, "Эта задача требует Agent Coder.")
             return
         status_msg = await bot.send_message(chat_id, "⏺ Начинаю...")
-        runner = _TaskRunner(bot, chat_id, status_msg.message_id)
+        runner = _TaskRunner(
+            bot,
+            chat_id,
+            status_msg.message_id,
+            workspace=getattr(session, "workspace", ""),
+        )
 
         client = LLMClient()
         await client.start()
@@ -786,6 +791,11 @@ async def _run_task(
         with suppress(Exception):
             await bot.send_message(chat_id, f"❌ Ошибка: {e}")
     finally:
+        if runner is not None:
+            try:
+                await runner.finish()
+            except Exception as e:
+                logger.warning("runner.finish() failed: %s", e)
         if client is not None:
             try:
                 await client.close()

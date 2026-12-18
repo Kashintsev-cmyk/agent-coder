@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import pytest
+
 from agent_coder.agent.session import Session
 from agent_coder.config import config
+from agent_coder.telegram import executor_state
 from agent_coder.telegram.handlers.commands import _apply_recommended_model
+
+
+@pytest.fixture(autouse=True)
+def _use_agent_executor(monkeypatch):
+    monkeypatch.setattr(executor_state, "codex_enabled", lambda: False)
 
 
 def _session(model: str | None = None) -> Session:

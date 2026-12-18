@@ -12,29 +12,62 @@ import logging
 import re
 import time
 import uuid
+from collections import OrderedDict, deque
 from contextlib import suppress
 
-from aiogram import Bot
+from aiogram import Bot, F
 from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from agent_coder.agent.loop import LoopEvents
 from agent_coder.config import config
+from agent_coder.llm.types import ToolCall
 from agent_coder.telegram import keyboards, renderer
 from agent_coder.telegram.renderer import html_escape
+from agent_coder.tools.registry import ToolStatus
+from agent_coder.ui.tool_activity import tool_detail, tool_phase
 
-from .shared import _pending
+from .shared import _pending, router
 
 logger = logging.getLogger(__name__)
+# Recent details only; callbacks are scoped to the chat and original message.
+_details: OrderedDict[tuple[int, int], str] = OrderedDict()
+
+
+@router.callback_query(F.data == "agent_details")
+async def cb_details(query: CallbackQuery) -> None:
+    message = query.message
+    if not isinstance(message, Message) or message.chat.type != "private":
+        await query.answer("Детали доступны только в личном чате.", show_alert=True)
+        return
+    text = _details.get((message.chat.id, message.message_id))
+    if text is None:
+        await query.answer("Детали больше недоступны.", show_alert=True)
+        return
+    await query.answer()
+    parts = _split_for_telegram(f"<b>Детали</b>\n\n<pre>{html_escape(text)}</pre>")
+    for part in parts:
+        await message.answer(part, parse_mode="HTML")
 
 
 class _TaskRunner:
     """Собирает события агента и обновляет одно сообщение в Telegram."""
 
-    def __init__(self, bot: Bot, chat_id: int, message_id: int) -> None:
+    def __init__(
+        self, bot: Bot, chat_id: int, message_id: int, *, workspace: str = ""
+    ) -> None:
         self.bot = bot
         self.chat_id = chat_id
         self.message_id = message_id
+        self.workspace = workspace
         self.buffer: list[str] = []
+        self.phase = "Работаю"
+        self.details: deque[str] = deque(maxlen=30)
         self.last_text: str = ""
         self.last_edit: float = 0.0
         self.approval_msg_id: int | None = None
@@ -46,47 +79,58 @@ class _TaskRunner:
     def events(self) -> LoopEvents:
         return LoopEvents(
             on_assistant_text=self._on_text,
-            on_reasoning=self._on_reasoning,
             on_tool_call=self._on_tool_call,
-            on_tool_result=self._on_tool_result,
-            on_usage=self._on_usage,
+            on_tool_result=lambda _tc, _result: None,
+            on_tool_status=self._on_tool_status,
+            on_usage=lambda _usage: None,
             on_error=self._on_error,
             request_approval=self._request_approval,
-            on_compression=self._on_compression,
         )
 
-    async def _on_reasoning(self, text: str) -> None:
-        """Рассуждения модели — свёрнутый блок перед текстом ответа."""
-        block = renderer.render_reasoning(text)
-        if block:
-            self.buffer.append(block)
-            await self._schedule_edit()
-
     async def _on_text(self, text: str) -> None:
+        self.phase = "Работаю"
         self.buffer.append(renderer.render_assistant_text(text))
         await self._schedule_edit()
 
-    async def _on_tool_call(self, tc) -> None:
-        self.buffer.append(renderer.render_tool_call(tc))
-        await self._schedule_edit()
+    async def _on_tool_call(self, tc: ToolCall) -> None:
+        if (phase := tool_phase(tc)) != self.phase:
+            self.phase = phase
+            await self._schedule_edit()
 
-    async def _on_tool_result(self, tc, result: str) -> None:
-        self.buffer.append(renderer.render_tool_result(tc, result))
-        await self._schedule_edit()
-
-    async def _on_usage(self, usage) -> None:
-        self.buffer.append(renderer.render_usage(usage))
-        await self._schedule_edit()
+    def _on_tool_status(
+        self, tc: ToolCall, status: ToolStatus, exit_code: int | None
+    ) -> None:
+        self.details.append(tool_detail(tc, status, exit_code))
+        self.phase = "Работаю"
 
     async def _on_error(self, msg: str) -> None:
         self.buffer.append(f"✗ <b>{html_escape(msg)}</b>")
-        await self._schedule_edit()
-
-    async def _on_compression(self, comp) -> None:
-        """Явный лог сжатия истории: пользователь видит, когда оно сработало."""
-        self.buffer.append(renderer.render_compression(comp))
-        self.last_edit = 0.0  # событие редкое — показываем сразу, без троттлинга
         await self.flush()
+
+    async def finish(self) -> None:
+        self.phase = ""
+        await self.flush()
+        if self.chat_id <= 0 or not self.details:
+            return
+        key = (self.chat_id, self.message_id)
+        _details[key] = "\n".join(self.details)
+        _details.move_to_end(key)
+        while len(_details) > 100:
+            _details.popitem(last=False)
+        with suppress(TelegramBadRequest):
+            await self.bot.edit_message_reply_markup(
+                chat_id=self.chat_id,
+                message_id=self.message_id,
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(
+                                text="Детали", callback_data="agent_details"
+                            ),
+                        ]
+                    ],
+                ),
+            )
 
     async def _schedule_edit(self) -> None:
         now = time.monotonic()
@@ -96,7 +140,9 @@ class _TaskRunner:
         await self.flush()
 
     async def flush(self) -> None:
-        text = _join_buffer(self.buffer) if self.buffer else "⏺ Работаю..."
+        blocks = [f"⏺ <i>{self.phase}…</i>"] if self.phase else []
+        blocks.extend(self.buffer)
+        text = _join_buffer(blocks) if blocks else "Запуск окончен."
         if text == self.last_text:
             return
         self.last_text = text
@@ -201,17 +247,19 @@ class _TaskRunner:
         _pending[request_id] = future
 
         args_text = json.dumps(tc.arguments, ensure_ascii=False, indent=2)
-        if len(args_text) > 800:
-            args_text = args_text[:800] + "…"
+        command = tc.arguments.get("command")
+        if tc.name == "run_command" and isinstance(command, str):
+            args_text = command
 
         text = (
             f"⚠️ <b>Подтверждение</b>\n\n"
             f"<code>{html_escape(tc.name)}</code>\n"
+            f"Рабочая папка: <code>{html_escape(self.workspace)}</code>\n"
             f"<pre>{html_escape(args_text)}</pre>"
         )
+        parts = _split_for_telegram(text)
 
-        # Сбрасываем накопленный вывод, чтобы сообщение с кнопками оказалось
-        # самым нижним (а не выше свежих «продолжений» лога).
+        self.phase = "Ожидаю подтверждения"
         await self.flush()
 
         # Отправляем НОВОЕ сообщение, а не редактируем предыдущее: так кнопки
@@ -226,9 +274,11 @@ class _TaskRunner:
             self.approval_msg_id = None
 
         try:
+            for part in parts[:-1]:
+                await self.bot.send_message(self.chat_id, part, parse_mode="HTML")
             msg = await self.bot.send_message(
                 self.chat_id,
-                text,
+                parts[-1],
                 reply_markup=keyboards.approval_keyboard(request_id),
                 parse_mode="HTML",
             )
@@ -236,6 +286,7 @@ class _TaskRunner:
         except Exception as e:
             logger.error("approval send failed: %s", e)
             _pending.pop(request_id, None)
+            self.phase = "Работаю"
             return False
 
         try:
@@ -253,6 +304,7 @@ class _TaskRunner:
             return False
         finally:
             _pending.pop(request_id, None)
+            self.phase = "Работаю"
 
 
 def _join_buffer(buffer: list[str]) -> str:

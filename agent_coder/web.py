@@ -14,13 +14,14 @@ from typing import Any
 
 from aiohttp import web
 
-from agent_coder.agent.loop import AgentLoop, LoopEvents
+from agent_coder.agent.loop import AgentLoop, LoopEvents, summarize_result
 from agent_coder.agent.session import Session
 from agent_coder.codex.changes import inspect_git
 from agent_coder.codex.local_rpc import RpcError, call
 from agent_coder.config import WEB_HOST, WEB_PORT, config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import router
+from agent_coder.llm.types import ToolCall
 from agent_coder.log_safety import mask_secrets
 from agent_coder.model_catalog import catalog
 from agent_coder.models import (
@@ -35,6 +36,8 @@ from agent_coder.scaffold import OPTIONS, ProjectProfile, scaffold_project
 from agent_coder.standard.paths import bots_dir
 from agent_coder.telegram.handlers.shared import _list_projects
 from agent_coder.tools import build_registry
+from agent_coder.tools.registry import ToolStatus
+from agent_coder.ui.tool_activity import tool_detail, tool_phase
 from agent_coder.web_auth import (
     csrf_token,
     issue_session,
@@ -677,6 +680,7 @@ async def _run_task(
             request_id=request_id,
             tool=pending.tool_name,
             arguments=pending.arguments,
+            workspace=session.workspace,
         )
         try:
             return await asyncio.wait_for(future, timeout=10 * 60)
@@ -688,13 +692,18 @@ async def _run_task(
             if web_task.status == "waiting_approval":
                 web_task.status = "running"
 
+    def tool_started(tc: ToolCall) -> None:
+        emit("tool_phase", text=tool_phase(tc))
+
+    def tool_finished(tc: ToolCall, status: ToolStatus, exit_code: int | None) -> None:
+        emit("tool_detail", text=tool_detail(tc, status, exit_code))
+
     usage_model_info = catalog.get(session.model)
     events = LoopEvents(
         on_assistant_text=lambda text: emit("assistant", text=text),
-        on_tool_call=lambda tc: emit("tool_call", tool=tc.name, arguments=tc.arguments),
-        on_tool_result=lambda tc, result: emit(
-            "tool_result", tool=tc.name, result=result[:20_000]
-        ),
+        on_tool_call=tool_started,
+        on_tool_result=lambda _tc, _result: None,
+        on_tool_status=tool_finished,
         on_usage=lambda usage: emit(
             "usage",
             input_tokens=usage.input_tokens,
@@ -729,7 +738,7 @@ async def _run_task(
         web_task.status = "complete" if result.completed else "stopped"
         emit(
             "complete",
-            summary=result.final_text,
+            summary=summarize_result(result) if result.completed else "",
             completed=result.completed,
             cost=result.task_cost,
             changed_paths=list(result.changed_paths),

@@ -145,6 +145,8 @@ class LoopEvents:
     # Необязательный: вызывается после успешного сжатия истории.
     # None — UI про сжатие не уведомляем (например, CLI-режим).
     on_compression: Callable[[Any], Any] | None = None
+    # Metadata-only result for conversational UIs; never receives tool output.
+    on_tool_status: Callable[[ToolCall, ToolStatus, int | None], Any] | None = None
 
 
 @dataclass
@@ -1245,7 +1247,7 @@ class AgentLoop:
                 # Фиксируем эпоху до следующего approval и до асинхронного UI.
                 persist_watchdog()
                 self.session.save()
-                await _maybe_await(self.events.on_tool_result, tc, tool_outcome.output)
+                await self._emit_tool_result(tc, tool_outcome)
 
             if (
                 local_push_passed
@@ -1477,6 +1479,16 @@ class AgentLoop:
             task_tokens=task_tokens,
         )
 
+    async def _emit_tool_result(
+        self, tc: ToolCall, outcome: ToolExecutionResult
+    ) -> None:
+        if self.events.on_tool_status is not None:
+            await _maybe_await(
+                self.events.on_tool_status, tc, outcome.status, outcome.exit_code
+            )
+        else:
+            await _maybe_await(self.events.on_tool_result, tc, outcome.output)
+
     async def _handle_tool_call(
         self, tc: ToolCall, *, emit_result: bool = True
     ) -> tuple[ToolExecutionResult, str | None]:
@@ -1553,7 +1565,7 @@ class AgentLoop:
             tc, outcome.output, save=emit_result, outcome=outcome
         )
         if emit_result:
-            await _maybe_await(self.events.on_tool_result, tc, outcome.output)
+            await self._emit_tool_result(tc, outcome)
 
         if not full_result_available:
             outcome = _replace_tool_outcome(

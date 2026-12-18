@@ -51,7 +51,9 @@ def test_streaming_and_typing():
         "assistant-чанки должны склеиваться в один пузырь"
     )
     assert "showTyping" in js and "hideTyping" in js, "нужен индикатор прогресса"
-    assert "toolCallCount" in js, "прогресс должен считать вызовы инструментов"
+    assert 'item.type === "tool_phase"' in js, "прогресс должен показывать этап работы"
+    assert 'document.createElement("details")' in js, "журнал свёрнут по умолчанию"
+    assert 'item.type === "tool_result"' not in js, "сырой вывод не нужен в чате"
     assert "resetTaskUi" in js, "state между задачами должен сбрасываться"
     css = (WEB / "style.css").read_text(encoding="utf-8")
     assert ".typing" in css

@@ -78,13 +78,16 @@ class _FakeBot:
 
 
 class _FakeRunner:
-    def __init__(self, *args) -> None:
+    def __init__(self, *args, **kwargs) -> None:
         pass
 
     def events(self):
         return SimpleNamespace()
 
     async def flush(self) -> None:
+        pass
+
+    async def finish(self) -> None:
         pass
 
 
@@ -103,6 +106,7 @@ async def test_auto_continue_runs_next_wave_then_shows_continue_button(
     monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
     monkeypatch.setattr(task_handlers.config, "MAX_AUTO_CONTINUE", 1)
+    monkeypatch.setattr(task_handlers.executor_state, "codex_enabled", lambda: False)
     results = [
         SimpleNamespace(
             watchdog_triggered=False,
@@ -137,6 +141,7 @@ async def test_auto_continue_runs_next_wave_then_shows_continue_button(
     session = SimpleNamespace(
         id="session-1",
         task_state={"id": "task-1"},
+        completed=False,
         yolo=False,
         save=lambda: None,
     )
