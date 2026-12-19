@@ -414,7 +414,7 @@ async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
         if project is None:
             return False
         path = Path(project).resolve()
-        if task_for(path) is None and (direct_request(task) or not is_production(path)):
+        if task_for(path) is None:
             if "--" not in path.name:
                 before = await asyncio.to_thread(commits_ahead, path)
                 asyncio.create_task(_offer_push_after(bot, chat_id, path, before))

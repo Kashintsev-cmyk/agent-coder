@@ -20,7 +20,7 @@ def test_auto_mode_in_web(monkeypatch: pytest.MonkeyPatch) -> None:
     owner = config.TELEGRAM_USER_ID
     wanted = web_mod._turnkey_wanted
     monkeypatch.setattr(tk, "is_production", lambda path: path.name == "prod")
-    assert wanted(_session("/b/prod", owner), "исправь ошибку")  # type: ignore[arg-type]
+    assert not wanted(_session("/b/prod", owner), "исправь ошибку")  # type: ignore[arg-type]
     assert not wanted(_session("/b/prod", owner), "исправь ошибку прямо в проекте")  # type: ignore[arg-type]
     assert not wanted(_session("/b/dev", owner), "исправь ошибку")  # type: ignore[arg-type]
     assert wanted(_session("/b/dev", owner), "исправь ошибку под ключ")  # type: ignore[arg-type]

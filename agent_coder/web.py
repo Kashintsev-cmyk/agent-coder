@@ -791,9 +791,7 @@ def _turnkey_wanted(session: Session, prompt: str) -> bool:
         or tp.is_excluded(workspace)
     ):
         return False
-    return tk.wants_copy(prompt) or (
-        tk.is_production(workspace) and not tk.direct_request(prompt)
-    )
+    return tk.wants_copy(prompt)
 
 
 def _turnkey_finish(

@@ -23,8 +23,8 @@ def test_dev_project_allowed(home: Path) -> None:
     assert it._development_project(home / "bots" / "dev")
 
 
-def test_prod_and_copies_not_allowed(home: Path) -> None:
-    assert not it._development_project(home / "bots" / "prod")
+def test_any_main_folder_allowed_copies_follow_grants(home: Path) -> None:
+    assert it._development_project(home / "bots" / "prod")
     assert not it._development_project(home / "bots" / "dev--copy")
 
 
@@ -36,11 +36,6 @@ def test_outside_roots_and_worktrees_not_allowed(home: Path) -> None:
     worktree.mkdir()
     (worktree / ".git").write_text("gitdir: /x\n")
     assert not it._development_project(worktree)
-
-
-def test_unknown_services_map_means_production(home: Path) -> None:
-    (home / ".local" / "bin" / "botproject").unlink()
-    assert not it._development_project(home / "bots" / "dev")
 
 
 def test_switch_off(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -87,10 +87,8 @@ def _development_project(workspace: Path) -> bool:
         return False
     roots = {Path.home() / "bots", Path.home() / "projects"}
     git = workspace / ".git"
-    if workspace.parent not in roots or git.is_symlink() or not git.is_dir():
-        return False
-    services = _services_map()
-    return services is not None and not services.get(workspace.name)
+    # Рабочая папка проекта: правка, проверки и коммиты.
+    return workspace.parent in roots and not git.is_symlink() and git.is_dir()
 
 
 def check_project_files(workspace: Path) -> None:
