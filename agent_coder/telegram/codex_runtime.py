@@ -12,6 +12,7 @@ from pathlib import Path
 
 from agent_coder.codex.limits import crossing, windows
 from agent_coder.codex.manager import CodexSessionManager
+from agent_coder.codex.messages import extract_message
 from agent_coder.codex.models import OwnerRef
 from agent_coder.codex.reasoning import extract_summary
 from agent_coder.codex.task_state import TaskRegistry
@@ -202,6 +203,7 @@ async def execute(
     session_id: str | None = None,
     on_output=None,
     on_reasoning=None,
+    on_assistant_text=None,
     on_quota=None,
 ) -> tuple[str, str]:
     identity = owner(chat_id)
@@ -262,6 +264,7 @@ async def execute(
         chunks: list[str] = []
         remaining = 1024 * 1024
         last_snapshot = 0.0
+        seen_messages: set[str] = set()
         async for event in handle.events():
             if monitor:
                 if event["method"] == "account/rateLimits/updated":
@@ -277,7 +280,32 @@ async def execute(
                     await on_reasoning(summary)
                 except Exception:
                     logging.getLogger(__name__).warning("Codex summary callback failed")
+            message = extract_message(event)
+            if message is not None and message.item_id not in seen_messages:
+                seen_messages.add(message.item_id)
+                if message.phase == "commentary":
+                    if snapshot is not None:
+                        snapshot.assistant(message.text)
+                    if on_assistant_text is not None:
+                        try:
+                            await on_assistant_text(message.text)
+                        except Exception:
+                            logging.getLogger(__name__).warning(
+                                "Codex assistant callback failed"
+                            )
+                elif remaining:
+                    part = ("\\n\\n" if chunks else "") + message.text
+                    chunks.append(part[:remaining])
+                    remaining -= len(chunks[-1])
+                    if snapshot is not None:
+                        snapshot.update_output("".join(chunks))
+                    if on_output is not None:
+                        on_output("".join(chunks))
+
             delta = extract_delta(event)
+            params = event.get("params")
+            if isinstance(params, dict) and params.get("itemId"):
+                delta = ""
             if delta and remaining:
                 chunks.append(delta[:remaining])
                 remaining -= len(chunks[-1])

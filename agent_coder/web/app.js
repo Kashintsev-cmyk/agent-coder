@@ -25,9 +25,6 @@ let taskPhase = "";
 let taskStartedAt = 0;
 let typingEl = null;
 let typingTimer = null;
-let taskInput = 0;
-let taskOutput = 0;
-let taskCost = 0;
 let searchMatches = [];
 let searchIndex = -1;
 
@@ -35,9 +32,6 @@ function resetTaskUi() {
   currentAssistantBubble = null;
   taskPhase = "";
   taskStartedAt = 0;
-  taskInput = 0;
-  taskOutput = 0;
-  taskCost = 0;
   hideTyping();
 }
 
@@ -329,9 +323,6 @@ function updateStats(usage) {
   const context = Number(usage.context_tokens) || inp;
   totalTokens += inp + out;
   totalCost += cost;
-  taskInput += inp;
-  taskOutput += out;
-  taskCost += cost;
   const incStat = (id, val) => {
     const el = $(id);
     if (!el) return;
@@ -351,19 +342,6 @@ function updateStats(usage) {
     const limit = Number(usage.context_limit) || 0;
     ctxEl.textContent = `${context.toLocaleString()} / ${limit.toLocaleString()}`;
   }
-}
-
-function appendTaskStats() {
-  if (!taskInput && !taskOutput && !taskCost) return;
-  const el = document.createElement("div");
-  el.className = "event task-stats";
-  const kind = document.createElement("span"); kind.className = "kind"; kind.textContent = "Метрики";
-  const body = document.createElement("div");
-  body.textContent =
-    `вход: ${taskInput.toLocaleString()} · выход: ${taskOutput.toLocaleString()} · стоимость: $${taskCost.toFixed(4)}`;
-  el.append(kind, body);
-  breakAssistantStream();
-  appendToStream(el);
 }
 
 // --- поиск по чату ---
@@ -1354,10 +1332,12 @@ async function pollEvents() {
       activeTask.after = Math.max(activeTask.after, item.id);
       if (item.type === "status") { addEvent("Под ключ", item.text); continue; }
       if (item.type === "turnkey_report") { renderTurnkey(item.text, item.slug, item.buttons || []); continue; }
-      if (item.type === "complete" && item.turnkey) { appendTaskStats(); continue; }
+      if (item.type === "complete" && item.turnkey) continue;
       if (item.type === "assistant") {
         taskPhase = "";
+        if (currentExecutor === "codex") breakAssistantStream();
         appendAssistantChunk(item.text);
+        if (currentExecutor === "codex") breakAssistantStream();
       } else if (item.type === "reasoning") {
         if (typeof item.text === "string" && item.text.trim()) {
           breakAssistantStream();
@@ -1388,7 +1368,6 @@ async function pollEvents() {
         appendToStream(card);
       } else if (item.type === "complete") {
         if (item.summary) addEvent("Итог", item.summary);
-        appendTaskStats();
       } else if (item.type === "tool_phase") {
         breakAssistantStream();
         taskPhase = item.text;

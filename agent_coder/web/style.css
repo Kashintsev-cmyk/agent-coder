@@ -722,7 +722,6 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   font-weight: 600;
 }
 .event.approval button.deny { border: 1px solid var(--danger-border); background: transparent; color: var(--danger); }
-.event.task-stats { border-style: dashed; background: transparent; color: var(--muted); font-size: var(--fs-sm); }
 
 .typing {
   display: inline-flex;

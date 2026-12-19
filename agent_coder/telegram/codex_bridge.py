@@ -55,6 +55,9 @@ class Job:
     def update_output(self, text):
         self.output = stream_snapshot(text)
 
+    async def emit_assistant(self, text: str) -> None:
+        self.emit("assistant", text=public_text(text))
+
     async def emit_reasoning(self, text: str) -> None:
         self.emit("reasoning", text=public_text(text))
 
@@ -455,6 +458,7 @@ class Bridge:
                         session_id=session.id,
                         on_output=job.update_output,
                         on_reasoning=job.emit_reasoning,
+                        on_assistant_text=job.emit_assistant,
                         on_quota=lambda decision: job.emit(
                             "status", text=quota_message(decision)
                         ),
@@ -565,6 +569,7 @@ class Bridge:
                         session_id=target.id,
                         on_output=job.update_output,
                         on_reasoning=job.emit_reasoning,
+                        on_assistant_text=job.emit_assistant,
                         on_quota=lambda decision: job.emit(
                             "status", text=quota_message(decision)
                         ),

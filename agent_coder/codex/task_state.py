@@ -24,6 +24,17 @@ class TaskSnapshot:
         if not self.finished:
             self.output = stream_snapshot(text)
 
+    def assistant(self, text: str) -> None:
+        if not self.finished:
+            self.sequence += 1
+            self.events.append(
+                {
+                    "id": self.sequence,
+                    "type": "assistant",
+                    "text": public_text(text),
+                }
+            )
+
     def reasoning(self, text: str) -> None:
         if not self.finished:
             self.sequence += 1

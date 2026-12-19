@@ -405,6 +405,9 @@ async def _run_codex(
                         logger.warning("Codex summary delivery failed")
                         break
 
+        async def show_assistant(text: str) -> None:
+            await answer(bot, chat_id, text)
+
         def show_quota(decision):
             async def notify():
                 with suppress(Exception):
@@ -423,6 +426,7 @@ async def _run_codex(
             monitor,
             session_id=sid,
             on_reasoning=show_reasoning,
+            on_assistant_text=show_assistant,
             on_quota=show_quota,
         )
     except QuotaAdmissionError as exc:

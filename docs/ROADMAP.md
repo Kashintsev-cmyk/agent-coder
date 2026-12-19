@@ -247,3 +247,30 @@
 2. Новые подтверждённые баги и техдолг вести в `FINDINGS.md`; профильные детали оставлять в своих документах.
 3. Закрытые инициативы убирать из активных разделов и при необходимости оставлять в истории профильного документа.
 4. Не считать старый локальный roadmap или результаты benchmark подтверждением текущего состояния.
+
+### Unified Web/PWA and Telegram output — 2026-12-19
+
+Implemented:
+- Removed per-answer metrics from Web/PWA chat.
+- Preserved aggregate session statistics.
+- Added shared Codex public assistant message extraction and delivery.
+- Connected intermediate commentary to Telegram and Web/PWA.
+- Preserved collapsible public reasoning summaries.
+- Applied moderation checks to completed Codex messages.
+- Preserved AgentLoop streaming.
+- Updated PWA shell cache to v13.
+
+Validation:
+- Python: 2621 passed, live Codex smoke tests excluded.
+- JavaScript: 49 passed.
+- Ruff and git diff --check: passed.
+
+Remaining:
+- UI-1: Persist intermediate assistant messages and reasoning.
+- UI-2: Improve ordered message recovery and history reconciliation.
+- UI-3: Verify interrupted messages and legacy delta compatibility.
+- UI-4: Unify AgentLoop completion summaries and task details.
+- UI-5: Verify live provider output in Telegram and PWA.
+- UI-6: Review bounded event retention and message delivery failures.
+
+No additional model calls or automatic model/effort changes.

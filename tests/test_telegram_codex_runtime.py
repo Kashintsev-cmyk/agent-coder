@@ -426,3 +426,64 @@ async def test_registry_full_does_not_stop_execution(fake_manager, monkeypatch):
     assert registry.get(100, "existing-task") is existing
     assert registry.get(100, "overflow-task") is None
     assert not runtime.busy(100)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("callback_fails", [False, True])
+async def test_public_assistant_callback(fake_manager, callback_fails):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    def message(item_id, text, phase):
+        return {
+            "method": "item/completed",
+            "params": {
+                "item": {
+                    "type": "agentMessage",
+                    "id": item_id,
+                    "text": text,
+                    "phase": phase,
+                }
+            },
+        }
+
+    async def events():
+        commentary = message("m1", "Checking files", "commentary")
+        yield commentary
+        yield commentary
+        yield {
+            "method": "item/commandExecution/outputDelta",
+            "params": {"delta": "Internal output"},
+        }
+        yield message("m2", "Cause found", "commentary")
+        yield message("m3", "Done", "final_answer")
+        yield {
+            "method": "item/agentMessage/delta",
+            "params": {"delta": "Done", "itemId": "m3"},
+        }
+
+    fake_manager.submit.return_value = SimpleNamespace(
+        id="public-task",
+        events=events,
+        wait=AsyncMock(
+            return_value=SimpleNamespace(status=SimpleNamespace(value="completed"))
+        ),
+    )
+
+    callback = AsyncMock()
+    if callback_fails:
+        callback.side_effect = RuntimeError("Delivery failed")
+
+    result = await runtime.execute(
+        100,
+        "prompt",
+        "public-request",
+        on_assistant_text=callback,
+    )
+
+    assert result == ("Done", "completed")
+    assert [call.args[0] for call in callback.await_args_list] == [
+        "Checking files",
+        "Cause found",
+    ]
+    assert not runtime.busy(100)
