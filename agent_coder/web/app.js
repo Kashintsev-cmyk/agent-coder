@@ -927,6 +927,12 @@ function renderTurnkey(text, slug, buttons) {
     button.type = "button"; button.textContent = label;
     if (action === "drop") button.className = "deny";
     button.onclick = async () => {
+      if (action === "push") {
+        // Тот же путь, что и в меню ⎇: предпросмотр → подтверждение → push.
+        $("project-operation").value = "push";
+        $("project-operation-run").click();
+        return;
+      }
       card.querySelectorAll("button").forEach(item => { item.disabled = true; });
       try {
         const result = await api(`/turnkey/${encodeURIComponent(slug)}/${encodeURIComponent(action)}`, { method: "POST" });

@@ -1,4 +1,4 @@
-"""Режим «под ключ» в Telegram: включение, маршрутизация и кнопки отчёта."""
+"""Telegram-обёртка «под ключ»: переключатель, маршрут через ядро, кнопки."""
 
 import ast
 import asyncio
@@ -8,12 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from agent_coder import task_pipeline as tp
+from agent_coder import turnkey as core
 from agent_coder.telegram.handlers import turnkey
-
-PREPARED = tp.Prepared(
-    source=Path("/b/app"), clone=Path("/b/app--fix-1218000000"),
-    branch="agent/fix-1218000000", slug="fix-1218000000",
-)  # fmt: skip
 
 
 def _message(chat: int = 1) -> SimpleNamespace:
@@ -34,8 +30,7 @@ def test_enabled_by_default_and_switchable(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv(turnkey.TURNKEY_ENV, "0")
     assert not turnkey.enabled(1)
     turnkey._enabled[1] = False
-    msg = _message()
-    assert asyncio.run(turnkey.maybe_start(None, msg, "задача")) is False  # type: ignore[arg-type]
+    assert asyncio.run(turnkey.maybe_start(None, _message(), "задача")) is False  # type: ignore[arg-type]
     turnkey._enabled.clear()
 
 
@@ -47,20 +42,36 @@ def test_excluded_project_runs_normally(
     turnkey._enabled[1] = True
     monkeypatch.setenv(tp.EXCLUDED_ENV, "futures_3.0")
     monkeypatch.setattr(turnkey.executor_state, "get_project", lambda chat: project)
+    monkeypatch.setattr(core, "commits_ahead", lambda path: 0)
     msg = _message()
-    assert asyncio.run(turnkey.maybe_start(None, msg, "сделай под ключ")) is False  # type: ignore[arg-type]
+
+    async def scenario() -> bool:
+        result = await turnkey.maybe_start(None, msg, "сделай под ключ")  # type: ignore[arg-type]
+        await asyncio.sleep(0)
+        return result
+
+    assert asyncio.run(scenario()) is False
     assert "исключён" in msg.answers[0]
     turnkey._enabled.clear()
 
 
-def test_report_buttons() -> None:
-    ok = turnkey.report_keyboard(PREPARED, True).inline_keyboard[0]
-    assert [b.callback_data for b in ok] == [
-        "tk:publish:fix-1218000000",
-        "tk:drop:fix-1218000000",
+def test_keyboard_from_core_reply() -> None:
+    reply = core.Reply(
+        "x",
+        "fix-1",
+        [core.Button("📤 Опубликовать", "publish"), core.Button("🗑", "drop")],
+    )
+    markup = turnkey.keyboard(reply)
+    assert markup is not None
+    assert [row[0].callback_data for row in markup.inline_keyboard] == [
+        "tk:publish:fix-1",
+        "tk:drop:fix-1",
     ]
-    bad = turnkey.report_keyboard(PREPARED, False).inline_keyboard[0]
-    assert [b.callback_data for b in bad] == ["tk:drop:fix-1218000000"]
+    assert turnkey.keyboard(core.Reply("без кнопок")) is None
+    offer = core.push_offer(Path("/b/app"), 0, 1)
+    assert offer is not None
+    push = turnkey.keyboard(offer)
+    assert push is not None and push.inline_keyboard[0][0].callback_data == "tk:push:-"
 
 
 def test_text_tasks_go_through_turnkey_first() -> None:
@@ -77,83 +88,27 @@ def test_text_tasks_go_through_turnkey_first() -> None:
     ) or "maybe_start" in ast.unparse(handler.body[1])
 
 
-def test_turnkey_never_pushes_or_merges() -> None:
+def test_adapter_never_pushes_or_merges_itself() -> None:
     code = Path(turnkey.__file__).read_text(encoding="utf-8").split('"""', 2)[2]
     for forbidden in ("push_operation", "gh pr merge", "merge --", "systemctl"):
         assert forbidden not in code
 
 
-def test_report_is_short_on_success() -> None:
-    raw = "pytest: ok\npytest: exit 0\n........ [100%]\n8 passed in 0.01s"
-    text = turnkey.report_text(PREPARED, True, raw)
-    assert "Тесты: 8 прошли" in text
-    assert "exit 0" not in text and "[100%]" not in text
-
-
-def test_questions_go_to_project_tasks_to_copy() -> None:
-    assert turnkey.is_question("посмотри незакоммиченные файлы")
-    assert turnkey.is_question("Почему падает CI?")
-    assert turnkey.is_question("какие службы запущены")
-    assert not turnkey.is_question("исправь ошибки в calc.py")
-    assert not turnkey.is_question("посмотри и исправь падающий тест")
-    assert not turnkey.is_question("добавь раздел в README")
-
-
-def test_snapshot_ignores_git_and_caches(tmp_path: Path) -> None:
-    (tmp_path / "a.py").write_text("x")
-    for skipped in (".git/HEAD", ".venv/bin/python", "pkg/__pycache__/m.pyc"):
-        path = tmp_path / skipped
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("y")
-    assert set(turnkey.snapshot(tmp_path)) == {"a.py"}
-
-
-def test_merge_requires_button_and_never_force() -> None:
-    code = Path(turnkey.__file__).read_text(encoding="utf-8")
-    assert '"merge"' in code and "merge_pull_request" in code
-    pipeline = Path(tp.__file__).read_text(encoding="utf-8")
-    assert "--force" not in pipeline and "--admin" not in pipeline
-    assert '"--ff-only"' in pipeline
-
-
-def test_copy_only_on_explicit_request() -> None:
-    assert turnkey.wants_copy("исправь calc.py под ключ")
-    assert turnkey.wants_copy("сделай в отдельной копии")
-    assert turnkey.wants_copy("Добавь раздел, через pull request")
-    assert not turnkey.wants_copy("исправь calc.py")
-    assert not turnkey.wants_copy("закоммить изменения")
-
-
-def test_commands_never_start_turnkey(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_commands_never_start_turnkey() -> None:
     turnkey._enabled[1] = True
-    msg = _message()
     for text in ("/stage", "/commit под ключ", " /push"):
-        assert asyncio.run(turnkey.maybe_start(None, msg, text)) is False  # type: ignore[arg-type]
+        assert asyncio.run(turnkey.maybe_start(None, _message(), text)) is False  # type: ignore[arg-type]
     turnkey._enabled.clear()
 
 
-def test_auto_mode_by_project_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    import agent_coder.isolated_tests as it
-
-    monkeypatch.setattr(it, "_services_map", lambda: {"prod": ["prod-bot"]})
-    assert turnkey.is_production(Path("/b/prod"))
-    assert not turnkey.is_production(Path("/b/dev"))
-    assert not turnkey.is_production(Path("/b/prod--copy"))
-    monkeypatch.setattr(it, "_services_map", lambda: None)
-    assert not turnkey.is_production(Path("/b/prod"))
-    assert turnkey.direct_request("поправь опечатку прямо в проекте")
-    assert not turnkey.direct_request("поправь опечатку")
-
-
-def test_dev_project_runs_in_place(
+def test_dev_project_runs_in_place_and_offers_push(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     project = tmp_path / "dev"
     project.mkdir()
     turnkey._enabled[1] = True
     monkeypatch.setattr(turnkey.executor_state, "get_project", lambda chat: project)
-    monkeypatch.setattr(turnkey, "is_production", lambda path: False)
-    monkeypatch.setattr(turnkey, "commits_ahead", lambda path: 0)
+    monkeypatch.setattr(core, "commits_ahead", lambda path: 0)
     offered: list[Path] = []
 
     async def offer(bot: object, chat: int, path: Path, before: int) -> None:
