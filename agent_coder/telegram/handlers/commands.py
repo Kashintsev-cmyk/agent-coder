@@ -189,7 +189,7 @@ async def cb_dashboard(query: CallbackQuery) -> None:
                 if (
                     not data.startswith(("srv", "mig:", "pc:yes:"))
                     and data != "pc:no"
-                    and executor_state.get_executor(chat) != "agent"
+                    and executor_state.get_executor(chat) == "codex"
                 ):
                     raise ValueError("Agent not selected")
                 await panel_callbacks.trigger(
@@ -208,7 +208,7 @@ async def cb_dashboard(query: CallbackQuery) -> None:
                 await codex_menu.export_git(message, action)
                 action = "git"
             elif action.startswith("agent_git:"):
-                if executor_state.get_executor(chat) != "agent":
+                if executor_state.get_executor(chat) == "codex":
                     raise ValueError("Agent not selected")
                 session = control_menu.agent_session(chat)
                 if not session:
@@ -285,7 +285,7 @@ async def cmd_projects(message: Message) -> None:
 
 async def _fork_session(message: Message, source_id: str, *, edit=False) -> None:
     chat_id = message.chat.id
-    if executor_state.get_executor(chat_id) != "agent":
+    if executor_state.get_executor(chat_id) == "codex":
         await message.answer("Для продолжения Agent Coder выбери его в меню.")
         return
     running = _running.get(chat_id)
@@ -293,6 +293,16 @@ async def _fork_session(message: Message, source_id: str, *, edit=False) -> None
         await message.answer(
             "Дождись завершения текущего запуска или используй /cancel."
         )
+        return
+    from agent_coder.llm.providers import executor_for
+
+    source = Session.load(source_id)
+    if (
+        source is None
+        or source.chat_id != chat_id
+        or executor_for(source.model) != executor_state.get_executor(chat_id)
+    ):
+        await message.answer("Сессия другого исполнителя недоступна.")
         return
     session = Session.fork(
         source_id,

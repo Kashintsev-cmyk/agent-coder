@@ -191,7 +191,11 @@ def models_keyboard(current_model: str) -> InlineKeyboardMarkup:
     from agent_coder.models import feature_badges
 
     rows = []
-    for m in catalog.all():
+    from agent_coder.llm.providers import executor_for, provider_models
+
+    for m in [*catalog.all(), *provider_models()]:
+        if executor_for(m.id) != executor_for(current_model):
+            continue
         mark = "✅" if m.id == current_model else "▫️"
         badges = feature_badges(m)
         text = f"{mark} {m.name} · {m.input_price:.1f}/{m.output_price:.0f}₽ · {m.context // 1000}k"
@@ -555,6 +559,15 @@ def executors_keyboard(
                 InlineKeyboardButton(
                     text=("✅ " if executor == "codex" else "") + "OpenAI Codex",
                     callback_data="ui:codex",
+                )
+            ]
+        )
+    for key, label in (("ollama", "Ollama / Qwen"), ("gigachat", "GigaChat")):
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=("✅ " if executor == key else "") + label,
+                    callback_data="ui:" + key,
                 )
             ]
         )

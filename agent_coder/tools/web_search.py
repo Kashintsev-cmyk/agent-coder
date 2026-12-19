@@ -112,6 +112,13 @@ async def _execute_result(
     if not query:
         return ToolExecutionResult("Ошибка: пустой query", ToolStatus.ERROR)
 
+    from agent_coder.llm.providers import executor_for
+
+    if executor_for(ctx.model) != "agent":
+        return ToolExecutionResult(
+            "Ошибка: внешний LLM-поиск отключён для этого исполнителя", ToolStatus.ERROR
+        )
+
     # Поисковая модель независима от активной модели сессии.
     model = config.WEB_SEARCH_MODEL
     if not model:

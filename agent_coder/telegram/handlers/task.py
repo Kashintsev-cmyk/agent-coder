@@ -274,10 +274,14 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
         await query.answer("Эта задача уже закрыта или изменена", show_alert=True)
         return
 
+    from agent_coder.llm.providers import executor_for
+
     chat_id = query.message.chat.id
     if (
-        session.chat_id != chat_id
-        or executor_state.get_executor(chat_id) != "agent"
+        executor_for(getattr(session, "model", ""))
+        != executor_state.get_executor(chat_id)
+        or session.chat_id != chat_id
+        or executor_state.get_executor(chat_id) == "codex"
         or (
             executor_state.get_project(chat_id) is not None
             and not executor_state.matches_project(chat_id, session.workspace)
@@ -570,7 +574,7 @@ async def _start_task(
 ) -> None:
     """Общая точка запуска задачи (из текста или из файла-промта)."""
     chat_id = message.chat.id
-    if executor_state.get_executor(chat_id) != "agent":
+    if executor_state.get_executor(chat_id) == "codex":
         await message.answer("Эта задача требует Agent Coder.")
         return
     session = _get_active_session(chat_id)
@@ -632,7 +636,11 @@ async def _run_task(
     client: LLMClient | None = None
     runner: _TaskRunner | None = None
     try:
-        if executor_state.get_executor(chat_id) != "agent":
+        from agent_coder.llm.providers import executor_for
+
+        if executor_state.get_executor(chat_id) != executor_for(
+            getattr(session, "model", "")
+        ):
             await bot.send_message(chat_id, "Эта задача требует Agent Coder.")
             return
         status_msg = await bot.send_message(chat_id, "⏺ Начинаю...")

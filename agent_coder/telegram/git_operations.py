@@ -71,7 +71,7 @@ async def selected(message) -> Selection:
             raise ValueError("Выбери готовую сессию")
         if not rt.manager().writing(session.id):
             raise ValueError("Необходим Workspace-write")
-    elif executor == "agent":
+    elif executor != "codex":
         session = control_menu.agent_session(chat)
         if session is None:
             raise ValueError("Выбери проект и сессию")

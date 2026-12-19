@@ -19,6 +19,12 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("ROUTERAI_API_KEY", re.compile(r"(ROUTERAI_API_KEY\s*[=:]\s*)\S+")),
     ("TELEGRAM_TOKEN", re.compile(r"(TELEGRAM_TOKEN\s*[=:]\s*)\S+")),
     ("OPENAI_API_KEY", re.compile(r"(OPENAI_API_KEY\s*[=:]\s*)\S+")),
+    (
+        "GIGACHAT",
+        re.compile(
+            r"(GIGACHAT_(?:CREDENTIALS|AUTH_KEY|API_KEY|AUTHORIZATION_KEY)\s*[=:]\s*)\S+"
+        ),
+    ),
     # OpenAI-совместимые ключи: sk-XXXX...
     ("sk-key", re.compile(r"(sk-)[A-Za-z0-9_\-]{16,}")),
     # Bearer-токены (короткие тоже маскируем — лучше перебдеть)

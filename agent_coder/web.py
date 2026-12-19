@@ -131,6 +131,8 @@ def _project_for_path(path_value: str) -> dict[str, str] | None:
 
 
 def _session_json(session: Session) -> dict[str, Any]:
+    from agent_coder.llm.providers import executor_for
+
     model_info = catalog.get(session.model)
     reasoning, verbosity, tier = session.effective_model_settings()
     return {
@@ -138,6 +140,7 @@ def _session_json(session: Session) -> dict[str, Any]:
         "project": session.project,
         "workspace": session.workspace,
         "model": session.model,
+        "executor": executor_for(session.model),
         "model_manual": session.model_manual,
         "web_search": session.web_search,
         "reasoning_effort": reasoning,
@@ -300,10 +303,13 @@ async def me(request: web.Request) -> web.Response:
 
 
 async def list_models(_: web.Request) -> web.Response:
+    from agent_coder.llm.providers import executor_for, provider_models
+
     return _json_response(
         [
             {
                 "id": model.id,
+                "executor": executor_for(model.id),
                 "name": model.name,
                 "reasoning_levels": reasoning_levels_for(
                     model.id, model.reasoning_effort
@@ -317,7 +323,7 @@ async def list_models(_: web.Request) -> web.Response:
                 ),
                 "web_search": model.web_search_builtin,
             }
-            for model in catalog.all()
+            for model in [*catalog.all(), *provider_models()]
         ]
     )
 
@@ -493,7 +499,12 @@ async def export_session(request: web.Request) -> web.Response:
 async def create_session(request: web.Request) -> web.Response:
     try:
         payload = await _body(request)
-        if payload.get("executor") == "codex":
+        from agent_coder.llm.providers import EXECUTORS, default_model
+
+        executor = payload.get("executor", "agent")
+        if executor not in EXECUTORS:
+            return _json_response({"error": "unknown executor"}, 400)
+        if executor == "codex":
             return await _cx_response(
                 request, "create", status=201, project=payload.get("project")
             )
@@ -505,10 +516,14 @@ async def create_session(request: web.Request) -> web.Response:
         project = None
     if project is None:
         return _json_response({"error": "unknown project"}, 400)
-    model = router.resolve() or config.DEFAULT_MODEL_ID
+    provider_model = default_model(executor)
+    if executor != "agent" and not provider_model:
+        return _json_response({"error": "executor has no configured model"}, 400)
+    model = provider_model or router.resolve() or config.DEFAULT_MODEL_ID
     session = Session.new(
         workspace=project["path"],
         model=model,
+        model_manual=provider_model is not None,
         project=project["name"],
         chat_id=request[USER_ID],
     )
@@ -591,10 +606,25 @@ async def start_task(request: web.Request) -> web.Response:
     if selected_model is not None:
         selected_model = str(selected_model).strip()
     model_info = (
-        next((item for item in catalog.all() if item.id == selected_model), None)
+        (
+            next((item for item in catalog.all() if item.id == selected_model), None)
+            if selected_model
+            and not selected_model.startswith(("ollama/", "gigachat/"))
+            else catalog.get(selected_model)
+        )
         if selected_model
         else catalog.get(session.model)
     )
+    from agent_coder.llm.providers import executor_for
+
+    if (
+        selected_model is not None
+        and executor_for(session.model) != "agent"
+        and not selected_model
+    ):
+        return _json_response({"error": "manual model required"}, 400)
+    if selected_model and executor_for(selected_model) != executor_for(session.model):
+        return _json_response({"error": "model belongs to another executor"}, 400)
     if selected_model and model_info is None:
         return _json_response({"error": "unknown model"}, 400)
 

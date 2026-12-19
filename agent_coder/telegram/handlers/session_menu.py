@@ -98,6 +98,18 @@ async def cb_setmodel(query: CallbackQuery) -> None:
     if not session:
         await query.answer("Нет сессии", show_alert=True)
         return
+    from agent_coder.llm.providers import executor_for
+
+    if catalog.get(model_id) is None or executor_for(model_id) != executor_for(
+        session.model
+    ):
+        await query.answer("Модель другого исполнителя", show_alert=True)
+        return
+    if executor_for(model_id) != "agent":
+        session.set_model(model_id)
+        session.save()
+        await query.answer("Модель выбрана")
+        return
     session.set_model(model_id)
     session.messages = []  # сбрасываем историю — модель поменялась
     session.tool_result_meta.clear()

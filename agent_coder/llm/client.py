@@ -296,6 +296,9 @@ class LLMClient:
     """Обёртка над AsyncOpenAI, заточенная под RouterAI."""
 
     def __init__(self) -> None:
+        from agent_coder.llm.providers import ProviderClient
+
+        self._providers = ProviderClient()
         self._client: AsyncOpenAI | None = None
         self._http: httpx.AsyncClient | None = None
         # Счётчики для замеров: вызовы chat() и HTTP-попытки (с retry) по источнику.
@@ -366,6 +369,25 @@ class LLMClient:
         `max_tokens` — лимит выхода. None → config.MAX_OUTPUT_TOKENS,
         0 → не отправлять.
         """
+        from agent_coder.llm.providers import executor_for
+
+        if executor_for(model) != "agent":
+            from agent_coder.llm.telemetry import record_attempt, record_call
+
+            self.calls[source] += 1
+            self.attempts[source] += 1
+            record_call(source)
+            record_attempt(source)
+            return await self._providers.chat(
+                model,
+                messages,
+                tools=tools,
+                max_tokens=max_tokens
+                if max_tokens is not None
+                else config.MAX_OUTPUT_TOKENS,
+                temperature=temperature,
+            )
+
         kwargs = _build_request_kwargs(
             model,
             messages,
