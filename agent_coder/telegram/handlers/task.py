@@ -383,8 +383,33 @@ async def _run_codex(
         workspace = session.workspace
         monitor = Monitor(bot, chat_id, workspace.name, sid)
         publisher = asyncio.create_task(monitor.publish())
+
+        async def show_reasoning(summary: str) -> None:
+            from agent_coder.telegram import renderer
+            from agent_coder.telegram.codex_monitor import deliver
+            from agent_coder.telegram.text_chunks import split_text
+
+            for part in split_text(summary, limit=1800):
+                block = renderer.render_reasoning(part)
+                if block:
+                    try:
+                        await deliver(
+                            bot.send_message,
+                            chat_id,
+                            block,
+                            parse_mode="HTML",
+                        )
+                    except Exception:
+                        logger.warning("Codex summary delivery failed")
+                        break
+
         text, status = await codex_runtime.execute(
-            chat_id, prompt, request_id, monitor, session_id=sid
+            chat_id,
+            prompt,
+            request_id,
+            monitor,
+            session_id=sid,
+            on_reasoning=show_reasoning,
         )
     except WorkspaceBusy:
         status = "Рабочая копия занята"

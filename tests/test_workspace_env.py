@@ -119,6 +119,7 @@ async def test_client_turn_network_policy(tmp_path, monkeypatch, write, enabled)
     assert len(events) == 1
     method, args = client._call.call_args.args
     assert method == "turn/start"
+    assert args["summary"] == "concise"
     assert args["sandboxPolicy"] == sandbox_policy(write, write and enabled)
 
 

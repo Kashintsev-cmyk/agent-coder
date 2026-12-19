@@ -13,6 +13,7 @@ from pathlib import Path
 from agent_coder.codex.limits import crossing, windows
 from agent_coder.codex.manager import CodexSessionManager
 from agent_coder.codex.models import OwnerRef
+from agent_coder.codex.reasoning import extract_summary
 from agent_coder.config import config
 from agent_coder.log_safety import mask_secrets
 from agent_coder.telegram import executor_state
@@ -198,6 +199,7 @@ async def execute(
     *,
     session_id: str | None = None,
     on_output=None,
+    on_reasoning=None,
 ) -> tuple[str, str]:
     identity = owner(chat_id)
     instance = manager()
@@ -242,6 +244,15 @@ async def execute(
                         report_limits(chat_id, event["params"], monitor.bot)
                     continue
                 monitor.observe(event)
+            if on_reasoning is not None:
+                summary = extract_summary(event)
+                if summary:
+                    try:
+                        await on_reasoning(summary)
+                    except Exception:
+                        logging.getLogger(__name__).warning(
+                            "Codex summary callback failed"
+                        )
             delta = extract_delta(event)
             if delta and remaining:
                 chunks.append(delta[:remaining])

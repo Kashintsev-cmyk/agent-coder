@@ -158,3 +158,49 @@ async def test_confirmation_is_single_use(tmp_path, monkeypatch):
     assert len(admitted) == 1
     with pytest.raises(RpcError, match="expired"):
         await bridge.confirm(codex_runtime, 123, preview["token"])
+
+
+@pytest.mark.asyncio
+async def test_job_reasoning_is_separate_from_output():
+    job = codex_bridge.Job(
+        id="cx:reasoning",
+        session_id="session-a",
+        kind="task",
+    )
+
+    job.update_output("Initial answer")
+    await job.emit_reasoning("Public summary")
+    job.update_output("Final answer")
+
+    # Streaming snapshots intentionally withhold the last token.
+    assert job.output == "Final "
+
+    # Completed tasks publish the full sanitized answer.
+    job.output = codex_bridge.public_text("Final answer")
+    assert job.output == "Final answer"
+    assert job.sequence == 1
+    assert list(job.events) == [
+        {
+            "id": 1,
+            "type": "reasoning",
+            "text": "Public summary",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_job_reasoning_masks_secret(monkeypatch):
+    secret = "test-secret-value-123456789"
+    monkeypatch.setenv("OPENAI_API_KEY", secret)
+
+    job = codex_bridge.Job(
+        id="cx:secret-test",
+        session_id="session-a",
+        kind="task",
+    )
+
+    await job.emit_reasoning("Secret: " + secret)
+
+    assert len(job.events) == 1
+    assert secret not in job.events[0]["text"]
+    assert job.output == ""

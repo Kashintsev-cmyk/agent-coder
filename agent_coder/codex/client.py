@@ -422,6 +422,7 @@ class CodexClient:
                 "threadId": self.thread_id,
                 "sandboxPolicy": sandbox_policy(self._io.write, self._io.network),
                 "input": [{"type": "text", "text": text}],
+                "summary": "concise",
                 **({"model": self._model} if self._model else {}),
                 **({"effort": self._effort} if self._effort is not None else {}),
             },

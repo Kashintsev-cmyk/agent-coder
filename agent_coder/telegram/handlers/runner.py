@@ -79,6 +79,7 @@ class _TaskRunner:
     def events(self) -> LoopEvents:
         return LoopEvents(
             on_assistant_text=self._on_text,
+            on_reasoning=self._on_reasoning,
             on_tool_call=self._on_tool_call,
             on_tool_result=lambda _tc, _result: None,
             on_tool_status=self._on_tool_status,
@@ -91,6 +92,12 @@ class _TaskRunner:
         self.phase = "Работаю"
         self.buffer.append(renderer.render_assistant_text(text))
         await self._schedule_edit()
+
+    async def _on_reasoning(self, text: str) -> None:
+        block = renderer.render_reasoning(text)
+        if block:
+            self.buffer.append(block)
+            await self._schedule_edit()
 
     async def _on_tool_call(self, tc: ToolCall) -> None:
         if (phase := tool_phase(tc)) != self.phase:

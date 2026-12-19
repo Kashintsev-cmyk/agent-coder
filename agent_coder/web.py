@@ -760,7 +760,7 @@ async def _run_task(
         ),
         on_error=lambda text: emit("error", text=text),
         request_approval=approval,
-        on_reasoning=None,
+        on_reasoning=lambda text: emit("reasoning", text=text),
     )
     from agent_coder import turnkey as tk
 

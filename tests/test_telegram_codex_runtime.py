@@ -144,3 +144,60 @@ async def test_select_reuses_matching_workspace(fake_manager, tmp_path):
     assert await runtime.select_session(100, tmp_path) == "matching"
     assert runtime.executor_state.get_codex_session(100) == "matching"
     fake_manager.create_session.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("callback_fails", [False, True])
+async def test_execute_reasoning_callback(fake_manager, callback_fails):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    async def events():
+        yield {
+            "method": "item/completed",
+            "params": {
+                "item": {
+                    "type": "reasoning",
+                    "id": "reasoning-1",
+                    "summary": ["Public summary"],
+                    "content": ["Private reasoning"],
+                }
+            },
+        }
+        yield {
+            "method": "item/reasoning/textDelta",
+            "params": {"delta": "Private reasoning"},
+        }
+        yield {
+            "method": "item/commandExecution/outputDelta",
+            "params": {"delta": "Internal command"},
+        }
+        yield {
+            "method": "item/agentMessage/delta",
+            "params": {"delta": "Final answer"},
+        }
+
+    handle = SimpleNamespace(
+        id="task-reasoning",
+        events=events,
+        wait=AsyncMock(
+            return_value=SimpleNamespace(status=SimpleNamespace(value="completed"))
+        ),
+    )
+
+    fake_manager.submit.return_value = handle
+    callback = AsyncMock()
+
+    if callback_fails:
+        callback.side_effect = RuntimeError("Delivery failed")
+
+    result = await runtime.execute(
+        100,
+        "prompt",
+        "reasoning-test",
+        on_reasoning=callback,
+    )
+
+    assert result == ("Final answer", "completed")
+    callback.assert_awaited_once_with("Public summary")
+    assert not runtime.busy(100)

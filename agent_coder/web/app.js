@@ -962,6 +962,20 @@ async function pollEvents() {
       if (item.type === "assistant") {
         taskPhase = "";
         appendAssistantChunk(item.text);
+      } else if (item.type === "reasoning") {
+        if (typeof item.text === "string" && item.text.trim()) {
+          breakAssistantStream();
+          const box = document.createElement("details");
+          box.className = "event task-details";
+          const label = document.createElement("summary");
+          label.textContent = "💭 Рассуждения модели";
+          const body = document.createElement("div");
+          body.textContent = item.text;
+          body.style.whiteSpace = "pre-wrap";
+          body.style.overflowWrap = "anywhere";
+          box.append(label, body);
+          appendToStream(box);
+        }
       } else if (item.type === "approval_required") {
         if (Array.isArray(result.pending_approvals) &&
             !result.pending_approvals.includes(item.request_id)) continue;

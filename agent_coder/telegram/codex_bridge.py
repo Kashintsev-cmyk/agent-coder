@@ -53,6 +53,9 @@ class Job:
     def update_output(self, text):
         self.output = stream_snapshot(text)
 
+    async def emit_reasoning(self, text: str) -> None:
+        self.emit("reasoning", text=public_text(text))
+
     def emit(self, kind, **kwargs):
         self.sequence += 1
         self.events.append({"id": self.sequence, "type": kind, **kwargs})
@@ -306,6 +309,7 @@ class Bridge:
                         job.id,
                         session_id=session.id,
                         on_output=job.update_output,
+                        on_reasoning=job.emit_reasoning,
                     )
                     job.output = public_text(text)
                 finally:
@@ -386,6 +390,7 @@ class Bridge:
                         f"{job.id}-{attempt}",
                         session_id=target.id,
                         on_output=job.update_output,
+                        on_reasoning=job.emit_reasoning,
                     )
                     job.output = public_text(out)
                 finally:
