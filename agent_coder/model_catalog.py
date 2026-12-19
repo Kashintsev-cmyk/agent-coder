@@ -155,6 +155,10 @@ class ModelCatalog:
 
     def get(self, model_id: str) -> ModelInfo | None:
         """Модель по id или ``None`` (если id нет даже в fallback)."""
+        from agent_coder.llm.providers import executor_for, provider_models
+
+        if executor_for(model_id) != "agent":
+            return next((m for m in provider_models() if m.id == model_id), None)
         model = self._models.get(model_id)
         if model is not None:
             return model

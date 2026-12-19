@@ -132,7 +132,13 @@ async def test_codex_settings_and_executors_are_separate(env):
     await menu.screen(CHAT, "new_session")
     sid = state.get_codex_session(CHAT)
     _, executors = await menu.screen(CHAT, "executors")
-    assert callbacks(executors) == {"ui:agent", "ui:codex", "ui:home"}
+    assert callbacks(executors) == {
+        "ui:agent",
+        "ui:codex",
+        "ui:ollama",
+        "ui:gigachat",
+        "ui:home",
+    }
     _, settings = await menu.screen(CHAT, "settings")
     assert {
         "ui:profiles",
@@ -526,3 +532,24 @@ async def test_codex_submenus_and_home(env, click):
     assert state.pref(CHAT, "menu") == "8"
     assert state.get_executor(CHAT) == "codex"
     assert not state.pref(CHAT, "model:default")
+
+
+@pytest.mark.asyncio
+async def test_manual_providers_keep_separate_sessions(env):
+    a, _, _, _ = env
+    await menu.screen(CHAT, f"project:{a}")
+    await menu.screen(CHAT, "new_session")
+    old = tg_state.get_active_session(CHAT)
+    for provider, model in (
+        ("ollama", "ollama/qwen3.5:9b"),
+        ("gigachat", "gigachat/GigaChat"),
+    ):
+        await menu.screen(CHAT, provider)
+        assert tg_state.get_active_session(CHAT) is None
+        await menu.screen(CHAT, "new_session")
+        session = menu.agent_session(CHAT)
+        assert session.model == model and session.model_manual
+        with pytest.raises(ValueError):
+            await menu.screen(CHAT, "open_agent:" + old)
+    await menu.screen(CHAT, "agent")
+    assert tg_state.get_active_session(CHAT) == old

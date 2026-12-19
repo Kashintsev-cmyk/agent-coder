@@ -226,11 +226,12 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
 .sidebar > .field { padding: 0 5px; }
 
 .segmented {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--pill-gap);
   padding: var(--pill-gap);
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: 16px;
   background: var(--surface-1);
 }
 .segment {

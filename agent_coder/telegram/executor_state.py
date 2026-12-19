@@ -9,7 +9,7 @@ from typing import Literal
 
 from agent_coder.config import config
 
-Executor = Literal["agent", "codex"]
+Executor = Literal["agent", "codex", "ollama", "gigachat"]
 
 STATE_PATH = config.SESSIONS_DIR / "telegram_executors.json"
 
@@ -43,11 +43,15 @@ def get_executor(chat_id: int) -> Executor:
         return "agent"
     if value == "codex":
         return "codex"
+    if value == "ollama":
+        return "ollama"
+    if value == "gigachat":
+        return "gigachat"
     raise ValueError("Invalid executor selection")
 
 
 def set_executor(chat_id: int, executor: Executor) -> None:
-    if executor not in ("agent", "codex"):
+    if executor not in ("agent", "codex", "ollama", "gigachat"):
         raise ValueError("Invalid executor")
     if executor == "codex" and not codex_enabled():
         raise ValueError("Codex is disabled")

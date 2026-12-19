@@ -758,6 +758,10 @@ def _register_success(session_id: str) -> None:
 
 def _summary_model_for(target_model: str) -> str | None:
     """Суммаризация разрешена только явно настроенным моделям."""
+    from agent_coder.llm.providers import executor_for
+
+    if executor_for(target_model) != "agent":
+        return None
     return _models.SUMMARY_MODELS.get(target_model)
 
 

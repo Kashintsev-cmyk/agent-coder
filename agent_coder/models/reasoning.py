@@ -44,6 +44,8 @@ __all__ = [
 
 def default_reasoning_for(model_id: str) -> str:
     """Рекомендуемый reasoning для новой сессии или смены модели."""
+    if model_id.startswith(("ollama/", "gigachat/")):
+        return "none"
     if model_id in _REASONING_DEFAULTS:
         return _REASONING_DEFAULTS[model_id]
     if model_id in REASONING_NO_NONE_MODELS or model_id in GPT6_NO_NONE_MODELS:
@@ -58,6 +60,8 @@ def default_verbosity_for(model_id: str) -> str:
 
 def service_tiers_for(model_id: str) -> tuple[str, ...]:
     """Тарифы RouterAI; не переносим нативные названия Anthropic."""
+    if model_id.startswith(("ollama/", "gigachat/")):
+        return ()
     if model_id in _SERVICE_TIERS:
         return _SERVICE_TIERS[model_id]
     if model_id in _REASONING_DEFAULTS:

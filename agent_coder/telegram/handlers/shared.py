@@ -71,7 +71,7 @@ panel_callbacks = Router().callback_query
 
 
 async def require_agent(message) -> bool:
-    if executor_state.get_executor(message.chat.id) == "agent":
+    if executor_state.get_executor(message.chat.id) != "codex":
         return True
     await message.answer(
         "Команда доступна в Agent Coder. Выбери исполнителя вручную в /start."
@@ -124,14 +124,17 @@ def _session_summary(s: Session) -> str:
 
 
 def _get_active_session(chat_id: int) -> Session | None:
-    if executor_state.get_executor(chat_id) != "agent":
+    if executor_state.get_executor(chat_id) == "codex":
         return None
     sid = tg_state.get_active_session(chat_id)
     if not sid:
         return None
+    from agent_coder.llm.providers import executor_for
+
     session = Session.load(sid)
     if session is not None and (
-        session.chat_id != chat_id
+        executor_for(session.model) != executor_state.get_executor(chat_id)
+        or session.chat_id != chat_id
         or not executor_state.matches_project(chat_id, session.workspace)
     ):
         return None

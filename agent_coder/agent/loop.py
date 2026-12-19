@@ -614,6 +614,10 @@ class AgentLoop:
         #
         # B1: recommended-логика перенесена в router.resolve, чтобы не
         # дублировать выбор модели между loop и адаптерами (AGENTS.md).
+        from agent_coder.llm.providers import executor_for
+
+        if executor_for(self.session.model) != "agent":
+            self.session.model_manual = True
         if not self.session.model_manual and config.MODEL_ROUTER_ENABLED:
             self._router_state.input_tokens = compression.estimate_tokens(
                 project_history(
@@ -660,6 +664,12 @@ class AgentLoop:
             self._refresh_system_prompt()
             request_messages, stable_count = self._request_payload()
             request_tools = self.registry.openai_schemas()
+            if executor_for(self.session.model) != "agent":
+                request_tools = [
+                    t
+                    for t in request_tools
+                    if t.get("function", {}).get("name") != "web_search"
+                ]
             sent_estimate_tokens = compression.estimate_request_tokens(
                 request_messages, request_tools
             )

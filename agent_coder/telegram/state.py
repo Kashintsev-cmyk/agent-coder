@@ -10,19 +10,28 @@ from agent_coder.config import config
 STATE_PATH = config.SESSIONS_DIR / "telegram_state.json"
 
 
+def _session_key(chat_id: int) -> str:
+    from agent_coder.telegram.executor_state import get_executor
+
+    executor = get_executor(chat_id)
+    return (
+        f"{chat_id}:{executor}" if executor in ("ollama", "gigachat") else str(chat_id)
+    )
+
+
 def get_active_session(chat_id: int) -> str | None:
-    return _load().get(str(chat_id))
+    return _load().get(_session_key(chat_id))
 
 
 def set_active_session(chat_id: int, session_id: str) -> None:
     data = _load()
-    data[str(chat_id)] = session_id
+    data[_session_key(chat_id)] = session_id
     _save(data)
 
 
 def clear_active_session(chat_id: int) -> None:
     data = _load()
-    data.pop(str(chat_id), None)
+    data.pop(_session_key(chat_id), None)
     _save(data)
 
 

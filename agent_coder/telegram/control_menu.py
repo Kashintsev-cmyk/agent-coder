@@ -8,6 +8,7 @@ from pathlib import Path
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agent_coder.agent.session import Session, format_stats
+from agent_coder.llm.providers import LABELS, executor_for
 from agent_coder.telegram import codex_menu, keyboards
 from agent_coder.telegram import codex_runtime as rt
 from agent_coder.telegram import executor_state as state
@@ -49,6 +50,10 @@ def agent_session(chat: int) -> Session | None:
         session
         if session
         and session.chat_id == chat
+        and executor_for(session.model)
+        == (
+            state.get_executor(chat) if state.get_executor(chat) != "codex" else "agent"
+        )
         and state.matches_project(chat, session.workspace)
         else None
     )
@@ -103,13 +108,13 @@ async def screen(chat: int, action: str):
     )
     project, agent, codex = await context(chat, catalog)
     name, _, arg = action.partition(":")
-    if name in {"agent", "codex"}:
+    if name in {"agent", "codex", "ollama", "gigachat"}:
         if name != executor:
             if agent_running(chat) or rt.busy(chat):
                 raise ValueError("Task active")
             if name == "codex" and not rt.available():
                 raise ValueError("Codex unavailable")
-            state.set_executor(chat, "codex" if name == "codex" else "agent")
+            state.set_executor(chat, name)  # type: ignore[arg-type]
         return await screen(chat, "home")
 
     if name == "project":
@@ -137,12 +142,13 @@ async def screen(chat: int, action: str):
         return await screen(chat, "home")
 
     if name == "open_agent":
-        if executor != "agent" or agent_running(chat):
+        if executor == "codex" or agent_running(chat):
             raise ValueError("Agent unavailable")
         local_session = Session.load(arg)
         if (
             local_session is None
             or local_session.chat_id != chat
+            or executor_for(local_session.model) != executor
             or not state.matches_project(chat, local_session.workspace)
             or not Path(local_session.workspace).is_dir()
             or not _workspace_allowed(Path(local_session.workspace))[0]
@@ -168,9 +174,9 @@ async def screen(chat: int, action: str):
 
     if name == "home":
         return render_dashboard(
-            agent if executor == "agent" else None,
+            agent if executor != "codex" else None,
             project=project,
-            running=agent_running(chat) if executor == "agent" else rt.busy(chat),
+            running=agent_running(chat) if executor != "codex" else rt.busy(chat),
             executor=executor,
             codex_session=codex.id[:10] if codex else None,
             profile=state.pref(chat, "profile", "default"),
@@ -212,15 +218,19 @@ async def screen(chat: int, action: str):
         if not paths:
             text += "\nНет доступных каталогов."
         text += "\n\nСоздание проекта: /new"
-        if executor == "agent":
+        if executor != "codex":
             text += " · клонирование: /clone"
         return text, panel(rows)
 
     if name == "sessions":
         items = []
-        if executor == "agent":
+        if executor != "codex":
             for local_session in Session.list_all(chat_id=chat):
-                if not state.matches_project(chat, local_session.workspace):
+                if executor_for(
+                    local_session.model
+                ) != executor or not state.matches_project(
+                    chat, local_session.workspace
+                ):
                     continue
                 items.append(
                     button(
@@ -247,11 +257,11 @@ async def screen(chat: int, action: str):
             project
             and project.is_dir()
             and _workspace_allowed(project)[0]
-            and (executor == "agent" or (rt.available() and project in catalog))
+            and (executor != "codex" or (rt.available() and project in catalog))
         ):
             rows.insert(0, [button("＋ Новая сессия", "new_session")])
         rows.append([button("📂 Выбрать проект", "projects")])
-        engine = "Codex" if executor == "codex" else "Agent Coder"
+        engine = LABELS[executor]
         scope = escape(project.name) if project else "Все проекты"
         return (
             f"💬 <b>Сессии · {engine}</b> · {number}\n📂 {scope}"
@@ -295,12 +305,12 @@ async def screen(chat: int, action: str):
         return await screen(chat, "tasks")
 
     if name == "current":
-        engine = "Codex" if executor == "codex" else "Agent Coder"
+        engine = LABELS[executor]
         text = f"💬 <b>Текущая сессия · {engine}</b>\n"
         if project:
             text += f"📂 <code>{escape(str(project))}</code>\n"
         rows = [[button("💬 Сессии", "sessions"), button("📋 Задачи", "tasks")]]
-        if executor == "agent" and agent:
+        if executor != "codex" and agent:
             reasoning, verbosity, tier = agent.effective_model_settings()
             usage = agent.total_usage
             text += (

@@ -454,3 +454,42 @@ async def test_codex_routes_require_owner_and_csrf(client, monkeypatch):
     monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 999)
     assert (await client.post(path, json=payload, headers=headers)).status == 403
     assert rpc.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_provider_session_creation(client, monkeypatch, tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    monkeypatch.setattr(
+        web_module,
+        "_project_for_path",
+        lambda _: {"path": str(workspace), "name": "project"},
+    )
+    headers = _authenticated_headers(client)
+    for executor, model in (
+        ("ollama", "ollama/qwen3.5:9b"),
+        ("gigachat", "gigachat/GigaChat"),
+    ):
+        response = await client.post(
+            "/api/sessions",
+            json={"project": str(workspace), "executor": executor},
+            headers=headers,
+        )
+        assert response.status == 201
+        data = await response.json()
+        assert (
+            data["executor"] == executor
+            and data["model"] == model
+            and data["model_manual"]
+        )
+        rejected = await client.post(
+            f"/api/sessions/{data['id']}/tasks",
+            json={
+                "prompt": "test",
+                "model": "ollama/qwen3:8b"
+                if executor == "gigachat"
+                else "gigachat/GigaChat",
+            },
+            headers=headers,
+        )
+        assert rejected.status == 400

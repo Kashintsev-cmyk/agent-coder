@@ -782,14 +782,14 @@ async function loadSession(id) {
   const statCtx = $("stat-ctx"); if (statCtx) statCtx.textContent = "0 / 0";
   for (const message of data.messages || []) addMessage(message.role, message.content);
   const session = data.session || {};
-  currentExecutor = session.executor === "codex" ? "codex" : "agent";
+  currentExecutor = session.executor || "agent";
   currentWrite = Boolean(session.write);
   $("executor-select").value = currentExecutor;
   if (session.workspace) $("project").value = session.workspace;
   $("current-session-scope").textContent =
     `${session.workspace || ""} · ${currentExecutor === "codex"
       ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${session.model || "CLI"}`
-      : "Agent Coder"}`;
+      : ({ollama: "Ollama / Qwen", gigachat: "GigaChat"}[currentExecutor] || "Agent Coder")}`;
   $("codex-access").classList.toggle("hidden", currentExecutor !== "codex");
   $("codex-access").disabled = currentWrite ? false : !session.can_write;
   $("codex-access").textContent = currentWrite ? "Переключить на Read-only" : "Разрешить запись";
@@ -812,13 +812,15 @@ async function loadSession(id) {
     session.title || session.project || "Рабочая сессия";
   const modelSelect = $("model-select");
   if (modelSelect && session.model) {
+    modelSelect.replaceChildren(...(currentExecutor === "agent" ? [new Option("Авто", "")] : []),
+      ...availableModels.filter(m => (m.executor || "agent") === currentExecutor).map(m => new Option(m.name || m.id, m.id)));
     modelSelect.dataset.sessionModel = session.model;
     modelSelect.value = session.model_manual &&
       availableModels.some((item) => item.id === session.model)
       ? session.model
       : "";
   }
-  if (currentExecutor === "agent") updateModelSettings(modelSelect?.value || session.model || "", session);
+  if (currentExecutor !== "codex") updateModelSettings(modelSelect?.value || session.model || "", session);
   updateWebSearchButton(Boolean(session.web_search));
   renderSettingPills();
   stream().scrollTop = stream().scrollHeight;

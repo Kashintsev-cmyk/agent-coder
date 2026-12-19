@@ -206,8 +206,16 @@ def _new_agent_session(
     initial_model = config.DEFAULT_MODEL_ID
     if config.MODEL_ROUTER_ENABLED and not executor_state.codex_enabled():
         initial_model = config.RECOMMENDED_MODEL_ID
+    from agent_coder.llm.providers import default_model
+
+    provider_model = default_model(executor_state.get_executor(chat_id))
+    if executor_state.get_executor(chat_id) != "agent" and not provider_model:
+        raise ValueError("Нет настроенной модели исполнителя")
+    if provider_model:
+        initial_model = provider_model
     session = Session.new(
         workspace=str(workspace),
+        model_manual=provider_model is not None,
         model=initial_model,
         project=workspace.name,
         chat_id=chat_id,

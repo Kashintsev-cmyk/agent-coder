@@ -36,7 +36,11 @@ def render_dashboard(
     title = (session.title or session.id) if session else "—"
     model = session.model if session else config.DEFAULT_MODEL_ID
     mode = "Единый рабочий режим"
-    engine = "Agent Coder"
+    from agent_coder.llm.providers import LABELS, default_model
+
+    engine = LABELS.get(executor, "Agent Coder")
+    if session is None and default_model(executor):
+        model = default_model(executor) or model
     details = ""
     if executor == "codex":
         engine = "OpenAI Codex"
@@ -52,7 +56,7 @@ def render_dashboard(
     if not project and not session:
         hint = "Выбери проект → сессию."
     elif (executor == "codex" and not codex_session) or (
-        executor == "agent" and not session
+        executor != "codex" and not session
     ):
         hint = "Выбери или создай сессию."
     else:
@@ -88,4 +92,8 @@ def render_executors(
         f"RouterAI · {escape(model[:120])}\n\n"
         f"<b>OpenAI Codex</b> · {codex_status}\n"
         "ChatGPT · App Server"
+        + "\n\n<b>Ollama / Qwen</b> · "
+        + ("выбран" if executor == "ollama" else "доступен")
+        + "\n<b>GigaChat</b> · "
+        + ("выбран" if executor == "gigachat" else "доступен")
     )
