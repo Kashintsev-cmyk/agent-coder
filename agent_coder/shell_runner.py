@@ -111,7 +111,7 @@ def sandbox_argv(
         BWRAP,
         "--ro-bind", "/", "/",
         "--dev", "/dev",
-        "--tmpfs", "/tmp",
+        "--tmpfs", "/tmp",  # nosec B108 - private empty tmpfs inside bwrap
         "--bind", str(workspace), str(workspace),
     ]  # fmt: skip
     common = _git_common_dir(workspace)
