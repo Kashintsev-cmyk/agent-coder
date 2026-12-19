@@ -215,6 +215,70 @@ def wants_copy(task: str) -> bool:
     return any(marker in text for marker in _COPY_REQUEST)
 
 
+_DIRECT_REQUEST = (
+    "прямо в проекте", "без копии", "в основной папке", "в основном репозитории",
+)  # fmt: skip
+
+
+def direct_request(task: str) -> bool:
+    """Явная просьба работать в основной папке даже у боевого проекта."""
+    text = " ".join(task.lower().split())
+    return any(marker in text for marker in _DIRECT_REQUEST)
+
+
+def is_production(path: Path) -> bool:
+    """У проекта есть служба (карта botproject). Неизвестная карта — не боевой."""
+    from agent_coder.isolated_tests import _services_map
+
+    services = _services_map()
+    return (
+        "--" not in path.name and services is not None and bool(services.get(path.name))
+    )
+
+
+def commits_ahead(path: Path) -> int:
+    """Сколько локальных коммитов не отправлено (0, если нет upstream)."""
+    import subprocess  # nosec B404
+
+    result = subprocess.run(  # nosec B603 B607 - fixed argv, owner project
+        ["git", "-c", "core.hooksPath=/dev/null", "rev-list", "--count", "@{u}..HEAD"],
+        cwd=path,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(Path.home()),
+            "GIT_CONFIG_NOSYSTEM": "1",
+        },
+        check=False,
+        timeout=20,
+        capture_output=True,
+        text=True,
+    )
+    return (
+        int(result.stdout.strip())
+        if result.returncode == 0 and result.stdout.strip().isdigit()
+        else 0
+    )
+
+
+async def _offer_push_after(bot: Bot, chat_id: int, path: Path, before: int) -> None:
+    """После обычной задачи: появились новые коммиты — предложить push кнопкой."""
+    import contextlib
+
+    await asyncio.sleep(1)
+    job = _running.get(chat_id)
+    if job is not None:
+        with contextlib.suppress(BaseException):
+            await asyncio.shield(job)
+    after = await asyncio.to_thread(commits_ahead, path)
+    if after > before:
+        await bot.send_message(
+            chat_id,
+            f"📦 В {path.name} неотправленных коммитов: {after}.",
+            reply_markup=_buttons([("📤 Отправить на GitHub", "push", "-")]),
+            parse_mode=None,
+        )
+
+
 def is_question(task: str) -> bool:
     """Вопрос о проекте (Ask), а не задача на изменения (Code)."""
     text = " ".join(task.lower().split())
@@ -347,8 +411,14 @@ async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
         return False  # вопрос — в самом проекте, как раньше
     if not wants_copy(task):
         project = executor_state.get_project(chat_id)
-        if project is None or task_for(Path(project).resolve()) is None:
-            return False  # обычная задача — прямо в проекте
+        if project is None:
+            return False
+        path = Path(project).resolve()
+        if task_for(path) is None and (direct_request(task) or not is_production(path)):
+            if "--" not in path.name:
+                before = await asyncio.to_thread(commits_ahead, path)
+                asyncio.create_task(_offer_push_after(bot, chat_id, path, before))
+            return False  # проект в разработке или явная просьба — прямо в папке
     project = executor_state.get_project(chat_id)
     if project is None:
         return False
@@ -386,6 +456,15 @@ async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
 @router.callback_query(F.data.startswith("tk:"))
 async def cb_turnkey(query: CallbackQuery) -> None:
     _, action, slug = (query.data or "").split(":", 2)
+    if action == "push":
+        await query.answer()
+        if query.message is not None:
+            from agent_coder.telegram.git_operations import prompt_operation
+
+            await prompt_operation(
+                query.message.model_copy(update={"text": "/push"}), "push"
+            )
+        return
     prepared = _tasks.get(slug) or _done.get(slug)
     await query.answer()
     if query.message is None:

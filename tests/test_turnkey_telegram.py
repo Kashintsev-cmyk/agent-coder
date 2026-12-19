@@ -130,3 +130,42 @@ def test_commands_never_start_turnkey(monkeypatch: pytest.MonkeyPatch) -> None:
     for text in ("/stage", "/commit под ключ", " /push"):
         assert asyncio.run(turnkey.maybe_start(None, msg, text)) is False  # type: ignore[arg-type]
     turnkey._enabled.clear()
+
+
+def test_auto_mode_by_project_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    import agent_coder.isolated_tests as it
+
+    monkeypatch.setattr(it, "_services_map", lambda: {"prod": ["prod-bot"]})
+    assert turnkey.is_production(Path("/b/prod"))
+    assert not turnkey.is_production(Path("/b/dev"))
+    assert not turnkey.is_production(Path("/b/prod--copy"))
+    monkeypatch.setattr(it, "_services_map", lambda: None)
+    assert not turnkey.is_production(Path("/b/prod"))
+    assert turnkey.direct_request("поправь опечатку прямо в проекте")
+    assert not turnkey.direct_request("поправь опечатку")
+
+
+def test_dev_project_runs_in_place(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    project = tmp_path / "dev"
+    project.mkdir()
+    turnkey._enabled[1] = True
+    monkeypatch.setattr(turnkey.executor_state, "get_project", lambda chat: project)
+    monkeypatch.setattr(turnkey, "is_production", lambda path: False)
+    monkeypatch.setattr(turnkey, "commits_ahead", lambda path: 0)
+    offered: list[Path] = []
+
+    async def offer(bot: object, chat: int, path: Path, before: int) -> None:
+        offered.append(path)
+
+    monkeypatch.setattr(turnkey, "_offer_push_after", offer)
+
+    async def scenario() -> bool:
+        result = await turnkey.maybe_start(None, _message(), "исправь ошибку")  # type: ignore[arg-type]
+        await asyncio.sleep(0)
+        return result
+
+    assert asyncio.run(scenario()) is False
+    assert offered == [project.resolve()]
+    turnkey._enabled.clear()

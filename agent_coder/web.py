@@ -779,17 +779,20 @@ def _turnkey_wanted(session: Session, prompt: str) -> bool:
     from agent_coder import task_pipeline as tp
     from agent_coder.telegram.handlers import turnkey as tk
 
+    if os.getenv(tk.TURNKEY_ENV, "1") == "0" or tk.is_question(prompt):
+        return False
+    raw = getattr(session, "workspace", None)
+    if not raw:
+        return False
+    workspace = Path(raw)
     if (
-        os.getenv(tk.TURNKEY_ENV, "1") == "0"
-        or tk.is_question(prompt)
-        or not tk.wants_copy(prompt)
+        getattr(session, "chat_id", None) != config.TELEGRAM_USER_ID
+        or "--" in workspace.name
+        or tp.is_excluded(workspace)
     ):
         return False
-    workspace = Path(session.workspace)
-    return (
-        session.chat_id == config.TELEGRAM_USER_ID
-        and "--" not in workspace.name
-        and not tp.is_excluded(workspace)
+    return tk.wants_copy(prompt) or (
+        tk.is_production(workspace) and not tk.direct_request(prompt)
     )
 
 

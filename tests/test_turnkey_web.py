@@ -13,19 +13,21 @@ def _session(workspace: str, chat: int) -> SimpleNamespace:
     return SimpleNamespace(workspace=workspace, chat_id=chat)
 
 
-def test_questions_and_copies_skip_turnkey(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_auto_mode_in_web(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_coder.telegram.handlers import turnkey as tk
+
     monkeypatch.delenv("AGENT_CODER_TURNKEY", raising=False)
     owner = config.TELEGRAM_USER_ID
-    assert web_mod._turnkey_wanted(
-        _session("/b/app", owner), "исправь ошибку в calc.py под ключ"
-    )  # type: ignore[arg-type]
-    assert not web_mod._turnkey_wanted(_session("/b/app", owner), "почему падает CI?")  # type: ignore[arg-type]
-    assert not web_mod._turnkey_wanted(
-        _session("/b/app--fix-1", owner), "исправь под ключ"
-    )  # type: ignore[arg-type]
-    assert not web_mod._turnkey_wanted(_session("/b/app", owner), "исправь ошибку")  # type: ignore[arg-type]
+    wanted = web_mod._turnkey_wanted
+    monkeypatch.setattr(tk, "is_production", lambda path: path.name == "prod")
+    assert wanted(_session("/b/prod", owner), "исправь ошибку")  # type: ignore[arg-type]
+    assert not wanted(_session("/b/prod", owner), "исправь ошибку прямо в проекте")  # type: ignore[arg-type]
+    assert not wanted(_session("/b/dev", owner), "исправь ошибку")  # type: ignore[arg-type]
+    assert wanted(_session("/b/dev", owner), "исправь ошибку под ключ")  # type: ignore[arg-type]
+    assert not wanted(_session("/b/prod", owner), "почему падает CI?")  # type: ignore[arg-type]
+    assert not wanted(_session("/b/app--fix-1", owner), "исправь под ключ")  # type: ignore[arg-type]
     monkeypatch.setenv("AGENT_CODER_TURNKEY", "0")
-    assert not web_mod._turnkey_wanted(_session("/b/app", owner), "исправь под ключ")  # type: ignore[arg-type]
+    assert not wanted(_session("/b/prod", owner), "исправь под ключ")  # type: ignore[arg-type]
 
 
 def test_turnkey_route_registered() -> None:
