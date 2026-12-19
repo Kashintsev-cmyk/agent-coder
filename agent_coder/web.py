@@ -157,6 +157,7 @@ def _session_json(session: Session) -> dict[str, Any]:
         },
         "context_tokens": session.last_input_tokens or 0,
         "context_limit": model_info.context if model_info else 0,
+        "created_at": session.created_at,
         "updated_at": session.updated_at,
     }
 
@@ -409,6 +410,7 @@ async def list_sessions(request: web.Request) -> web.Response:
         # The existing Agent UI stays usable if the bot is offline.
         with contextlib.suppress(RpcError):
             items.extend(await _cx_call(request, "sessions"))
+    items.sort(key=lambda item: item.get("created_at", 0), reverse=True)
     return _json_response(items)
 
 

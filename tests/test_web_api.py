@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -75,6 +76,38 @@ def _authenticated_headers(client: TestClient) -> dict[str, str]:
     token = issue_session("secret", 123)
     client.session.cookie_jar.update_cookies({"agent_coder_session": token})
     return {"X-CSRF-Token": csrf_token("secret", token)}
+
+
+@pytest.mark.asyncio
+async def test_sessions_sorted_by_creation_across_executors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    monkeypatch.setattr(web_module, "_list_projects", lambda: [workspace])
+    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 123)
+    agent = web_module.Session.new(
+        str(workspace), web_module.catalog.default().id, chat_id=123
+    )
+    agent.created_at = 20
+    agent.updated_at = 40
+    monkeypatch.setattr(web_module.Session, "list_all", lambda **kwargs: [agent])
+
+    async def codex_sessions(request, op):
+        assert op == "sessions"
+        return [
+            {"id": "cx:old", "created_at": 10},
+            {"id": "cx:new", "created_at": 30},
+        ]
+
+    monkeypatch.setattr(web_module, "_cx_call", codex_sessions)
+    response = await web_module.list_sessions({web_module.USER_ID: 123})
+    assert response.status == 200
+    assert [item["id"] for item in json.loads(response.text)] == [
+        "cx:new",
+        agent.id,
+        "cx:old",
+    ]
 
 
 @pytest.mark.asyncio

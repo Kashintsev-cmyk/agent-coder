@@ -129,6 +129,7 @@ class Bridge:
             "workspace": str(session.workspace),
             "project": session.workspace.name,
             "title": session.workspace.name + " · " + session.id[:8],
+            "created_at": session.created_at.timestamp(),
             "model": mgr.model or "CLI",
             "profile": session.profile_id,
             "status": session.status.value,

@@ -1246,10 +1246,9 @@ $("prompt").addEventListener("input", () => {
 });
 $("prompt-form").addEventListener("submit", () => { $("prompt").style.height = ""; });
 $("prompt").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault();
-    $("prompt-form").requestSubmit();
-  }
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  $("prompt-form").requestSubmit();
 });
 
 async function loginConfig() {
