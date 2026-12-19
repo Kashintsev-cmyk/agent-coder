@@ -272,6 +272,163 @@ class AsyncModelSettingsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.reported_model, "model-b")
         await client._reader
 
+    async def test_manager_rejects_stale_settings(self):
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        low = ModelSettings("model-a", "low")
+        high = ModelSettings("model-a", "high")
+
+        async with CodexSessionManager(
+            self.root / "state", Path(sys.executable), [workspace]
+        ) as manager:
+            with patch.object(
+                manager, "_models_locked", AsyncMock(return_value=CATALOG)
+            ) as catalog:
+                await manager.set_model_settings(OWNER, low, profile="default")
+                session = await manager.create_session(OWNER, workspace)
+
+                await manager.set_model_settings(
+                    OWNER,
+                    high,
+                    profile="default",
+                    session_id=session.id,
+                    expected_revision=session.revision,
+                    expected_settings=low,
+                )
+
+                current = await manager.get_session(OWNER, session.id)
+                self.assertEqual(current.model_settings, high)
+
+                catalog.reset_mock()
+                with self.assertRaises(Conflict):
+                    await manager.set_model_settings(
+                        OWNER,
+                        low,
+                        profile="default",
+                        session_id=session.id,
+                        expected_revision=session.revision,
+                        expected_settings=low,
+                    )
+                catalog.assert_not_awaited()
+
+                saved = await manager.get_session(OWNER, session.id)
+                self.assertEqual(saved.model_settings, high)
+                self.assertEqual(saved.revision, current.revision)
+
+    async def test_manager_rejects_stale_inherited_settings(self):
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        low = ModelSettings("model-a", "low")
+        high = ModelSettings("model-a", "high")
+
+        async with CodexSessionManager(
+            self.root / "state", Path(sys.executable), [workspace]
+        ) as manager:
+            with patch.object(
+                manager, "_models_locked", AsyncMock(return_value=CATALOG)
+            ) as catalog:
+                await manager.set_model_settings(OWNER, low, profile="default")
+                session = await manager.create_session(OWNER, workspace)
+
+                await manager.set_model_settings(
+                    OWNER,
+                    high,
+                    profile="default",
+                    expected_settings=low,
+                )
+
+                catalog.reset_mock()
+
+                with self.assertRaises(Conflict):
+                    await manager.set_model_settings(
+                        OWNER,
+                        low,
+                        profile="default",
+                        session_id=session.id,
+                        expected_revision=session.revision,
+                        expected_settings=low,
+                    )
+
+                with self.assertRaises(Conflict):
+                    await manager.set_next_effort(
+                        OWNER,
+                        session.id,
+                        "high",
+                        profile="default",
+                        expected_revision=session.revision,
+                        expected_settings=low,
+                    )
+
+                with self.assertRaises(Conflict):
+                    await manager.set_model_settings(
+                        OWNER,
+                        low,
+                        profile="default",
+                        expected_settings=low,
+                    )
+
+                catalog.assert_not_awaited()
+
+                saved = await manager.get_session(OWNER, session.id)
+                self.assertEqual(saved.revision, session.revision)
+                self.assertIsNone(saved.model_settings)
+                self.assertIsNone(saved.next_model_settings)
+                self.assertEqual(
+                    await manager.effective_model_settings(OWNER, saved),
+                    high,
+                )
+
+    async def test_manager_stale_update_preserves_next_effort(self):
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        low = ModelSettings("model-a", "low")
+        high = ModelSettings("model-a", "high")
+
+        async with CodexSessionManager(
+            self.root / "state", Path(sys.executable), [workspace]
+        ) as manager:
+            with patch.object(
+                manager, "_models_locked", AsyncMock(return_value=CATALOG)
+            ):
+                await manager.set_model_settings(OWNER, low, profile="default")
+                session = await manager.create_session(OWNER, workspace)
+
+                await manager.set_next_effort(
+                    OWNER,
+                    session.id,
+                    "high",
+                    profile="default",
+                    expected_revision=session.revision,
+                    expected_settings=low,
+                )
+
+                current = await manager.get_session(OWNER, session.id)
+                self.assertEqual(current.next_model_settings, high)
+
+                with self.assertRaises(Conflict):
+                    await manager.set_next_effort(
+                        OWNER,
+                        session.id,
+                        None,
+                        profile="default",
+                        expected_revision=session.revision,
+                        expected_settings=low,
+                    )
+
+                with self.assertRaises(Conflict):
+                    await manager.set_model_settings(
+                        OWNER,
+                        low,
+                        profile="default",
+                        session_id=session.id,
+                        expected_revision=session.revision,
+                        expected_settings=low,
+                    )
+
+                saved = await manager.get_session(OWNER, session.id)
+                self.assertEqual(saved.next_model_settings, high)
+                self.assertEqual(saved.revision, current.revision)
+
     async def test_manager_snapshots_and_blocks_changes_while_running(self):
         workspace = self.root / "workspace"
         workspace.mkdir()

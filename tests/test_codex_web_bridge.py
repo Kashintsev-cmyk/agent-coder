@@ -236,6 +236,7 @@ async def test_session_json_effective_model_settings(
         created_at=datetime.now(UTC),
         profile_id="default",
         status=SimpleNamespace(value="ready"),
+        revision=7,
         model_settings=override,
         next_model_settings=next_settings,
     )
@@ -252,6 +253,8 @@ async def test_session_json_effective_model_settings(
 
     assert result["model"] == (model or "CLI")
     assert result["reasoning_effort"] == effort
+    assert result["revision"] == 7
+    assert result["effective_model_settings"] == {"model": model, "effort": effort}
     assert result["model_inherited"] is inherited
     assert result["model_settings"] == (
         None if inherited else {"model": model, "effort": effort}
@@ -363,13 +366,23 @@ async def test_web_model_settings_dispatch(monkeypatch, action):
         "action": action,
         "model": "model-a",
         "effort": "low",
+        "expected_revision": 7,
+        "expected_settings": {
+            "model": "model-a",
+            "effort": "high",
+        },
     }
 
     assert await bridge.action(codex_runtime, 123, "settings", data) == {"ok": True}
 
     if action == "once":
         mgr.set_next_effort.assert_awaited_once_with(
-            123, "sid", "low", profile="default"
+            123,
+            "sid",
+            "low",
+            profile="default",
+            expected_revision=7,
+            expected_settings=ModelSettings("model-a", "high"),
         )
         mgr.set_model_settings.assert_not_awaited()
     else:
@@ -379,13 +392,35 @@ async def test_web_model_settings_dispatch(monkeypatch, action):
             "set": ModelSettings("model-a", "low"),
         }[action]
         mgr.set_model_settings.assert_awaited_once_with(
-            123, expected, profile="default", session_id="sid"
+            123,
+            expected,
+            profile="default",
+            session_id="sid",
+            expected_revision=7,
+            expected_settings=ModelSettings("model-a", "high"),
         )
         mgr.set_next_effort.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["profile", "action", "model", "effort", "busy"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "profile",
+        "action",
+        "model",
+        "effort",
+        "busy",
+        "missing_revision",
+        "negative_revision",
+        "boolean_revision",
+        "string_revision",
+        "missing_settings",
+        "invalid_settings",
+        "incomplete_settings",
+        "invalid_snapshot_model",
+    ],
+)
 async def test_web_model_settings_rejected(monkeypatch, case):
     from types import SimpleNamespace
 
@@ -413,15 +448,36 @@ async def test_web_model_settings_rejected(monkeypatch, case):
         "action": "set",
         "model": "model-a",
         "effort": "low",
+        "expected_revision": 7,
+        "expected_settings": {
+            "model": "model-a",
+            "effort": "high",
+        },
     }
 
-    if case != "busy":
+    if case in {"profile", "action", "model", "effort"}:
         data[case] = {
             "profile": "other",
             "action": "unknown",
             "model": "bad model",
             "effort": "bad effort",
         }[case]
+    elif case == "missing_revision":
+        data.pop("expected_revision")
+    elif case == "negative_revision":
+        data["expected_revision"] = -1
+    elif case == "boolean_revision":
+        data["expected_revision"] = True
+    elif case == "string_revision":
+        data["expected_revision"] = "7"
+    elif case == "missing_settings":
+        data.pop("expected_settings")
+    elif case == "invalid_settings":
+        data["expected_settings"] = []
+    elif case == "incomplete_settings":
+        data["expected_settings"] = {"model": "model-a"}
+    elif case == "invalid_snapshot_model":
+        data["expected_settings"]["model"] = "bad model"
 
     with pytest.raises((RpcError, ValueError)):
         await bridge.action(codex_runtime, 123, "settings", data)

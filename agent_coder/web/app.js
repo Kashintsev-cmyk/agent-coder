@@ -110,7 +110,11 @@ async function api(path, options = {}) {
   if (options.method && options.method !== "GET") headers.set("X-CSRF-Token", csrf);
   const response = await fetch(`/api${path}`, { ...options, headers, credentials: "same-origin" });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(data.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -770,12 +774,22 @@ function codexSettingsAvailable() {
     !activeTask && !loadingSession && !$("send").disabled;
 }
 
+function codexSnapshotValid(session) {
+  const settings = session?.effective_model_settings;
+  return Number.isInteger(session?.revision) &&
+    session.revision >= 0 &&
+    Boolean(settings) &&
+    (settings.model === null || typeof settings.model === "string") &&
+    (settings.effort === null || typeof settings.effort === "string");
+}
+
 function updateCodexControls(selected = null) {
   const action = $("codex-model-action").value;
-  const model = $("model-select");
+  const model = $("codex-model-select");
   const effort = $("reasoning-select");
   const base = codexSession?.model === "CLI" ? "" : codexSession?.model || "";
   const ready = Boolean(codexCatalog) &&
+    codexSnapshotValid(codexSession) &&
     !codexSettingsBusy && codexSettingsAvailable();
 
   if (action === "once") model.value = base;
@@ -801,17 +815,30 @@ async function loadCodexControls() {
   const sid = currentSessionId;
   const version = loadVersion;
   codexSettingsBusy = true;
+  codexCatalog = null;
   updateCodexControls();
   $("codex-model-status").textContent = "Загрузка каталога…";
 
   try {
+    const sessions = await api("/sessions");
+    if (sid !== currentSessionId || version !== loadVersion) return;
+
+    const latest = sessions.find(item =>
+      item.id === sid && item.executor === "codex"
+    );
+    if (!latest || !codexSnapshotValid(latest)) {
+      throw new Error("Настройки недоступны. Откройте сессию заново.");
+    }
+
+    applyCodexSessionMetadata(latest);
+
     const catalog = await api("/codex/models");
     if (sid !== currentSessionId || version !== loadVersion) return;
     if (catalog.profile !== codexSession.profile) {
       throw new Error("Профиль изменился. Откройте сессию заново.");
     }
     codexCatalog = catalog;
-    const model = $("model-select");
+    const model = $("codex-model-select");
     model.replaceChildren(
       new Option("Авто (CLI)", ""),
       ...catalog.choices.map(item => new Option(item.model, item.model)),
@@ -819,7 +846,7 @@ async function loadCodexControls() {
     model.value = codexSession.model === "CLI" ? "" : codexSession.model;
     $("codex-model-action").value = codexSession.next_model_settings
       ? "once" : codexSession.model_inherited
-        ? "inherit" : model.value ? "set" : "auto";
+        ? "inherit" : codexSession.effective_model_settings.model ? "set" : "auto";
     $("codex-model-status").textContent = catalog.live
       ? "" : "Резервный каталог: уровни effort могут быть недоступны.";
   } catch (error) {
@@ -845,7 +872,7 @@ async function saveCodexControls() {
   const version = loadVersion;
   codexSettingsBusy = true;
   $("codex-model-save").disabled = true;
-  $("model-select").disabled = true;
+  $("codex-model-select").disabled = true;
   $("reasoning-select").disabled = true;
   $("codex-model-action").disabled = true;
   try {
@@ -854,8 +881,10 @@ async function saveCodexControls() {
       body: JSON.stringify({
         session_id: sid,
         profile: codexSession.profile,
+        expected_revision: codexSession.revision,
+        expected_settings: codexSession.effective_model_settings,
         action: $("codex-model-action").value,
-        model: $("model-select").value || null,
+        model: $("codex-model-select").value || null,
         effort: $("reasoning-select").value || null,
       }),
     });
@@ -865,7 +894,13 @@ async function saveCodexControls() {
     await refreshSessions();
   } catch (error) {
     if (sid === currentSessionId && version === loadVersion) {
-      $("codex-model-status").textContent = error.message;
+      if (error.status === 409) {
+        codexCatalog = null;
+        $("codex-model-status").textContent =
+          "Настройки изменились или исполнитель занят. Закройте и снова откройте параметры.";
+      } else {
+        $("codex-model-status").textContent = error.message;
+      }
     }
   } finally {
     codexSettingsBusy = false;
@@ -897,7 +932,7 @@ function applyCodexSessionMetadata(session) {
   $("current-session-scope").textContent =
     `${session.workspace || ""} · Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${codexModelLabel(session)}`;
 
-  $("model-select").replaceChildren(
+  $("codex-model-select").replaceChildren(
     new Option(
       session.model === "CLI" ? "Авто (CLI)" : session.model,
       session.model === "CLI" ? "" : session.model
@@ -908,7 +943,14 @@ function applyCodexSessionMetadata(session) {
       session.reasoning_effort || "")
   );
 
+  $("model-select").replaceChildren(
+    new Option(
+      session.model === "CLI" ? "Авто (CLI)" : session.model,
+      session.model === "CLI" ? "" : session.model
+    )
+  );
   $("model-select").disabled = true;
+  $("codex-model-select").disabled = true;
   $("reasoning-select").disabled = true;
   $("codex-model-save").disabled = true;
   $("codex-access").disabled = !currentWrite && !session.can_write;
@@ -1343,11 +1385,12 @@ $("new-session").addEventListener("click", async () => {
   } catch (error) { addEvent("Ошибка", error.message); }
 });
 
+$("codex-model-select").addEventListener("change", () => {
+  updateCodexControls();
+});
+
 $("model-select").addEventListener("change", (event) => {
-  if (currentExecutor === "codex") {
-    updateCodexControls();
-    return;
-  }
+  if (currentExecutor === "codex") return;
   updateModelSettings(event.target.value || event.target.dataset.sessionModel || "");
 });
 

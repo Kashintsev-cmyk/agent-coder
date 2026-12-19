@@ -393,6 +393,8 @@ async def cx_settings(request: web.Request) -> web.Response:
         action=body.get("action"),
         model=body.get("model"),
         effort=body.get("effort"),
+        expected_revision=body.get("expected_revision"),
+        expected_settings=body.get("expected_settings"),
     )
 
 

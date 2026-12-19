@@ -142,6 +142,8 @@ class Bridge:
             "created_at": session.created_at.timestamp(),
             "model": effective.model or "CLI",
             "reasoning_effort": effective.effort,
+            "revision": session.revision,
+            "effective_model_settings": settings_json(effective),
             "model_settings": settings_json(session.model_settings),
             "next_model_settings": settings_json(session.next_model_settings),
             "model_inherited": session.model_settings is None,
@@ -259,9 +261,27 @@ class Bridge:
             if profile != session.profile_id or profile != mgr.profile:
                 raise RpcError("Profile changed", 409)
 
+            revision = data.get("expected_revision")
+            expected = data.get("expected_settings")
+
+            if type(revision) is not int or revision < 0:
+                raise RpcError("Invalid expected revision", 400)
+            if not isinstance(expected, dict) or set(expected) != {"model", "effort"}:
+                raise RpcError("Invalid expected settings", 400)
+
+            try:
+                expected_settings = ModelSettings(expected["model"], expected["effort"])
+            except ValueError as exc:
+                raise RpcError("Invalid expected settings", 400) from exc
+
             if action == "once":
                 await mgr.set_next_effort(
-                    owner, session.id, data.get("effort"), profile=profile
+                    owner,
+                    session.id,
+                    data.get("effort"),
+                    profile=profile,
+                    expected_revision=revision,
+                    expected_settings=expected_settings,
                 )
             else:
                 if action == "inherit":
@@ -281,6 +301,8 @@ class Bridge:
                     settings,
                     profile=profile,
                     session_id=session.id,
+                    expected_revision=revision,
+                    expected_settings=expected_settings,
                 )
 
             return await self.session_json(

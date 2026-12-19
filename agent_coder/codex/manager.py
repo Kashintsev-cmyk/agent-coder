@@ -406,6 +406,8 @@ class CodexSessionManager:
         *,
         profile: str,
         session_id: str | None = None,
+        expected_revision: int | None = None,
+        expected_settings: ModelSettings | None = None,
     ) -> None:
         async with self._gate:
             self._check()
@@ -420,6 +422,16 @@ class CodexSessionManager:
                 if settings is None:
                     raise ValueError("Profile needs explicit defaults")
                 session = None
+            if expected_revision is not None and (
+                session is None or session.revision != expected_revision
+            ):
+                raise Conflict("Stale model settings: reopen settings")
+
+            if expected_settings is not None:
+                current = await self.effective_model_settings(owner, session)
+                if current != expected_settings:
+                    raise Conflict("Stale model settings: reopen settings")
+
             if settings is not None and settings.model is not None:
                 (await self._models_locked()).validate(settings)
             if session is not None:
@@ -439,6 +451,8 @@ class CodexSessionManager:
         effort: str | None,
         *,
         profile: str,
+        expected_revision: int | None = None,
+        expected_settings: ModelSettings | None = None,
     ) -> None:
         async with self._gate:
             self._check()
@@ -446,7 +460,13 @@ class CodexSessionManager:
                 raise Conflict("Profile changed or task active")
             session = await self.get_session(owner, sid)
             self._verify(session)
+            if expected_revision is not None and session.revision != expected_revision:
+                raise Conflict("Stale model settings: reopen settings")
+
             current = await self.effective_model_settings(owner, session)
+            if expected_settings is not None and current != expected_settings:
+                raise Conflict("Stale model settings: reopen settings")
+
             if effort is not None and current.effort is None:
                 raise ValueError(
                     "Set a persistent reasoning effort before a one-time override"

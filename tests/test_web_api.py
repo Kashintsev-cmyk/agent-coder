@@ -524,6 +524,11 @@ async def test_codex_settings_http_routes(client, monkeypatch):
         "action": "set",
         "model": "model-a",
         "effort": "low",
+        "expected_revision": 7,
+        "expected_settings": {
+            "model": "model-a",
+            "effort": "high",
+        },
     }
 
     response = await client.post(settings, json=payload, headers=headers)

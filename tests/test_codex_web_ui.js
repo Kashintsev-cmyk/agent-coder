@@ -24,6 +24,11 @@ function setup() {
       reasoning_effort: "low",
       profile: "default",
       model_inherited: true,
+      revision: 7,
+      effective_model_settings: {
+        model: "model-a",
+        effort: "low",
+      },
     },
     codexCatalog: {
       choices: [{
@@ -67,6 +72,29 @@ function setup() {
 }
 
 const cases = [
+  ["Valid settings snapshot", `
+    codexSnapshotValid(codexSession)
+  `],
+  ["Missing revision blocks saving", `
+    delete codexSession.revision;
+    updateCodexControls();
+    $("codex-model-save").disabled
+  `],
+  ["Invalid revision rejected", `
+    codexSession.revision = -1;
+    !codexSnapshotValid(codexSession)
+  `],
+  ["Missing settings snapshot blocks saving", `
+    delete codexSession.effective_model_settings;
+    updateCodexControls();
+    $("codex-model-save").disabled
+  `],
+  ["Explicit automatic settings snapshot accepted", `
+    codexSession.effective_model_settings = {
+      model: null, effort: null
+    };
+    codexSnapshotValid(codexSession)
+  `],
   ["Inherited model label", `
     codexModelLabel(codexSession).includes("из профиля")
   `],
@@ -104,11 +132,11 @@ const cases = [
   `],
   ["One-time effort preserves current model", `
     $("codex-model-action").value = "once";
-    $("model-select").value = "another-model";
+    $("codex-model-select").value = "another-model";
     updateCodexControls("high");
-    $("model-select").value === "model-a" &&
+    $("codex-model-select").value === "model-a" &&
     $("reasoning-select").value === "high" &&
-    $("model-select").disabled &&
+    $("codex-model-select").disabled &&
     !$("codex-model-save").disabled
   `],
   ["Active task blocks saving settings", `
@@ -133,3 +161,140 @@ for (const [name, code] of cases) {
     assert.ok(vm.runInContext(code, setup()));
   });
 }
+
+
+test("Conflict blocks repeated save", async () => {
+  const ctx = setup();
+  const requests = [];
+
+  ctx.api = async (url, options) => {
+    requests.push({url, options});
+    const error = new Error("Stale model settings");
+    error.status = 409;
+    throw error;
+  };
+
+  await vm.runInContext(`
+    $("codex-model-action").value = "set";
+    $("codex-model-select").value = "model-a";
+    updateCodexControls("high");
+    saveCodexControls();
+  `, ctx);
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "/codex/settings");
+
+  const payload = JSON.parse(requests[0].options.body);
+
+  assert.equal(payload.expected_revision, 7);
+  assert.deepEqual(payload.expected_settings, {
+    model: "model-a",
+    effort: "low",
+  });
+  assert.equal(payload.effort, "high");
+
+  assert.equal(ctx.codexCatalog, null);
+  assert.equal(ctx.codexSettingsBusy, false);
+  assert.equal(ctx.$("codex-model-save").disabled, true);
+
+  assert.match(
+    ctx.$("codex-model-status").textContent,
+    /Закройте и снова откройте/
+  );
+
+  await vm.runInContext("saveCodexControls()", ctx);
+  assert.equal(requests.length, 1);
+});
+
+test("Opening settings refreshes the snapshot", async () => {
+  const ctx = setup();
+  const requests = [];
+  const catalog = ctx.codexCatalog;
+
+  ctx.api = async url => {
+    requests.push(url);
+
+    if (url === "/sessions") {
+      return [{
+        ...ctx.codexSession,
+        id: "cx:test",
+        executor: "codex",
+        revision: 8,
+        reasoning_effort: "high",
+        effective_model_settings: {
+          model: "model-a",
+          effort: "high",
+        },
+      }];
+    }
+
+    if (url === "/codex/models") {
+      return {...catalog, profile: "default", live: true};
+    }
+
+    throw new Error("Unexpected API request");
+  };
+
+  await vm.runInContext("loadCodexControls()", ctx);
+
+  assert.deepEqual(requests, ["/sessions", "/codex/models"]);
+  assert.equal(ctx.codexSession.revision, 8);
+  assert.equal(ctx.codexSession.effective_model_settings.effort, "high");
+  assert.equal(ctx.$("reasoning-select").value, "high");
+  assert.equal(ctx.codexSettingsBusy, false);
+  assert.equal(ctx.$("codex-model-save").disabled, false);
+});
+
+test("Missing session blocks editing without catalog request", async () => {
+  const ctx = setup();
+  const requests = [];
+
+  ctx.api = async url => {
+    requests.push(url);
+    return [];
+  };
+
+  await vm.runInContext("loadCodexControls()", ctx);
+
+  assert.deepEqual(requests, ["/sessions"]);
+  assert.equal(ctx.codexCatalog, null);
+  assert.equal(ctx.codexSettingsBusy, false);
+  assert.equal(ctx.$("codex-model-save").disabled, true);
+});
+
+test("Late metadata response cannot overwrite another session", async () => {
+  const ctx = setup();
+  let resolve;
+
+  ctx.api = () => new Promise(done => {
+    resolve = done;
+  });
+
+  const pending = vm.runInContext("loadCodexControls()", ctx);
+
+  ctx.currentSessionId = "cx:other";
+  ctx.loadVersion += 1;
+
+  const other = {
+    ...ctx.codexSession,
+    revision: 99,
+  };
+
+  ctx.codexSession = other;
+
+  resolve([{
+    id: "cx:test",
+    executor: "codex",
+    revision: 8,
+    effective_model_settings: {
+      model: "model-a",
+      effort: "high",
+    },
+  }]);
+
+  await pending;
+
+  assert.equal(ctx.codexSession, other);
+  assert.equal(ctx.codexSession.revision, 99);
+  assert.equal(ctx.codexSettingsBusy, false);
+});

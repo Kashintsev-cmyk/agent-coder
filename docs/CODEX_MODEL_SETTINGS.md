@@ -39,6 +39,17 @@ restore a consistent pre-upgrade database backup while services are stopped.
   Background synchronization does not reload conversation history or
   generate model output.
 * Synchronization pauses during active tasks and settings editing.
-* Concurrent edits across clients do not yet have stale-write protection.
+* Telegram and Web model settings mutations carry the settings snapshot
+  shown to the user. Session mutations also carry the session revision.
+* The shared manager checks both under its admission lock before mutation.
+  Stale actions are rejected without overwriting newer settings or consuming
+  a one-time override.
+* Web refreshes the snapshot when opening settings. HTTP 409 disables
+  repeated saving until the panel is reopened.
+* Telegram stores snapshots in internal button capabilities; the transmitted
+  callback tokens remain short and single-use.
+* Profile defaults are compared by value, without a separate profile revision.
+  Changes that return to the original value are not detected.
+* No additional SQLite migration is required.
 * No changes to sandbox, approval, autonomous tools or service configuration.
 * Browser end-to-end verification remains pending.
