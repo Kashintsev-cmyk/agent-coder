@@ -202,6 +202,19 @@ _ACTION = (
 )  # fmt: skip
 
 
+_COPY_REQUEST = (
+    "под ключ", "в отдельной копии", "в копии проекта", "отдельной копией",
+    "в отдельной ветке", "в новой ветке", "изолированно", "через pull request",
+    "через пулл", "через pr", "через пр ",
+)  # fmt: skip
+
+
+def wants_copy(task: str) -> bool:
+    """Явная просьба делать задачу в отдельной копии (режим «под ключ»)."""
+    text = " ".join(task.lower().split()) + " "
+    return any(marker in text for marker in _COPY_REQUEST)
+
+
 def is_question(task: str) -> bool:
     """Вопрос о проекте (Ask), а не задача на изменения (Code)."""
     text = " ".join(task.lower().split())
@@ -330,6 +343,10 @@ async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
         return False
     if is_question(task):
         return False  # вопрос — в самом проекте, как раньше
+    if not wants_copy(task):
+        project = executor_state.get_project(chat_id)
+        if project is None or task_for(Path(project).resolve()) is None:
+            return False  # обычная задача — прямо в проекте
     project = executor_state.get_project(chat_id)
     if project is None:
         return False

@@ -48,7 +48,7 @@ def test_excluded_project_runs_normally(
     monkeypatch.setenv(tp.EXCLUDED_ENV, "futures_3.0")
     monkeypatch.setattr(turnkey.executor_state, "get_project", lambda chat: project)
     msg = _message()
-    assert asyncio.run(turnkey.maybe_start(None, msg, "задача")) is False  # type: ignore[arg-type]
+    assert asyncio.run(turnkey.maybe_start(None, msg, "сделай под ключ")) is False  # type: ignore[arg-type]
     assert "исключён" in msg.answers[0]
     turnkey._enabled.clear()
 
@@ -114,3 +114,11 @@ def test_merge_requires_button_and_never_force() -> None:
     pipeline = Path(tp.__file__).read_text(encoding="utf-8")
     assert "--force" not in pipeline and "--admin" not in pipeline
     assert '"--ff-only"' in pipeline
+
+
+def test_copy_only_on_explicit_request() -> None:
+    assert turnkey.wants_copy("исправь calc.py под ключ")
+    assert turnkey.wants_copy("сделай в отдельной копии")
+    assert turnkey.wants_copy("Добавь раздел, через pull request")
+    assert not turnkey.wants_copy("исправь calc.py")
+    assert not turnkey.wants_copy("закоммить изменения")

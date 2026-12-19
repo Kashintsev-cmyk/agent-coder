@@ -652,17 +652,25 @@ async def start_task(request: web.Request) -> web.Response:
 
         task_state = WebTask(task_id=secrets.token_urlsafe(12), session_id=session_id)
         state.tasks[task_state.task_id] = task_state
-        task_state.task = asyncio.create_task(
-            _run_task(request.app, task_state, session, prompt)
+        runner = (
+            _run_turnkey(request.app, task_state, session, prompt)
+            if _turnkey_wanted(session, prompt)
+            else _run_task(request.app, task_state, session, prompt)
         )
+        task_state.task = asyncio.create_task(runner)
     return _json_response(
         {"task_id": task_state.task_id, "status": task_state.status}, 202
     )
 
 
 async def _run_task(
-    app: web.Application, web_task: WebTask, session: Session, prompt: str
-) -> None:
+    app: web.Application,
+    web_task: WebTask,
+    session: Session,
+    prompt: str,
+    *,
+    finish: bool = True,
+) -> Any:
     def emit(kind: str, **data: Any) -> None:
         web_task.emit(kind, **data)
 
@@ -737,6 +745,8 @@ async def _run_task(
         finally:
             await client.close()
         session.save()
+        if not finish:
+            return result
         web_task.status = "complete" if result.completed else "stopped"
         emit(
             "complete",
@@ -758,6 +768,168 @@ async def _run_task(
     finally:
         with contextlib.suppress(Exception):
             session.save()
+
+
+# --- «Задача под ключ» в вебе ------------------------------------------------
+
+
+def _turnkey_wanted(session: Session, prompt: str) -> bool:
+    import os
+
+    from agent_coder import task_pipeline as tp
+    from agent_coder.telegram.handlers import turnkey as tk
+
+    if (
+        os.getenv(tk.TURNKEY_ENV, "1") == "0"
+        or tk.is_question(prompt)
+        or not tk.wants_copy(prompt)
+    ):
+        return False
+    workspace = Path(session.workspace)
+    return (
+        session.chat_id == config.TELEGRAM_USER_ID
+        and "--" not in workspace.name
+        and not tp.is_excluded(workspace)
+    )
+
+
+def _turnkey_finish(
+    web_task: WebTask, text: str, slug: str, buttons: list[list[str]]
+) -> None:
+    web_task.emit("turnkey_report", text=mask_secrets(text), slug=slug, buttons=buttons)
+    web_task.status = "complete"
+    web_task.emit("complete", turnkey=True, summary="", completed=True)
+
+
+async def _run_turnkey(
+    app: web.Application, web_task: WebTask, session: Session, prompt: str
+) -> None:
+    from agent_coder import task_pipeline as tp
+    from agent_coder.telegram.handlers import turnkey as tk
+
+    emit = web_task.emit
+    try:
+        emit("status", text="Готовлю отдельную копию проекта…")
+        prepared = await tp.prepare(Path(session.workspace), prompt)
+        emit(
+            "status",
+            text=f"Копия {prepared.clone.name}, ветка {prepared.branch}. Ставлю зависимости…",
+        )
+        emit("status", text=await tp.setup(prepared))
+        work = Session.new(
+            workspace=str(prepared.clone),
+            model=session.model,
+            project=prepared.clone.name,
+            chat_id=session.chat_id,
+        )
+        work.title = prompt[:60]
+        work.save()
+        tk._tasks[prepared.slug] = prepared
+        tp.save_tasks(tk._tasks)
+
+        text = prompt + tk.TURNKEY_HINT
+        ok, report = False, ""
+        for attempt in range(tp.MAX_FIX_ATTEMPTS + 1):
+            before = await asyncio.to_thread(tk.snapshot, prepared.clone)
+            await _run_task(app, web_task, work, text, finish=False)
+            if web_task.status == "error":
+                return
+            web_task.status = "running"
+            edited = await asyncio.to_thread(tk.snapshot, prepared.clone) != before
+            if attempt == 0 and not edited and not await tk.has_new_commits(prepared):
+                await asyncio.to_thread(tk.discard, prepared)
+                _turnkey_finish(
+                    web_task,
+                    "💬 Ответ без изменений в коде. Копия удалена.",
+                    prepared.slug,
+                    [],
+                )
+                return
+            ok, report = await tp.verify(prepared)
+            if not ok:
+                text = (
+                    "Офлайн-проверки не прошли. Исправь причину и сохрани изменения "
+                    "через agent_coder_checkpoint.\n\n" + report[-3000:]
+                )
+                continue
+            if not await tk.has_new_commits(prepared):
+                ok, report = False, "Изменения не сохранены в коммит."
+                text = (
+                    "Ты изменил файлы, но не сохранил их. Сохрани через "
+                    "agent_coder_checkpoint: явный список файлов и короткое сообщение."
+                )
+                continue
+            break
+        buttons = [["📤 Опубликовать", "publish"]] if ok else []
+        buttons.append(["🗑 Отклонить", "drop"])
+        _turnkey_finish(
+            web_task, tk.report_text(prepared, ok, report), prepared.slug, buttons
+        )
+    except asyncio.CancelledError:
+        web_task.status = "cancelled"
+        emit("error", text="Task cancelled")
+        raise
+    except Exception as exc:
+        logger.warning("Web turnkey task failed", exc_info=True)
+        web_task.status = "error"
+        emit(
+            "error", text="Задача под ключ остановлена: " + mask_secrets(str(exc))[:800]
+        )
+
+
+async def turnkey_action(request: web.Request) -> web.Response:
+    """Кнопки отчёта: publish | drop | merge | update | restart.N."""
+    from agent_coder import task_pipeline as tp
+    from agent_coder.telegram.handlers import turnkey as tk
+
+    if request[USER_ID] != config.TELEGRAM_USER_ID:
+        return _json_response({"error": "forbidden"}, 403)
+    slug = request.match_info["slug"]
+    action = request.match_info["action"]
+    prepared = tk._tasks.get(slug) or tk._done.get(slug)
+    if prepared is None:
+        return _json_response({"error": "Задача не найдена"}, 404)
+    buttons: list[list[str]] = []
+    try:
+        if action == "publish":
+            text = "📤 " + await tp.publish_review(prepared)
+            try:
+                url = await tp.push_review(prepared)
+                pr = await tp.open_pull_request(prepared, url)
+            except Exception as exc:
+                text += "\nℹ️ На GitHub не отправлено: " + str(exc)[:400]
+            else:
+                text += f"\n🔀 Pull request: {pr}\nКогда CI станет зелёным — «Слить»."
+                buttons = [["🔀 Слить", "merge"]]
+        elif action == "drop":
+            await asyncio.to_thread(tk.discard, prepared)
+            text = "🗑 Отклонено. Копия удалена."
+        elif action == "merge":
+            url = await tp.merge_pull_request(prepared)
+            await asyncio.to_thread(tk.discard, prepared)
+            tk._done[slug] = prepared
+            text = f"✅ Слито на GitHub: {url}\nКопия удалена."
+            buttons = [["⬇️ Обновить проект на сервере", "update"]]
+        elif action == "update":
+            head = await asyncio.to_thread(tp.update_project, prepared.source)
+            services = tp.project_services(prepared.source)
+            text = f"⬇️ {prepared.source.name} обновлён: {head}"
+            buttons = [
+                [f"🔄 Перезапустить {n}", f"restart.{i}"]
+                for i, n in enumerate(services)
+            ]
+        elif action.startswith("restart."):
+            services = tp.project_services(prepared.source)
+            index = action.removeprefix("restart.")
+            if not index.isdigit() or int(index) >= len(services):
+                return _json_response({"error": "Служба не относится к проекту"}, 400)
+            await asyncio.to_thread(tp.restart_service, services[int(index)])
+            text = f"✅ {services[int(index)]} перезапущена"
+        else:
+            return _json_response({"error": "unknown action"}, 400)
+    except Exception as exc:
+        return _json_response({"error": mask_secrets(str(exc))[:800]}, 400)
+    return _json_response({"text": mask_secrets(text), "buttons": buttons})
 
 
 async def task_events(request: web.Request) -> web.Response:
@@ -835,6 +1007,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/sessions/{session_id}/export", export_session)
     app.router.add_get("/api/sessions/{session_id}", session_detail)
     app.router.add_post("/api/sessions/{session_id}/tasks", start_task)
+    app.router.add_post("/api/turnkey/{slug}/{action}", turnkey_action)
     app.router.add_get("/api/tasks/{task_id}/events", task_events)
     app.router.add_post("/api/tasks/{task_id}/approval", answer_approval)
     app.router.add_post("/api/tasks/{task_id}/cancel", cx_cancel)
