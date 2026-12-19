@@ -204,3 +204,227 @@ async def test_job_reasoning_masks_secret(monkeypatch):
     assert len(job.events) == 1
     assert secret not in job.events[0]["text"]
     assert job.output == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "model, effort, inherited, next_effort",
+    [
+        ("gpt-5", "low", True, None),
+        ("gpt-5", "medium", False, None),
+        (None, None, False, None),
+        ("gpt-5", "low", True, "medium"),
+    ],
+)
+async def test_session_json_effective_model_settings(
+    tmp_path, model, effort, inherited, next_effort
+):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from agent_coder.codex.model_settings import ModelSettings
+
+    effective = ModelSettings(model, effort)
+    override = None if inherited else effective
+    next_settings = ModelSettings(model, next_effort) if next_effort else None
+
+    session = SimpleNamespace(
+        id="session-a",
+        owner="owner-a",
+        workspace=tmp_path,
+        created_at=datetime.now(UTC),
+        profile_id="default",
+        status=SimpleNamespace(value="ready"),
+        model_settings=override,
+        next_model_settings=next_settings,
+    )
+
+    mgr = SimpleNamespace(
+        model="legacy-model",
+        effective_model_settings=AsyncMock(return_value=effective),
+        writing=Mock(return_value=False),
+        can_write=Mock(return_value=False),
+    )
+
+    bridge = codex_bridge.Bridge()
+    result = await bridge.session_json(mgr, session)
+
+    assert result["model"] == (model or "CLI")
+    assert result["reasoning_effort"] == effort
+    assert result["model_inherited"] is inherited
+    assert result["model_settings"] == (
+        None if inherited else {"model": model, "effort": effort}
+    )
+    assert result["next_model_settings"] == (
+        {"model": model, "effort": next_effort} if next_effort else None
+    )
+
+    mgr.effective_model_settings.assert_awaited_once_with(session.owner, session)
+
+
+@pytest.mark.asyncio
+async def test_model_api_owner_and_csrf(monkeypatch, tmp_path):
+    monkeypatch.setenv("WEB_SESSION_SECRET", "test-secret")
+    monkeypatch.setattr(codex_bridge.config, "TELEGRAM_USER_ID", 123)
+    monkeypatch.setattr(codex_bridge.config, "SESSIONS_DIR", tmp_path)
+    monkeypatch.setattr(codex_runtime, "available", lambda: True)
+
+    bridge = codex_bridge.Bridge()
+    action = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(bridge, "action", action)
+
+    token = issue_session("test-secret", 123)
+    foreign = issue_session("test-secret", 456)
+
+    for op in ("models", "settings"):
+        with pytest.raises(RpcError):
+            await bridge.dispatch({"op": op})
+        with pytest.raises(RpcError):
+            await bridge.dispatch({"op": op, "cookie": foreign})
+
+    with pytest.raises(RpcError, match="CSRF"):
+        await bridge.dispatch({"op": "settings", "cookie": token})
+
+    action.assert_not_awaited()
+
+    assert await bridge.dispatch({"op": "models", "cookie": token}) == {"ok": True}
+
+    assert await bridge.dispatch(
+        {
+            "op": "settings",
+            "cookie": token,
+            "csrf": csrf_token("test-secret", token),
+        }
+    ) == {"ok": True}
+
+    assert action.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_serialization(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent_coder.codex.model_settings import Catalog, ModelChoice
+
+    catalog = Catalog(
+        (ModelChoice("model-a", ("low", "high"), "low", True),),
+        True,
+    )
+    mgr = SimpleNamespace(
+        profile="default",
+        read_models=AsyncMock(return_value=catalog),
+    )
+    monkeypatch.setattr(codex_runtime, "manager", lambda: mgr)
+    monkeypatch.setattr(codex_runtime, "owner", lambda user: user)
+
+    result = await codex_bridge.Bridge().action(codex_runtime, 123, "models", {})
+
+    assert result == {
+        "profile": "default",
+        "live": True,
+        "choices": [
+            {
+                "model": "model-a",
+                "efforts": ["low", "high"],
+                "default_effort": "low",
+                "is_default": True,
+            }
+        ],
+    }
+    mgr.read_models.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["inherit", "auto", "set", "once"])
+async def test_web_model_settings_dispatch(monkeypatch, action):
+    from types import SimpleNamespace
+
+    from agent_coder.codex.model_settings import ModelSettings
+
+    session = SimpleNamespace(id="sid", profile_id="default")
+    mgr = SimpleNamespace(
+        profile="default",
+        set_model_settings=AsyncMock(),
+        set_next_effort=AsyncMock(),
+        get_session=AsyncMock(return_value=session),
+    )
+    monkeypatch.setattr(codex_runtime, "manager", lambda: mgr)
+    monkeypatch.setattr(codex_runtime, "owner", lambda user: user)
+
+    bridge = codex_bridge.Bridge()
+    monkeypatch.setattr(bridge, "idle", lambda *_: None)
+    monkeypatch.setattr(bridge, "codex_session", AsyncMock(return_value=session))
+    monkeypatch.setattr(bridge, "session_json", AsyncMock(return_value={"ok": True}))
+
+    data = {
+        "session_id": "cx:sid",
+        "profile": "default",
+        "action": action,
+        "model": "model-a",
+        "effort": "low",
+    }
+
+    assert await bridge.action(codex_runtime, 123, "settings", data) == {"ok": True}
+
+    if action == "once":
+        mgr.set_next_effort.assert_awaited_once_with(
+            123, "sid", "low", profile="default"
+        )
+        mgr.set_model_settings.assert_not_awaited()
+    else:
+        expected = {
+            "inherit": None,
+            "auto": ModelSettings(),
+            "set": ModelSettings("model-a", "low"),
+        }[action]
+        mgr.set_model_settings.assert_awaited_once_with(
+            123, expected, profile="default", session_id="sid"
+        )
+        mgr.set_next_effort.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["profile", "action", "model", "effort", "busy"])
+async def test_web_model_settings_rejected(monkeypatch, case):
+    from types import SimpleNamespace
+
+    session = SimpleNamespace(id="sid", profile_id="default")
+    mgr = SimpleNamespace(
+        profile="default",
+        set_model_settings=AsyncMock(),
+        set_next_effort=AsyncMock(),
+    )
+    monkeypatch.setattr(codex_runtime, "manager", lambda: mgr)
+    monkeypatch.setattr(codex_runtime, "owner", lambda user: user)
+
+    bridge = codex_bridge.Bridge()
+
+    def idle(*_):
+        if case == "busy":
+            raise RpcError("Task active", 409)
+
+    monkeypatch.setattr(bridge, "idle", idle)
+    monkeypatch.setattr(bridge, "codex_session", AsyncMock(return_value=session))
+
+    data = {
+        "session_id": "cx:sid",
+        "profile": "default",
+        "action": "set",
+        "model": "model-a",
+        "effort": "low",
+    }
+
+    if case != "busy":
+        data[case] = {
+            "profile": "other",
+            "action": "unknown",
+            "model": "bad model",
+            "effort": "bad effort",
+        }[case]
+
+    with pytest.raises((RpcError, ValueError)):
+        await bridge.action(codex_runtime, 123, "settings", data)
+
+    mgr.set_model_settings.assert_not_awaited()
+    mgr.set_next_effort.assert_not_awaited()

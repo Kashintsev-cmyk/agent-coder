@@ -10,6 +10,10 @@ let currentSessionId = null;
 let totalCost = 0;
 let totalTokens = 0;
 let availableModels = [];
+let codexSession = null;
+let codexCatalog = null;
+let codexSettingsBusy = false;
+let codexSyncBusy = false;
 
 const $ = (id) => document.getElementById(id);
 const stream = () => $("stream");
@@ -607,7 +611,7 @@ function renderSessions(sessions) {
 
     const detail = document.createElement("span");
     detail.textContent = session.executor === "codex"
-      ? `${session.project} · Codex · ${session.write ? "RW" : "RO"}`
+      ? `${session.project} · Codex · ${session.write ? "RW" : "RO"} · ${session.model || "CLI"}`
       : `${session.project || "проект"} · ${session.model}`;
     button.append(detail);
 
@@ -761,6 +765,200 @@ async function refreshSessions() {
   renderSessions(await api("/sessions"));
 }
 
+function codexSettingsAvailable() {
+  return currentExecutor === "codex" && codexSession &&
+    !activeTask && !loadingSession && !$("send").disabled;
+}
+
+function updateCodexControls(selected = null) {
+  const action = $("codex-model-action").value;
+  const model = $("model-select");
+  const effort = $("reasoning-select");
+  const base = codexSession?.model === "CLI" ? "" : codexSession?.model || "";
+  const ready = Boolean(codexCatalog) &&
+    !codexSettingsBusy && codexSettingsAvailable();
+
+  if (action === "once") model.value = base;
+  const choice = codexCatalog?.choices.find(item => item.model === model.value);
+  const levels = choice?.efforts || [];
+  effort.replaceChildren(
+    new Option("Авто", ""),
+    ...levels.map(level => new Option(level, level)),
+  );
+  const value = selected ?? choice?.default_effort ?? "";
+  effort.value = levels.includes(value) ? value : "";
+  model.disabled = !ready || action !== "set";
+  effort.disabled = !ready || !levels.length ||
+    !["set", "once"].includes(action);
+  $("codex-model-action").disabled = !ready;
+  $("codex-model-save").disabled = !ready ||
+    (action === "set" && !choice) ||
+    (action === "once" && (!choice || !codexSession?.reasoning_effort));
+}
+
+async function loadCodexControls() {
+  if (!codexSettingsAvailable() || codexSettingsBusy) return;
+  const sid = currentSessionId;
+  const version = loadVersion;
+  codexSettingsBusy = true;
+  updateCodexControls();
+  $("codex-model-status").textContent = "Загрузка каталога…";
+
+  try {
+    const catalog = await api("/codex/models");
+    if (sid !== currentSessionId || version !== loadVersion) return;
+    if (catalog.profile !== codexSession.profile) {
+      throw new Error("Профиль изменился. Откройте сессию заново.");
+    }
+    codexCatalog = catalog;
+    const model = $("model-select");
+    model.replaceChildren(
+      new Option("Авто (CLI)", ""),
+      ...catalog.choices.map(item => new Option(item.model, item.model)),
+    );
+    model.value = codexSession.model === "CLI" ? "" : codexSession.model;
+    $("codex-model-action").value = codexSession.next_model_settings
+      ? "once" : codexSession.model_inherited
+        ? "inherit" : model.value ? "set" : "auto";
+    $("codex-model-status").textContent = catalog.live
+      ? "" : "Резервный каталог: уровни effort могут быть недоступны.";
+  } catch (error) {
+    if (sid === currentSessionId && version === loadVersion) {
+      codexCatalog = null;
+      $("codex-model-status").textContent = error.message;
+    }
+  } finally {
+    codexSettingsBusy = false;
+    if (sid === currentSessionId && version === loadVersion) {
+      updateCodexControls(
+        codexSession.next_model_settings?.effort ??
+        codexSession.reasoning_effort ?? ""
+      );
+    }
+  }
+}
+
+async function saveCodexControls() {
+  if (!codexSettingsAvailable() || codexSettingsBusy || !codexCatalog ||
+      $("codex-model-save").disabled) return;
+  const sid = currentSessionId;
+  const version = loadVersion;
+  codexSettingsBusy = true;
+  $("codex-model-save").disabled = true;
+  $("model-select").disabled = true;
+  $("reasoning-select").disabled = true;
+  $("codex-model-action").disabled = true;
+  try {
+    await api("/codex/settings", {
+      method: "POST",
+      body: JSON.stringify({
+        session_id: sid,
+        profile: codexSession.profile,
+        action: $("codex-model-action").value,
+        model: $("model-select").value || null,
+        effort: $("reasoning-select").value || null,
+      }),
+    });
+    if (sid === currentSessionId && version === loadVersion) {
+      await loadSession(sid);
+    }
+    await refreshSessions();
+  } catch (error) {
+    if (sid === currentSessionId && version === loadVersion) {
+      $("codex-model-status").textContent = error.message;
+    }
+  } finally {
+    codexSettingsBusy = false;
+    if (sid === currentSessionId && version === loadVersion) {
+      updateCodexControls($("reasoning-select").value);
+    }
+  }
+}
+
+function codexSyncAllowed() {
+  return Boolean(
+    currentExecutor === "codex" &&
+    currentSessionId &&
+    codexSession &&
+    !document.hidden &&
+    !activeTask &&
+    !loadingSession &&
+    !codexSettingsBusy &&
+    !$("send").disabled &&
+    $("settings-panel").classList.contains("hidden")
+  );
+}
+
+function applyCodexSessionMetadata(session) {
+  codexSession = session;
+  codexCatalog = null;
+  currentWrite = Boolean(session.write);
+
+  $("current-session-scope").textContent =
+    `${session.workspace || ""} · Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${codexModelLabel(session)}`;
+
+  $("model-select").replaceChildren(
+    new Option(
+      session.model === "CLI" ? "Авто (CLI)" : session.model,
+      session.model === "CLI" ? "" : session.model
+    )
+  );
+  $("reasoning-select").replaceChildren(
+    new Option(session.reasoning_effort || "Авто",
+      session.reasoning_effort || "")
+  );
+
+  $("model-select").disabled = true;
+  $("reasoning-select").disabled = true;
+  $("codex-model-save").disabled = true;
+  $("codex-access").disabled = !currentWrite && !session.can_write;
+  $("codex-access").textContent = currentWrite
+    ? "Переключить на Read-only" : "Разрешить запись";
+
+  renderSettingPills();
+}
+
+async function syncCodexMetadata() {
+  if (!codexSyncAllowed() || codexSyncBusy) return;
+
+  const sid = currentSessionId;
+  const version = loadVersion;
+  codexSyncBusy = true;
+
+  try {
+    const sessions = await api("/sessions");
+    if (sid !== currentSessionId || version !== loadVersion ||
+        !codexSyncAllowed()) return;
+
+    const session = sessions.find(item =>
+      item.id === sid && item.executor === "codex"
+    );
+    if (!session) return;
+
+    applyCodexSessionMetadata(session);
+    renderSessions(sessions);
+  } catch (error) {
+    console.warn("Codex metadata sync failed", error);
+  } finally {
+    codexSyncBusy = false;
+  }
+}
+
+function codexModelLabel(session) {
+  const parts = [
+    session.model === "CLI" || !session.model
+      ? "Авто (CLI)" : session.model,
+    `effort: ${session.reasoning_effort || "авто"}`,
+  ];
+  if (typeof session.model_inherited === "boolean") {
+    parts.push(session.model_inherited ? "из профиля" : "настройки сессии");
+  }
+  if (session.next_model_settings?.effort) {
+    parts.push(`следующая: ${session.next_model_settings.effort}`);
+  }
+  return parts.join(" · ");
+}
+
 async function loadSession(id) {
   if (!id || activeTask || $("send").disabled) return;
   const version = ++loadVersion;
@@ -784,19 +982,30 @@ async function loadSession(id) {
   const session = data.session || {};
   currentExecutor = session.executor || "agent";
   currentWrite = Boolean(session.write);
+  codexSession = currentExecutor === "codex" ? session : null;
+  codexCatalog = null;
+  $("codex-model-controls").classList.toggle("hidden", !codexSession);
+  $("codex-model-save").disabled = true;
+  $("codex-model-status").textContent = "";
+  $("model-select").disabled = Boolean(codexSession);
   $("executor-select").value = currentExecutor;
   if (session.workspace) $("project").value = session.workspace;
   $("current-session-scope").textContent =
     `${session.workspace || ""} · ${currentExecutor === "codex"
-      ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${session.model || "CLI"}`
+      ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${codexModelLabel(session)}`
       : ({ollama: "Ollama / Qwen", gigachat: "GigaChat"}[currentExecutor] || "Agent Coder")}`;
   $("codex-access").classList.toggle("hidden", currentExecutor !== "codex");
   $("codex-access").disabled = currentWrite ? false : !session.can_write;
   $("codex-access").textContent = currentWrite ? "Переключить на Read-only" : "Разрешить запись";
-  for (const name of ["model-select", "web-search-toggle", "reasoning-select",
-    "verbosity-select", "tier-select", "session-stats-bar", "settings-toggle",
-    "session-actions"]) {
+  for (const name of ["web-search-toggle", "verbosity-select",
+    "tier-select", "session-stats-bar", "session-actions"]) {
     $(name).classList.toggle("hidden", currentExecutor === "codex");
+  }
+  for (const name of ["web-search-toggle", "verbosity-select", "tier-select"]) {
+    $(name).closest(".setting-row")?.classList.toggle("hidden", Boolean(codexSession));
+  }
+  for (const name of ["model-select", "reasoning-select", "settings-toggle"]) {
+    $(name).classList.remove("hidden");
   }
   closePopovers();
   syncExecutorSwitch();
@@ -811,7 +1020,16 @@ async function loadSession(id) {
   $("current-session-title").textContent =
     session.title || session.project || "Рабочая сессия";
   const modelSelect = $("model-select");
-  if (modelSelect && session.model) {
+  if (modelSelect && codexSession) {
+    modelSelect.replaceChildren(
+      new Option(session.model === "CLI" ? "Авто (CLI)" : session.model,
+        session.model === "CLI" ? "" : session.model),
+    );
+    $("reasoning-select").replaceChildren(
+      new Option(session.reasoning_effort || "Авто", session.reasoning_effort || ""),
+    );
+    $("reasoning-select").disabled = true;
+  } else if (modelSelect && session.model) {
     modelSelect.replaceChildren(...(currentExecutor === "agent" ? [new Option("Авто", "")] : []),
       ...availableModels.filter(m => (m.executor || "agent") === currentExecutor).map(m => new Option(m.name || m.id, m.id)));
     modelSelect.dataset.sessionModel = session.model;
@@ -841,7 +1059,8 @@ async function loadSession(id) {
 async function startTask(event) {
   event.preventDefault();
   const prompt = $("prompt").value.trim();
-  if (!prompt || !currentSessionId || activeTask || loadingSession || $("send").disabled) return;
+  if (!prompt || !currentSessionId || activeTask || loadingSession ||
+      codexSettingsBusy || $("send").disabled) return;
   addMessage("user", prompt);
   $("prompt").value = "";
   $("send").disabled = true;
@@ -1017,7 +1236,11 @@ async function pollEvents() {
       showTaskDetails(activeTask);
       clearInterval(pollTimer); activeTask = null; $("send").disabled = false;
       $("codex-cancel").classList.add("hidden");
-      await refreshSessions();
+      if (currentExecutor === "codex" && codexSyncAllowed()) {
+        await syncCodexMetadata();
+      } else {
+        await refreshSessions();
+      }
       const projects = await api("/projects");
       const selected = $("project").value;
       $("project").replaceChildren(...projects.map(p => new Option(p.name, p.path)));
@@ -1026,6 +1249,14 @@ async function pollEvents() {
   } catch (error) { addEvent("Связь", error.message); }
   finally { polling = false; }
 }
+
+setInterval(syncCodexMetadata, 15000);
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) syncCodexMetadata();
+});
+
+window.addEventListener("focus", syncCodexMetadata);
 
 const scrollBtn = $("scroll-to-bottom");
 const streamEl = $("stream");
@@ -1113,8 +1344,25 @@ $("new-session").addEventListener("click", async () => {
 });
 
 $("model-select").addEventListener("change", (event) => {
+  if (currentExecutor === "codex") {
+    updateCodexControls();
+    return;
+  }
   updateModelSettings(event.target.value || event.target.dataset.sessionModel || "");
 });
+
+$("settings-toggle").addEventListener("click", () => {
+  if (currentExecutor === "codex" &&
+      $("settings-panel").classList.contains("hidden")) {
+    loadCodexControls();
+  }
+});
+
+$("codex-model-action").addEventListener("change", () => {
+  updateCodexControls(codexSession?.reasoning_effort || "");
+});
+
+$("codex-model-save").addEventListener("click", saveCodexControls);
 $("web-search-toggle").addEventListener("click", () => {
   const enabled = $("web-search-toggle").getAttribute("aria-pressed") !== "true";
   updateWebSearchButton(enabled);
@@ -1139,7 +1387,8 @@ $("prompt-file").addEventListener("change", async () => {
 });
 
 $("codex-access").addEventListener("click", async () => {
-  if (activeTask || loadingSession || currentExecutor !== "codex" || $("send").disabled) return;
+  if (activeTask || loadingSession || codexSettingsBusy ||
+      currentExecutor !== "codex" || $("send").disabled) return;
   const sid = currentSessionId;
   try {
     await api("/codex/access", {

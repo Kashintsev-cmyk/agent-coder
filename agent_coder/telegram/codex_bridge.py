@@ -18,7 +18,7 @@ from agent_coder.log_safety import mask_secrets
 from agent_coder.web_auth import verify_csrf, verify_session
 from agent_coder.workspace_lock import acquire
 
-READ_OPS = {"sessions", "detail", "events"}
+READ_OPS = {"sessions", "detail", "events", "models"}
 MAX_JOBS = 32
 _bridge = None
 
@@ -90,7 +90,7 @@ class Bridge:
         if not rt.available():
             raise RpcError("Codex unavailable")
         try:
-            if op in {"create", "write", "task", "preview", "confirm"}:
+            if op in {"create", "write", "task", "preview", "confirm", "settings"}:
                 async with self.admission:
                     return await self.action(rt, user, op, data)
             return await self.action(rt, user, op, data)
@@ -122,10 +122,17 @@ class Bridge:
             None,
         )
 
-    def session_json(self, mgr, session):
+    async def session_json(self, mgr, session):
         from agent_coder.workspace_env import network_allowed
 
         active = self.active_job("cx:" + session.id)
+        effective = await mgr.effective_model_settings(session.owner, session)
+
+        def settings_json(settings):
+            if settings is None:
+                return None
+            return {"model": settings.model, "effort": settings.effort}
+
         return {
             "id": "cx:" + session.id,
             "executor": "codex",
@@ -133,7 +140,11 @@ class Bridge:
             "project": session.workspace.name,
             "title": session.workspace.name + " · " + session.id[:8],
             "created_at": session.created_at.timestamp(),
-            "model": mgr.model or "CLI",
+            "model": effective.model or "CLI",
+            "reasoning_effort": effective.effort,
+            "model_settings": settings_json(session.model_settings),
+            "next_model_settings": settings_json(session.next_model_settings),
+            "model_inherited": session.model_settings is None,
             "profile": session.profile_id,
             "status": session.status.value,
             "write": mgr.writing(session.id),
@@ -222,10 +233,63 @@ class Bridge:
         mgr = rt.manager()
         owner = rt.owner(user)
         sid = data.get("session_id")
+        if op == "models":
+            catalog = await mgr.read_models()
+            return {
+                "profile": mgr.profile,
+                "live": catalog.live,
+                "choices": [
+                    {
+                        "model": choice.model,
+                        "efforts": list(choice.efforts),
+                        "default_effort": choice.default_effort,
+                        "is_default": choice.is_default,
+                    }
+                    for choice in catalog.choices
+                ],
+            }
+        if op == "settings":
+            from agent_coder.codex.model_settings import ModelSettings
+
+            self.idle(rt, user)
+            session = await self.codex_session(rt, user, sid)
+            profile = data.get("profile")
+            action = data.get("action")
+
+            if profile != session.profile_id or profile != mgr.profile:
+                raise RpcError("Profile changed", 409)
+
+            if action == "once":
+                await mgr.set_next_effort(
+                    owner, session.id, data.get("effort"), profile=profile
+                )
+            else:
+                if action == "inherit":
+                    settings = None
+                elif action == "auto":
+                    settings = ModelSettings()
+                elif action == "set":
+                    model = data.get("model")
+                    if not isinstance(model, str) or not model:
+                        raise RpcError("Invalid model", 400)
+                    settings = ModelSettings(model, data.get("effort"))
+                else:
+                    raise RpcError("Invalid settings action", 400)
+
+                await mgr.set_model_settings(
+                    owner,
+                    settings,
+                    profile=profile,
+                    session_id=session.id,
+                )
+
+            return await self.session_json(
+                mgr, await mgr.get_session(owner, session.id)
+            )
         if op == "sessions":
             sessions = await mgr.list_sessions(owner)
             return [
-                self.session_json(mgr, s)
+                await self.session_json(mgr, s)
                 for s in sessions
                 if mgr.session_available(s, set(mgr.workspaces))
             ]
@@ -236,7 +300,7 @@ class Bridge:
                 raise RpcError("Invalid project", 400)
             path = Path(project).resolve(strict=True)
             session = await mgr.create_session(owner, path)
-            return self.session_json(mgr, session)
+            return await self.session_json(mgr, session)
         if op == "detail":
             session = await self.codex_session(rt, user, sid)
             active = self.active_job(sid)
@@ -254,7 +318,7 @@ class Bridge:
                 messages = []
                 history_error = True
             return {
-                "session": self.session_json(mgr, session),
+                "session": await self.session_json(mgr, session),
                 "messages": messages,
                 "history_error": history_error,
                 "active_task": (
@@ -269,7 +333,9 @@ class Bridge:
             if not isinstance(enabled, bool):
                 raise RpcError("Invalid access mode", 400)
             await mgr.set_write(owner, session.id, enabled)
-            return self.session_json(mgr, await mgr.get_session(owner, session.id))
+            return await self.session_json(
+                mgr, await mgr.get_session(owner, session.id)
+            )
         if op == "task":
             self.idle(rt, user)
             session = await self.codex_session(rt, user, sid)

@@ -1,4 +1,4 @@
-# Codex model settings (Telegram)
+# Codex model settings (Telegram and Web)
 
 Settings are stored in the existing owner-scoped Codex SQLite database.
 Schema v5 is an additive migration: existing sessions, threads and write
@@ -29,6 +29,16 @@ restore a consistent pre-upgrade database backup while services are stopped.
 * A saved legacy per-profile model is the fallback until profile defaults
   are explicitly saved in SQLite. Profile/session changes are blocked while
   tasks are active. All clients share the manager's admitted task snapshot.
-* No changes to sandbox, approval, autonomous tools, services or Web UI.
-  Legacy Web status labels may still show the old profile model; execution
-  uses the shared manager and its persisted settings.
+* Telegram and Web use the same persisted model settings and manager.
+* Web supports session model selection, reasoning effort, profile
+  inheritance, CLI Auto and one-time effort overrides.
+* Web settings mutations require owner authentication and CSRF protection.
+* Web loads the model catalog when opening the settings panel.
+* Web refreshes session metadata every 15 seconds in visible, idle tabs,
+  on window focus and after task completion when synchronization is allowed.
+  Background synchronization does not reload conversation history or
+  generate model output.
+* Synchronization pauses during active tasks and settings editing.
+* Concurrent edits across clients do not yet have stale-write protection.
+* No changes to sandbox, approval, autonomous tools or service configuration.
+* Browser end-to-end verification remains pending.

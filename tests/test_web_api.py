@@ -493,3 +493,41 @@ async def test_manual_provider_session_creation(client, monkeypatch, tmp_path):
             headers=headers,
         )
         assert rejected.status == 400
+
+
+@pytest.mark.asyncio
+async def test_codex_settings_http_routes(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    rpc = AsyncMock(return_value={"ok": True})
+    monkeypatch.setattr(web_module, "_cx_call", rpc)
+
+    models = "/api/codex/models"
+    settings = "/api/codex/settings"
+
+    assert (await client.get(models)).status == 401
+    assert (await client.post(settings, json={})).status == 401
+
+    headers = _authenticated_headers(client)
+
+    assert (await client.post(settings, json={})).status == 403
+    rpc.assert_not_awaited()
+
+    response = await client.get(models)
+    assert response.status == 200
+    assert await response.json() == {"ok": True}
+    assert rpc.await_args.args[1] == "models"
+
+    payload = {
+        "session_id": "cx:sid",
+        "profile": "default",
+        "action": "set",
+        "model": "model-a",
+        "effort": "low",
+    }
+
+    response = await client.post(settings, json=payload, headers=headers)
+    assert response.status == 200
+    assert await response.json() == {"ok": True}
+    assert rpc.await_args.args[1] == "settings"
+    assert rpc.await_args.kwargs == payload

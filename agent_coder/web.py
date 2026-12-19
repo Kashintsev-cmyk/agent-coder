@@ -379,6 +379,23 @@ async def _cx_response(request, op, *, status=200, **params):
         return _json_response({"error": str(exc)}, exc.status)
 
 
+async def cx_models(request: web.Request) -> web.Response:
+    return await _cx_response(request, "models")
+
+
+async def cx_settings(request: web.Request) -> web.Response:
+    body = await _body(request)
+    return await _cx_response(
+        request,
+        "settings",
+        session_id=body.get("session_id"),
+        profile=body.get("profile"),
+        action=body.get("action"),
+        model=body.get("model"),
+        effort=body.get("effort"),
+    )
+
+
 async def cx_access(request: web.Request) -> web.Response:
     body = await _body(request)
     return await _cx_response(
@@ -993,6 +1010,8 @@ def create_app() -> web.Application:
     app.router.add_get("/api/tasks/{task_id}/events", task_events)
     app.router.add_post("/api/tasks/{task_id}/approval", answer_approval)
     app.router.add_post("/api/tasks/{task_id}/cancel", cx_cancel)
+    app.router.add_get("/api/codex/models", cx_models)
+    app.router.add_post("/api/codex/settings", cx_settings)
     app.router.add_post("/api/codex/access", cx_access)
     app.router.add_post("/api/project-ops/{action:preview|confirm}", project_operation)
     return app
