@@ -14,12 +14,14 @@ from agent_coder.codex.limits import crossing, windows
 from agent_coder.codex.manager import CodexSessionManager
 from agent_coder.codex.models import OwnerRef
 from agent_coder.codex.reasoning import extract_summary
+from agent_coder.codex.task_state import TaskRegistry
 from agent_coder.config import config
 from agent_coder.log_safety import mask_secrets
 from agent_coder.telegram import executor_state
 
 _manager: CodexSessionManager | None = None
 _active: dict[tuple[int, str], str] = {}
+task_registry = TaskRegistry()
 _admitting: dict[tuple[int, str], asyncio.Task[object]] = {}
 alerts: set[asyncio.Task[None]] = set()
 jobs: set[asyncio.Task[None]] = set()
@@ -123,6 +125,7 @@ async def shutdown() -> None:
         await asyncio.gather(*alerts, return_exceptions=True)
         await instance.shutdown()
         _manager = None
+        task_registry.clear()
 
 
 async def select_session(chat_id: int, workspace: Path) -> str:
@@ -216,6 +219,7 @@ async def execute(
     _busy.add(key)
     _admitting[key] = running
     handle = None
+    snapshot = None
 
     try:
         admission = asyncio.create_task(
@@ -230,6 +234,17 @@ async def execute(
             handle = admission.result()
             raise
         _active[key] = handle.id
+        try:
+            snapshot = task_registry.start(
+                chat_id,
+                getattr(instance, "profile", "default"),
+                session_id,
+                handle.id,
+                request_id,
+                prompt,
+            )
+        except (ValueError, RuntimeError):
+            logging.getLogger(__name__).warning("Codex task snapshot unavailable")
         _admitting.pop(key, None)
         if monitor:
             monitor.task_id = handle.id
@@ -244,22 +259,24 @@ async def execute(
                         report_limits(chat_id, event["params"], monitor.bot)
                     continue
                 monitor.observe(event)
-            if on_reasoning is not None:
-                summary = extract_summary(event)
-                if summary:
-                    try:
-                        await on_reasoning(summary)
-                    except Exception:
-                        logging.getLogger(__name__).warning(
-                            "Codex summary callback failed"
-                        )
+            summary = extract_summary(event)
+            if summary and snapshot is not None:
+                snapshot.reasoning(summary)
+            if on_reasoning is not None and summary:
+                try:
+                    await on_reasoning(summary)
+                except Exception:
+                    logging.getLogger(__name__).warning("Codex summary callback failed")
             delta = extract_delta(event)
             if delta and remaining:
                 chunks.append(delta[:remaining])
                 remaining -= len(chunks[-1])
                 now = time.monotonic()
-                if on_output is not None and now - last_snapshot >= 0.3:
-                    on_output("".join(chunks))
+                if now - last_snapshot >= 0.3:
+                    if snapshot is not None:
+                        snapshot.update_output("".join(chunks))
+                    if on_output is not None:
+                        on_output("".join(chunks))
                     last_snapshot = now
 
         result = await handle.wait()
@@ -276,6 +293,8 @@ async def execute(
             prompt,
             text,
         )
+        if snapshot is not None:
+            snapshot.finish(result.status.value, text)
         return text, result.status.value
 
     except (Exception, asyncio.CancelledError):
@@ -288,6 +307,8 @@ async def execute(
         raise
 
     finally:
+        if snapshot is not None and not snapshot.finished:
+            snapshot.finish("unknown", snapshot.output)
         _admitting.pop(key, None)
         _active.pop(key, None)
         _busy.discard(key)

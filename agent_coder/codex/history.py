@@ -1,5 +1,7 @@
 """Bounded, private display history for completed Codex turns."""
 
+import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -142,20 +144,58 @@ class History:
                 (TOTAL_TURNS,),
             )
 
-    def read(self, owner, profile, sid, exclude_request=None) -> list[dict[str, str]]:
+    @staticmethod
+    def _revision(db, owner, profile, sid) -> str:
+        rows = db.execute(
+            "SELECT seq, request_id, prompt, answer FROM turns "
+            "WHERE owner=? AND profile=? AND sid=? "
+            "ORDER BY seq DESC LIMIT ?",
+            (owner, profile, sid, DISPLAY_TURNS),
+        ).fetchall()
+
+        payload = json.dumps(rows, ensure_ascii=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+
+        return hashlib.sha256(payload).hexdigest()
+
+    def revision(self, owner, profile, sid) -> str:
+        """Fingerprint of the bounded display history."""
         with closing(self._connect()) as db:
+            return self._revision(db, owner, profile, sid)
+
+    def read(self, owner, profile, sid, exclude_request=None) -> list[dict[str, str]]:
+        messages, _ = self.read_with_revision(owner, profile, sid, exclude_request)
+        return messages
+
+    def read_with_revision(
+        self, owner, profile, sid, exclude_request=None, *, include_ids=False
+    ) -> tuple[list[dict[str, str]], str]:
+        """Read messages and revision from one SQLite snapshot."""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN")
+            revision = self._revision(db, owner, profile, sid)
             rows = db.execute(
-                "SELECT prompt, answer FROM turns WHERE owner=? AND profile=? "
+                "SELECT request_id, prompt, answer FROM turns WHERE owner=? AND profile=? "
                 "AND sid=? AND (? IS NULL OR request_id<>?) ORDER BY seq DESC LIMIT ?",
                 (owner, profile, sid, exclude_request, exclude_request, DISPLAY_TURNS),
             ).fetchall()
         result = []
-        for prompt, answer in reversed(rows):
-            result.append(
-                {"role": "user", "content": public_text(prompt, MESSAGE_BYTES)}
-            )
+        for request_id, prompt, answer in reversed(rows):
+            user_message = {
+                "role": "user",
+                "content": public_text(prompt, MESSAGE_BYTES),
+            }
+            if include_ids:
+                user_message["request_id"] = request_id
+            result.append(user_message)
+
             if answer:
-                result.append(
-                    {"role": "assistant", "content": public_text(answer, MESSAGE_BYTES)}
-                )
-        return result
+                assistant_message = {
+                    "role": "assistant",
+                    "content": public_text(answer, MESSAGE_BYTES),
+                }
+                if include_ids:
+                    assistant_message["request_id"] = request_id
+                result.append(assistant_message)
+        return result, revision

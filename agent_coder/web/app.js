@@ -14,6 +14,7 @@ let codexSession = null;
 let codexCatalog = null;
 let codexSettingsBusy = false;
 let codexSyncBusy = false;
+let codexHistoryRevision = null;
 
 const $ = (id) => document.getElementById(id);
 const stream = () => $("stream");
@@ -281,10 +282,14 @@ function appendToStream(el) {
   }
 }
 
-function addMessage(role, text) {
+function addMessage(role, text, requestId = null) {
   if (!text || !String(text).trim()) return;
   const box = document.createElement("article");
   box.className = `message ${role}`;
+  if (typeof requestId === "string" && requestId) {
+    box.dataset.requestId = requestId;
+    box.dataset.messageRole = role;
+  }
   const label = document.createElement("span"); label.className = "role"; label.textContent = role === "user" ? "Вы" : "agent-coder";
   const body = document.createElement("div"); body.className = "message-body"; setMessageBody(body, role, text);
 
@@ -305,6 +310,7 @@ function addMessage(role, text) {
   actions.append(copy);
   box.append(label, body, actions);
   appendToStream(box);
+  return box;
 }
 
 function addEvent(type, text) {
@@ -960,6 +966,70 @@ function applyCodexSessionMetadata(session) {
   renderSettingPills();
 }
 
+function mergeCodexHistory(messages) {
+  const existing = new Set();
+
+  for (const node of stream().querySelectorAll(
+    ".message[data-request-id][data-message-role]"
+  )) {
+    existing.add(JSON.stringify([
+      node.dataset.requestId,
+      node.dataset.messageRole,
+    ]));
+  }
+
+  for (const message of messages) {
+    if (typeof message.request_id !== "string" ||
+        !message.request_id ||
+        !["user", "assistant"].includes(message.role) ||
+        typeof message.content !== "string") continue;
+
+    const key = JSON.stringify([
+      message.request_id,
+      message.role,
+    ]);
+
+    if (existing.has(key)) continue;
+
+    addMessage(
+      message.role,
+      message.content,
+      message.request_id
+    );
+
+    existing.add(key);
+  }
+}
+
+async function syncCodexHistory(session, sid, version) {
+  const revision = session.history_revision;
+
+  if (typeof revision !== "string" || !revision ||
+      revision === codexHistoryRevision) return;
+
+  const data = await api(
+    `/sessions/${encodeURIComponent(sid)}`
+  );
+
+  if (sid !== currentSessionId || version !== loadVersion ||
+      !codexSyncAllowed()) return;
+
+  if (data.active_task?.id) {
+    await loadSession(sid);
+    return;
+  }
+
+  if (data.history_error ||
+      data.session?.id !== sid ||
+      typeof data.session.history_revision !== "string" ||
+      !data.session.history_revision ||
+      !Array.isArray(data.messages)) return;
+
+  mergeCodexHistory(data.messages);
+  codexHistoryRevision = data.session.history_revision;
+  applyCodexSessionMetadata(data.session);
+}
+
 async function syncCodexMetadata() {
   if (!codexSyncAllowed() || codexSyncBusy) return;
 
@@ -977,8 +1047,15 @@ async function syncCodexMetadata() {
     );
     if (!session) return;
 
+    if (session.active_task_id) {
+      renderSessions(sessions);
+      await loadSession(sid);
+      return;
+    }
+
     applyCodexSessionMetadata(session);
     renderSessions(sessions);
+    await syncCodexHistory(session, sid, version);
   } catch (error) {
     console.warn("Codex metadata sync failed", error);
   } finally {
@@ -1020,11 +1097,15 @@ async function loadSession(id) {
   const statCache = $("stat-cache"); if (statCache) statCache.textContent = "0";
   const statCost = $("stat-cost"); if (statCost) statCost.textContent = "0.00 ₽";
   const statCtx = $("stat-ctx"); if (statCtx) statCtx.textContent = "0 / 0";
-  for (const message of data.messages || []) addMessage(message.role, message.content);
+  for (const message of data.messages || []) {
+    addMessage(message.role, message.content, message.request_id);
+  }
   const session = data.session || {};
   currentExecutor = session.executor || "agent";
   currentWrite = Boolean(session.write);
   codexSession = currentExecutor === "codex" ? session : null;
+  codexHistoryRevision = codexSession && !data.history_error
+    ? session.history_revision ?? null : null;
   codexCatalog = null;
   $("codex-model-controls").classList.toggle("hidden", !codexSession);
   $("codex-model-save").disabled = true;
@@ -1086,8 +1167,16 @@ async function loadSession(id) {
   stream().scrollTop = stream().scrollHeight;
   if (currentExecutor === "codex" && data.active_task?.id) {
     resetTaskUi();
-    if (data.active_task.prompt) addMessage("user", data.active_task.prompt);
-    activeTask = { id: data.active_task.id, after: 0 };
+    const requestId = data.active_task.request_id ?? null;
+    if (data.active_task.prompt) {
+      addMessage("user", data.active_task.prompt, requestId);
+    }
+    activeTask = {
+      id: data.active_task.id,
+      after: 0,
+      requestId,
+    };
+    codexHistoryRevision = null;
     $("send").disabled = true;
     $("codex-cancel").classList.remove("hidden");
     $("status").textContent = "В работе…";
@@ -1103,7 +1192,7 @@ async function startTask(event) {
   const prompt = $("prompt").value.trim();
   if (!prompt || !currentSessionId || activeTask || loadingSession ||
       codexSettingsBusy || $("send").disabled) return;
-  addMessage("user", prompt);
+  const promptNode = addMessage("user", prompt);
   $("prompt").value = "";
   $("send").disabled = true;
   resetTaskUi();
@@ -1125,6 +1214,13 @@ async function startTask(event) {
         ? { prompt } : { prompt, model, web_search: webSearch, ...settings }),
     });
     activeTask = { id: result.task_id, after: 0 };
+    if (currentExecutor === "codex") {
+      activeTask.requestId = result.task_id;
+      if (promptNode) {
+        promptNode.dataset.requestId = result.task_id;
+        promptNode.dataset.messageRole = "user";
+      }
+    }
     $("codex-cancel").classList.toggle("hidden", currentExecutor !== "codex");
     clearInterval(pollTimer);
     pollTimer = setInterval(pollEvents, 1200);
@@ -1152,7 +1248,7 @@ function showCodexSnapshot(task, text) {
   hideTyping();
   breakAssistantStream();
   const previous = stream().lastElementChild;
-  addMessage("assistant", text);
+  addMessage("assistant", text, task.requestId);
   const nodes = [];
   let node = previous ? previous.nextElementSibling : stream().firstElementChild;
   while (node) {
@@ -1212,9 +1308,27 @@ function renderTurnkey(text, slug, buttons) {
 
 async function pollEvents() {
   if (!activeTask || polling) return;
+  const task = activeTask;
+  const sid = currentSessionId;
+  const version = loadVersion;
+  let eventsReceived = false;
   polling = true;
   try {
-    const result = await api(`/tasks/${encodeURIComponent(activeTask.id)}/events?after=${activeTask.after}`);
+    const result = await api(`/tasks/${encodeURIComponent(task.id)}/events?after=${task.after}`);
+    if (activeTask !== task || sid !== currentSessionId ||
+        version !== loadVersion) return;
+
+    if (!Array.isArray(result.events) ||
+        typeof result.status !== "string") {
+      throw new Error("Некорректный ответ сервера");
+    }
+
+    eventsReceived = true;
+
+    if (task.connectionLost) {
+      task.connectionLost = false;
+      addEvent("Связь", "Соединение восстановлено.");
+    }
     for (const item of result.events) {
       activeTask.after = Math.max(activeTask.after, item.id);
       if (item.type === "status") { addEvent("Под ключ", item.text); continue; }
@@ -1288,17 +1402,56 @@ async function pollEvents() {
       $("project").replaceChildren(...projects.map(p => new Option(p.name, p.path)));
       $("project").value = selected;
     }
-  } catch (error) { addEvent("Связь", error.message); }
-  finally { polling = false; }
+  } catch (error) {
+    if (sid !== currentSessionId || version !== loadVersion) return;
+
+    if (activeTask !== task) {
+      console.warn("Task follow-up failed", error);
+      return;
+    }
+
+    if (currentExecutor === "codex" &&
+        !eventsReceived && error.status === 404) {
+      hideTyping();
+      clearInterval(pollTimer);
+      pollTimer = null;
+      activeTask = null;
+      codexHistoryRevision = null;
+      $("send").disabled = false;
+      $("codex-cancel").classList.add("hidden");
+      $("status").textContent = "Состояние задачи неизвестно";
+      $("status").className = "status";
+      addEvent("Связь",
+        "Задача недоступна. Проверяю сохранённую историю.");
+
+      await syncCodexMetadata();
+    } else if (!task.connectionLost) {
+      task.connectionLost = true;
+      $("status").textContent = "Ожидание соединения…";
+      addEvent("Связь",
+        "Не удалось получить события. Повторяю подключение.");
+    }
+  } finally {
+    polling = false;
+  }
 }
+
+function resumeConnection() {
+  if (document.hidden) return;
+  if (activeTask) {
+    void pollEvents();
+  } else {
+    void syncCodexMetadata();
+  }
+}
+
+window.addEventListener("online", resumeConnection);
 
 setInterval(syncCodexMetadata, 15000);
 
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) syncCodexMetadata();
-});
+document.addEventListener("visibilitychange", resumeConnection);
 
-window.addEventListener("focus", syncCodexMetadata);
+window.addEventListener("focus", resumeConnection);
 
 const scrollBtn = $("scroll-to-bottom");
 const streamEl = $("stream");

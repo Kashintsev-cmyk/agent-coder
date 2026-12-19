@@ -74,6 +74,8 @@ def fake_manager(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
 
     instance = AsyncMock()
+    instance.profile = "default"
+    monkeypatch.setattr(runtime, "task_registry", runtime.TaskRegistry())
     monkeypatch.setattr(runtime, "_manager", instance)
     monkeypatch.setattr(runtime.config, "TELEGRAM_USER_ID", 100)
     monkeypatch.setenv("TELEGRAM_CODEX_ENABLED", "1")
@@ -200,4 +202,217 @@ async def test_execute_reasoning_callback(fake_manager, callback_fails):
 
     assert result == ("Final answer", "completed")
     callback.assert_awaited_once_with("Public summary")
+    assert not runtime.busy(100)
+
+
+@pytest.mark.asyncio
+async def test_shared_active_snapshot(fake_manager):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def events():
+        yield {
+            "method": "item/agentMessage/delta",
+            "params": {"delta": "Partial answer "},
+        }
+        entered.set()
+        await release.wait()
+        yield {
+            "method": "item/agentMessage/delta",
+            "params": {"delta": "finished"},
+        }
+
+    fake_manager.submit.return_value = SimpleNamespace(
+        id="shared-task",
+        events=events,
+        wait=AsyncMock(
+            return_value=SimpleNamespace(status=SimpleNamespace(value="completed"))
+        ),
+    )
+
+    task = asyncio.create_task(runtime.execute(100, "prompt", "shared-request"))
+
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        item = runtime.task_registry.active(100, "default", "session-a")
+
+        assert item is not None
+        assert item.task_id == "shared-task"
+        assert item.request_id == "shared-request"
+        assert item.prompt == "prompt"
+        assert item.output == "Partial answer "
+        assert item.status == "running"
+        assert runtime.busy(100)
+        assert runtime.task_registry.get(200, item.task_id) is None
+    finally:
+        release.set()
+        result = await asyncio.wait_for(task, 2)
+
+    assert result == ("Partial answer finished", "completed")
+    assert item.finished
+    assert item.status == "completed"
+    assert item.output == "Partial answer finished"
+    assert runtime.task_registry.active(100, "default", "session-a") is None
+    assert not runtime.busy(100)
+
+
+@pytest.mark.asyncio
+async def test_shared_reasoning_without_callback(fake_manager):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    async def events():
+        yield {
+            "method": "item/completed",
+            "params": {
+                "item": {
+                    "type": "reasoning",
+                    "id": "reasoning-1",
+                    "summary": ["Public summary"],
+                    "content": ["Private reasoning"],
+                }
+            },
+        }
+        yield {
+            "method": "item/reasoning/textDelta",
+            "params": {"delta": "Private reasoning"},
+        }
+        yield {
+            "method": "item/agentMessage/delta",
+            "params": {"delta": "Final answer"},
+        }
+
+    fake_manager.submit.return_value = SimpleNamespace(
+        id="shared-reasoning",
+        events=events,
+        wait=AsyncMock(
+            return_value=SimpleNamespace(status=SimpleNamespace(value="completed"))
+        ),
+    )
+
+    assert await runtime.execute(100, "prompt", "reasoning-request") == (
+        "Final answer",
+        "completed",
+    )
+
+    item = runtime.task_registry.get(100, "shared-reasoning")
+    assert item is not None
+    assert item.finished
+    assert item.read()["events"] == [
+        {
+            "id": 1,
+            "type": "reasoning",
+            "text": "Public summary",
+        }
+    ]
+    assert "Private reasoning" not in repr(item.read())
+
+
+@pytest.mark.asyncio
+async def test_shared_snapshot_on_stream_failure(fake_manager):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    async def events():
+        yield {
+            "method": "item/agentMessage/delta",
+            "params": {"delta": "Partial answer "},
+        }
+        raise RuntimeError("Stream failed")
+
+    fake_manager.submit.return_value = SimpleNamespace(
+        id="failed-task",
+        events=events,
+        wait=AsyncMock(),
+    )
+
+    with pytest.raises(RuntimeError, match="Stream failed"):
+        await runtime.execute(100, "prompt", "failed-request")
+
+    item = runtime.task_registry.get(100, "failed-task")
+    assert item is not None
+    assert item.finished
+    assert item.status == "unknown"
+    assert item.output == "Partial answer "
+    assert not runtime.busy(100)
+    assert runtime.task_registry.active(100, "default", "session-a") is None
+
+
+@pytest.mark.asyncio
+async def test_shared_snapshot_on_cancellation(fake_manager):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def events():
+        yield {
+            "method": "item/agentMessage/delta",
+            "params": {"delta": "Partial answer "},
+        }
+        entered.set()
+        await release.wait()
+
+    fake_manager.submit.return_value = SimpleNamespace(
+        id="cancelled-task",
+        events=events,
+        wait=AsyncMock(),
+    )
+
+    task = asyncio.create_task(runtime.execute(100, "prompt", "cancel-request"))
+
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        assert runtime.task_registry.active(100, "default", "session-a") is not None
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+
+    item = runtime.task_registry.get(100, "cancelled-task")
+    assert item is not None
+    assert item.finished
+    assert item.status == "unknown"
+    assert not runtime.busy(100)
+    fake_manager.cancel.assert_awaited_once_with(runtime.owner(100), "cancelled-task")
+
+
+@pytest.mark.asyncio
+async def test_registry_full_does_not_stop_execution(fake_manager, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    registry = runtime.TaskRegistry(limit=1)
+    existing = registry.start(
+        100, "default", "other-session", "existing-task", "existing-request", "prompt"
+    )
+    monkeypatch.setattr(runtime, "task_registry", registry)
+
+    async def events():
+        yield {
+            "method": "item/agentMessage/delta",
+            "params": {"delta": "Final answer"},
+        }
+
+    fake_manager.submit.return_value = SimpleNamespace(
+        id="overflow-task",
+        events=events,
+        wait=AsyncMock(
+            return_value=SimpleNamespace(status=SimpleNamespace(value="completed"))
+        ),
+    )
+
+    assert await runtime.execute(100, "prompt", "overflow-request") == (
+        "Final answer",
+        "completed",
+    )
+
+    assert registry.get(100, "existing-task") is existing
+    assert registry.get(100, "overflow-task") is None
     assert not runtime.busy(100)

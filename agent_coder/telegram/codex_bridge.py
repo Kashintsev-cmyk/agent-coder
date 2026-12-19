@@ -20,6 +20,7 @@ from agent_coder.workspace_lock import acquire
 
 READ_OPS = {"sessions", "detail", "events", "models"}
 MAX_JOBS = 32
+RUNTIME_TASK_PREFIX = "cx:runtime:"
 _bridge = None
 
 
@@ -122,11 +123,36 @@ class Bridge:
             None,
         )
 
-    async def session_json(self, mgr, session):
+    def runtime_snapshot(self, session):
+        from agent_coder.telegram import codex_runtime as rt
+
+        return rt.task_registry.active(
+            config.TELEGRAM_USER_ID,
+            session.profile_id,
+            session.id,
+        )
+
+    async def session_json(self, mgr, session, *, include_history_revision=True):
         from agent_coder.workspace_env import network_allowed
 
-        active = self.active_job("cx:" + session.id)
         effective = await mgr.effective_model_settings(session.owner, session)
+
+        history_revision = None
+        if include_history_revision:
+            try:
+                history_revision = await asyncio.to_thread(
+                    history_store().revision,
+                    str(config.TELEGRAM_USER_ID),
+                    session.profile_id,
+                    session.id,
+                )
+            except (OSError, sqlite3.Error, ValueError):
+                logging.getLogger(__name__).warning(
+                    "Codex history revision unavailable"
+                )
+
+        active = self.active_job("cx:" + session.id)
+        snapshot = None if active else self.runtime_snapshot(session)
 
         def settings_json(settings):
             if settings is None:
@@ -143,6 +169,7 @@ class Bridge:
             "model": effective.model or "CLI",
             "reasoning_effort": effective.effort,
             "revision": session.revision,
+            "history_revision": history_revision,
             "effective_model_settings": settings_json(effective),
             "model_settings": settings_json(session.model_settings),
             "next_model_settings": settings_json(session.next_model_settings),
@@ -155,7 +182,13 @@ class Bridge:
                 mgr.writing(session.id) and mgr.can_write(session.workspace),
             ),
             "can_write": mgr.can_write(session.workspace),
-            "active_task_id": active.id if active else None,
+            "active_task_id": (
+                active.id
+                if active
+                else RUNTIME_TASK_PREFIX + snapshot.task_id
+                if snapshot
+                else None
+            ),
         }
 
     async def selection(self, rt, user, sid, *, write):
@@ -326,26 +359,49 @@ class Bridge:
         if op == "detail":
             session = await self.codex_session(rt, user, sid)
             active = self.active_job(sid)
+            snapshot = None if active else self.runtime_snapshot(session)
+            active_request = (
+                active.id if active else snapshot.request_id if snapshot else None
+            )
             try:
-                messages = await asyncio.to_thread(
-                    history_store().read,
+                messages, history_revision = await asyncio.to_thread(
+                    history_store().read_with_revision,
                     str(user),
                     session.profile_id,
                     session.id,
-                    active.id if active else None,
+                    active_request,
+                    include_ids=True,
                 )
                 history_error = False
             except (OSError, sqlite3.Error, ValueError):
                 logging.getLogger(__name__).warning("Codex display history unavailable")
                 messages = []
+                history_revision = None
                 history_error = True
+
+            session_data = await self.session_json(
+                mgr, session, include_history_revision=False
+            )
+            session_data["history_revision"] = history_revision
+
+            active_task = (
+                {"id": active.id, "prompt": active.prompt, "request_id": active.id}
+                if active
+                else {
+                    "id": RUNTIME_TASK_PREFIX + snapshot.task_id,
+                    "prompt": snapshot.prompt,
+                    "request_id": snapshot.request_id,
+                }
+                if snapshot
+                else None
+            )
+            session_data["active_task_id"] = active_task["id"] if active_task else None
+
             return {
-                "session": await self.session_json(mgr, session),
+                "session": session_data,
                 "messages": messages,
                 "history_error": history_error,
-                "active_task": (
-                    {"id": active.id, "prompt": active.prompt} if active else None
-                ),
+                "active_task": active_task,
                 "diff": "",
             }
         if op == "write":
@@ -414,6 +470,32 @@ class Bridge:
             task_id = data.get("task_id")
             if not isinstance(task_id, str):
                 raise RpcError("Invalid task", 400)
+            if task_id.startswith(RUNTIME_TASK_PREFIX):
+                snapshot = rt.task_registry.get(
+                    user, task_id[len(RUNTIME_TASK_PREFIX) :]
+                )
+                if snapshot is None or snapshot.profile != mgr.profile:
+                    raise RpcError("Task not found", 404)
+
+                session = await self.codex_session(
+                    rt, user, "cx:" + snapshot.session_id
+                )
+                if session.profile_id != snapshot.profile:
+                    raise RpcError("Task not found", 404)
+
+                if op == "events":
+                    after = data.get("after", 0)
+                    if type(after) is not int or after < 0:
+                        raise RpcError("Invalid cursor", 400)
+                    return snapshot.read(after)
+
+                if op == "cancel":
+                    if snapshot.finished or not await rt.cancel(user, snapshot.task_id):
+                        raise RpcError("Task cannot be cancelled", 409)
+                    return {"ok": True}
+
+                raise RpcError("Approval belongs to the originating interface", 409)
+
             job = self.jobs.get(task_id)
             if job is None:
                 raise RpcError("Task not found", 404)
