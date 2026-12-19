@@ -7,6 +7,7 @@ import time
 from agent_coder.web_auth import (
     csrf_token,
     issue_session,
+    verify_access_key,
     verify_csrf,
     verify_session,
     verify_telegram_login,
@@ -44,3 +45,13 @@ def test_signed_session_expiry_and_csrf() -> None:
     token = csrf_token(secret, session)
     assert verify_csrf(secret, session, token)
     assert not verify_csrf(secret, session, "bad-token")
+
+
+def test_owner_access_key():
+    key = "test-access-key"
+    expected = hashlib.sha256(key.encode()).hexdigest()
+    assert verify_access_key(key, expected)
+    assert not verify_access_key("wrong", expected)
+    assert not verify_access_key("", expected)
+    assert not verify_access_key(key, "")
+    assert not verify_access_key("x" * 257, expected)

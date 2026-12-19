@@ -41,6 +41,7 @@ from agent_coder.ui.tool_activity import tool_detail, tool_phase
 from agent_coder.web_auth import (
     csrf_token,
     issue_session,
+    verify_access_key,
     verify_csrf,
     verify_session,
     verify_telegram_login,
@@ -82,6 +83,7 @@ class WebState:
     def __init__(self) -> None:
         self.tasks: dict[str, WebTask] = {}
         self.lock = asyncio.Lock()
+        self.key_login_attempts: deque[float] = deque()
 
 
 APP_STATE = web.AppKey("state", WebState)
@@ -189,7 +191,10 @@ async def auth_middleware(request: web.Request, handler):
         "/manifest.webmanifest",
         "/sw.js",
         "/icons/icon.svg",
+        "/icons/icon-192.png",
+        "/icons/icon-512.png",
         "/api/auth/telegram",
+        "/api/auth/key",
         "/api/health",
         "/api/public-config",
     }:
@@ -248,6 +253,8 @@ async def asset(request: web.Request) -> web.FileResponse:
         "manifest.webmanifest",
         "sw.js",
         "icons/icon.svg",
+        "icons/icon-192.png",
+        "icons/icon-512.png",
     }:
         raise web.HTTPNotFound()
     return web.FileResponse(WEB_DIR / name)
@@ -262,6 +269,27 @@ async def web_config(_: web.Request) -> web.Response:
     return _json_response({"telegram_bot_username": username})
 
 
+async def key_login(request: web.Request) -> web.Response:
+    expected = os.getenv("WEB_ACCESS_KEY_HASH", "").strip()
+    user_id = config.TELEGRAM_USER_ID
+    if not expected or not _web_secret() or user_id <= 0:
+        return _json_response({"error": "Key login unavailable"}, 503)
+    attempts = request.app[APP_STATE].key_login_attempts
+    now = time.monotonic()
+    while attempts and now - attempts[0] >= 60:
+        attempts.popleft()
+    if len(attempts) >= 10:
+        response = _json_response({"error": "Повторите вход через минуту"}, 429)
+        response.headers["Retry-After"] = "60"
+        return response
+    attempts.append(now)
+    data = await _body(request)
+    key = data.get("key")
+    if not isinstance(key, str) or not verify_access_key(key, expected):
+        return _json_response({"error": "Неверный ключ доступа"}, 403)
+    return _login_response(user_id)
+
+
 async def telegram_login(request: web.Request) -> web.Response:
     if not _web_secret() or not _bot_token():
         return _json_response({"error": "web auth is not configured"}, 503)
@@ -273,6 +301,10 @@ async def telegram_login(request: web.Request) -> web.Response:
     user_id = verify_telegram_login(normalized, _bot_token())
     if user_id is None or user_id not in _telegram_allowed_ids():
         return _json_response({"error": "telegram login rejected"}, 403)
+    return _login_response(user_id)
+
+
+def _login_response(user_id: int) -> web.Response:
     token = issue_session(_web_secret(), user_id)
     response = _json_response({"ok": True, "csrf": csrf_token(_web_secret(), token)})
     response.set_cookie(
@@ -994,6 +1026,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/health", health)
     app.router.add_get("/api/public-config", web_config)
     app.router.add_post("/api/auth/telegram", telegram_login)
+    app.router.add_post("/api/auth/key", key_login)
     app.router.add_post("/api/logout", logout)
     app.router.add_get("/api/me", me)
     app.router.add_get("/api/models", list_models)

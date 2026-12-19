@@ -11,6 +11,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <title>agent-coder</title>
   <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -20,7 +21,14 @@
       <div class="login-card">
         <img class="welcome-mark" src="/icons/icon.svg" alt="">
         <h1>agent-coder</h1>
-        <p>Войдите через Telegram, чтобы продолжить.</p>
+        <p>Введите ключ доступа владельца.</p>
+        <form id="key-login">
+          <input id="access-key" type="password"
+                 autocomplete="current-password"
+                 placeholder="Ключ доступа" required>
+          <button type="submit">Войти</button>
+        </form>
+        <p>Или войдите через Telegram</p>
         <div id="telegram-login"></div>
         <p id="login-error" class="error"></p>
         <small>Доступ разрешён только владельцу.</small>

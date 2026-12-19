@@ -81,7 +81,7 @@ async def startup(bot=None) -> None:
         config.SESSIONS_DIR / "codex",
         Path(binary),
         [],
-        approve=approve_request if bot else None,
+        approve=approve_request,
         writable={
             Path(p).resolve()
             for p in os.getenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "").split(os.pathsep)
@@ -100,13 +100,12 @@ async def startup(bot=None) -> None:
     instance.model = executor_state.pref(chat, "model:" + profile) or None
     await instance.__aenter__()
     _manager = instance
-    if bot is not None:
-        from agent_coder.telegram.codex_bridge import start
+    from agent_coder.telegram.codex_bridge import start
 
-        try:
-            await start()
-        except (OSError, RuntimeError, TimeoutError):
-            logging.getLogger(__name__).warning("Codex Web bridge unavailable")
+    try:
+        await start()
+    except (OSError, RuntimeError, TimeoutError):
+        logging.getLogger(__name__).warning("Codex Web bridge unavailable")
 
 
 async def shutdown() -> None:

@@ -536,3 +536,75 @@ async def test_codex_settings_http_routes(client, monkeypatch):
     assert await response.json() == {"ok": True}
     assert rpc.await_args.args[1] == "settings"
     assert rpc.await_args.kwargs == payload
+
+
+@pytest.mark.asyncio
+async def test_independent_owner_login(client, monkeypatch):
+    key = "test-owner-access-key"
+    expected = hashlib.sha256(key.encode()).hexdigest()
+    original = web_module.os.getenv
+
+    monkeypatch.setattr(
+        web_module.os,
+        "getenv",
+        lambda name, default="": (
+            expected if name == "WEB_ACCESS_KEY_HASH" else original(name, default)
+        ),
+    )
+    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 123)
+    monkeypatch.setattr(web_module, "_bot_token", lambda: "")
+
+    response = await client.post("/api/auth/key", json={"key": "wrong"})
+    assert response.status == 403
+
+    response = await client.post("/api/auth/key", json={"key": key})
+    assert response.status == 200
+    assert (await response.json())["csrf"]
+
+    cookie = response.cookies["agent_coder_session"]
+    assert cookie["secure"]
+    assert cookie["httponly"]
+    client.session.cookie_jar.update_cookies({"agent_coder_session": cookie.value})
+    response = await client.get("/api/me")
+    assert response.status == 200
+    assert (await response.json())["user_id"] == 123
+
+
+@pytest.mark.asyncio
+async def test_owner_login_rate_limit(client, monkeypatch):
+    expected = hashlib.sha256(b"test-key").hexdigest()
+    monkeypatch.setattr(
+        web_module.os,
+        "getenv",
+        lambda name, default="": expected if name == "WEB_ACCESS_KEY_HASH" else default,
+    )
+    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 123)
+
+    for _ in range(10):
+        response = await client.post("/api/auth/key", json={"key": "wrong"})
+        assert response.status == 403
+
+    response = await client.post("/api/auth/key", json={"key": "test-key"})
+    assert response.status == 429
+    assert response.headers["Retry-After"] == "60"
+
+
+@pytest.mark.asyncio
+async def test_owner_login_disabled(client):
+    response = await client.post("/api/auth/key", json={"key": "test"})
+    assert response.status == 503
+
+
+@pytest.mark.asyncio
+async def test_pwa_install_icons(client):
+    manifest = await client.get("/manifest.webmanifest")
+    assert manifest.status == 200
+    data = json.loads(await manifest.text())
+
+    assert {icon["sizes"] for icon in data["icons"]} == {"192x192", "512x512"}
+
+    for icon in data["icons"]:
+        response = await client.get(icon["src"])
+        assert response.status == 200
+        assert response.content_type == "image/png"
+        assert (await response.read()).startswith(b"\x89PNG")

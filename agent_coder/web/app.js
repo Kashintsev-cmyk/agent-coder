@@ -487,6 +487,27 @@ async function onTelegramAuth(user) {
 }
 window.onTelegramAuth = onTelegramAuth;
 
+$("key-login").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = $("access-key");
+  const button = event.currentTarget.querySelector("button");
+  button.disabled = true;
+  showError("");
+  try {
+    const data = await api("/auth/key", {
+      method: "POST",
+      body: JSON.stringify({key: field.value}),
+    });
+    csrf = data.csrf;
+    field.value = "";
+    await enterApp();
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 async function loadModels() {
   const sel = $("model-select");
   if (!sel) return;
@@ -1751,7 +1772,13 @@ async function loginConfig() {
   document.body.dataset.telegramBot = config.telegram_bot_username || "";
 }
 async function startLogin() {
-  await loginConfig(); $("login").classList.remove("hidden"); showTelegramLogin();
+  $("login").classList.remove("hidden");
+  try {
+    await loginConfig();
+    if (document.body.dataset.telegramBot) showTelegramLogin();
+  } catch (error) {
+    console.warn("Telegram login unavailable", error);
+  }
 }
 (async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
