@@ -122,3 +122,11 @@ def test_copy_only_on_explicit_request() -> None:
     assert turnkey.wants_copy("Добавь раздел, через pull request")
     assert not turnkey.wants_copy("исправь calc.py")
     assert not turnkey.wants_copy("закоммить изменения")
+
+
+def test_commands_never_start_turnkey(monkeypatch: pytest.MonkeyPatch) -> None:
+    turnkey._enabled[1] = True
+    msg = _message()
+    for text in ("/stage", "/commit под ключ", " /push"):
+        assert asyncio.run(turnkey.maybe_start(None, msg, text)) is False  # type: ignore[arg-type]
+    turnkey._enabled.clear()

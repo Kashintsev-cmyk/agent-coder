@@ -341,6 +341,8 @@ async def maybe_start(bot: Bot, message: Message, task: str) -> bool:
     chat_id = message.chat.id
     if not enabled(chat_id) or not task.strip():
         return False
+    if task.lstrip().startswith("/"):
+        return False  # команды бота — никогда не в копию
     if is_question(task):
         return False  # вопрос — в самом проекте, как раньше
     if not wants_copy(task):
