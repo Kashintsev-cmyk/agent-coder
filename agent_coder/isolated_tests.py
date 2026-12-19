@@ -51,9 +51,46 @@ def check_allowed(workspace: Path, write: bool) -> bool:
         item.strip() for item in allowed.split(os.pathsep) if item.strip()
     }:
         return True
+    if _development_project(workspace):
+        return True
     from agent_coder.autonomy_grants import granted
 
     return granted(workspace)
+
+
+DEV_AUTONOMY_ENV = "AGENT_CODER_DEV_AUTONOMY"
+
+
+def _services_map() -> dict[str, list[str]] | None:
+    """Карта «проект → службы» из botproject; None, если прочитать нельзя."""
+    import ast
+    import re
+
+    try:
+        text = (Path.home() / ".local" / "bin" / "botproject").read_text(
+            encoding="utf-8"
+        )
+        match = re.search(r"^SERVICES=(\{.*\})\s*$", text, re.M)
+        data = ast.literal_eval(match.group(1)) if match else None
+    except (OSError, ValueError, SyntaxError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _development_project(workspace: Path) -> bool:
+    """Основная папка проекта без службы: проверки и локальные коммиты разрешены.
+
+    Боевые проекты (есть служба) и копии идут только через разрешения; если
+    карту служб прочитать нельзя, проект считается боевым.
+    """
+    if os.getenv(DEV_AUTONOMY_ENV, "1") == "0" or "--" in workspace.name:
+        return False
+    roots = {Path.home() / "bots", Path.home() / "projects"}
+    git = workspace / ".git"
+    if workspace.parent not in roots or git.is_symlink() or not git.is_dir():
+        return False
+    services = _services_map()
+    return services is not None and not services.get(workspace.name)
 
 
 def check_project_files(workspace: Path) -> None:
