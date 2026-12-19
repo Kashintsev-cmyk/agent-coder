@@ -363,6 +363,8 @@ async def _run_codex(
     *,
     expected_workspace: Path | None = None,
 ) -> None:
+    from agent_coder.codex.limits import quota_message
+    from agent_coder.codex.manager import QuotaAdmissionError
     from agent_coder.telegram.codex_monitor import Monitor, answer
     from agent_coder.workspace_lock import WorkspaceBusy
 
@@ -403,6 +405,17 @@ async def _run_codex(
                         logger.warning("Codex summary delivery failed")
                         break
 
+        def show_quota(decision):
+            async def notify():
+                with suppress(Exception):
+                    await bot.send_message(
+                        chat_id, quota_message(decision), parse_mode=None
+                    )
+
+            task = asyncio.create_task(notify())
+            codex_runtime.alerts.add(task)
+            task.add_done_callback(codex_runtime.alerts.discard)
+
         text, status = await codex_runtime.execute(
             chat_id,
             prompt,
@@ -410,7 +423,10 @@ async def _run_codex(
             monitor,
             session_id=sid,
             on_reasoning=show_reasoning,
+            on_quota=show_quota,
         )
+    except QuotaAdmissionError as exc:
+        status = str(exc)
     except WorkspaceBusy:
         status = "Рабочая копия занята"
     except asyncio.CancelledError:

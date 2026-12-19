@@ -203,6 +203,7 @@ async def execute(
     session_id: str | None = None,
     on_output=None,
     on_reasoning=None,
+    on_quota=None,
 ) -> tuple[str, str]:
     identity = owner(chat_id)
     instance = manager()
@@ -220,18 +221,28 @@ async def execute(
     _admitting[key] = running
     handle = None
     snapshot = None
+    admission_cancel = asyncio.Event()
 
     try:
         admission = asyncio.create_task(
-            instance.submit(identity, session_id, prompt, request_id=request_id)
+            instance.submit(
+                identity,
+                session_id,
+                prompt,
+                request_id=request_id,
+                admission_cancel=admission_cancel,
+                on_quota=on_quota,
+            )
         )
         try:
             handle = await asyncio.shield(admission)
         except asyncio.CancelledError:
+            admission_cancel.set()
             while not admission.done():
                 with suppress(asyncio.CancelledError):
                     await asyncio.shield(admission)
-            handle = admission.result()
+            if not admission.cancelled():
+                handle = admission.result()
             raise
         _active[key] = handle.id
         try:

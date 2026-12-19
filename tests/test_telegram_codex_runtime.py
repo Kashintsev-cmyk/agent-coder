@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from agent_coder.telegram import codex_runtime as runtime
@@ -103,8 +105,16 @@ async def test_execute_drains_and_cleans_up(fake_manager):
     fake_manager.submit.return_value = handle
     assert await runtime.execute(100, "prompt", "123") == ("hello", "completed")
     fake_manager.submit.assert_awaited_once_with(
-        runtime.owner(100), "session-a", "prompt", request_id="123"
+        runtime.owner(100),
+        "session-a",
+        "prompt",
+        request_id="123",
+        admission_cancel=fake_manager.submit.await_args.kwargs["admission_cancel"],
+        on_quota=None,
     )
+    cancel_event = fake_manager.submit.await_args.kwargs["admission_cancel"]
+    assert isinstance(cancel_event, asyncio.Event)
+    assert not cancel_event.is_set()
     assert not runtime.busy(100)
     assert not await runtime.cancel(100)
 

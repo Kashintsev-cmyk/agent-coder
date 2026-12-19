@@ -311,3 +311,156 @@ async def test_allowed_subdirectory_does_not_expand_to_worktree(tmp_path, binary
         for directory in (repo, sibling):
             with pytest.raises(Conflict, match="not allowed"):
                 await manager.create_session(OWNER, directory)
+
+
+@pytest.mark.parametrize(
+    ("action", "remaining", "approved", "allowed"),
+    [
+        ("allow", 80, False, True),
+        ("warn", 20, False, True),
+        ("warn", None, False, True),
+        ("confirm", 10, True, True),
+        ("confirm", 10, False, False),
+        ("block", 0, True, False),
+    ],
+)
+async def test_quota_admission_policy(
+    tmp_path,
+    binary,
+    monkeypatch,
+    action,
+    remaining,
+    approved,
+    allowed,
+):
+    from agent_coder.codex.limits import QuotaAction, QuotaDecision
+    from agent_coder.codex.manager import QuotaAdmissionError
+
+    root = project(tmp_path, "ok")
+    approvals = []
+    warnings = []
+
+    async def approve(*args):
+        approvals.append(args)
+        return approved
+
+    async def quota():
+        return QuotaDecision(QuotaAction(action), remaining, "test")
+
+    async with CodexSessionManager(
+        tmp_path / "db", binary, [root], approve=approve
+    ) as manager:
+        monkeypatch.setattr(manager, "_quota_decision_locked", quota)
+        session = await manager.create_session(OWNER, root)
+
+        async def submit():
+            return await manager.submit(
+                OWNER,
+                session.id,
+                "hello",
+                request_id="quota-test",
+                on_quota=warnings.append,
+            )
+
+        if allowed:
+            handle = await submit()
+            assert (await handle.wait()).status == T.COMPLETED
+        else:
+            with pytest.raises(QuotaAdmissionError):
+                await submit()
+            saved = await manager.get_session(OWNER, session.id)
+            assert saved.last_task_id is None
+
+        assert len(approvals) == int(action == "confirm")
+        assert len(warnings) == int(action == "warn")
+
+
+async def test_quota_cancel_pending_confirmation(
+    tmp_path,
+    binary,
+    monkeypatch,
+):
+    from agent_coder.codex.limits import QuotaAction, QuotaDecision
+
+    root = project(tmp_path, "ok")
+    entered = asyncio.Event()
+    closed = asyncio.Event()
+    cancel = asyncio.Event()
+
+    async def approve(*args):
+        entered.set()
+        try:
+            await asyncio.Future()
+        finally:
+            closed.set()
+
+    async def quota():
+        return QuotaDecision(QuotaAction.CONFIRM, 10, "quota_critical")
+
+    async with CodexSessionManager(
+        tmp_path / "db", binary, [root], approve=approve
+    ) as manager:
+        monkeypatch.setattr(manager, "_quota_decision_locked", quota)
+        session = await manager.create_session(OWNER, root)
+
+        task = asyncio.create_task(
+            manager.submit(
+                OWNER,
+                session.id,
+                "hello",
+                request_id="quota-cancel",
+                admission_cancel=cancel,
+            )
+        )
+
+        async with asyncio.timeout(3):
+            await entered.wait()
+            cancel.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        assert closed.is_set()
+        assert not manager._gate.locked()
+        saved = await manager.get_session(OWNER, session.id)
+        assert saved.last_task_id is None
+
+
+async def test_quota_exhausted_after_confirmation(
+    tmp_path,
+    binary,
+    monkeypatch,
+):
+    from agent_coder.codex.limits import QuotaAction, QuotaDecision
+    from agent_coder.codex.manager import QuotaAdmissionError
+
+    root = project(tmp_path, "ok")
+    decisions = iter(
+        [
+            QuotaDecision(QuotaAction.CONFIRM, 10, "quota_critical"),
+            QuotaDecision(QuotaAction.BLOCK, 0, "quota_exhausted"),
+        ]
+    )
+
+    async def approve(*args):
+        return True
+
+    async def quota():
+        return next(decisions)
+
+    async with CodexSessionManager(
+        tmp_path / "db", binary, [root], approve=approve
+    ) as manager:
+        monkeypatch.setattr(manager, "_quota_decision_locked", quota)
+        session = await manager.create_session(OWNER, root)
+
+        with pytest.raises(QuotaAdmissionError) as exc:
+            await manager.submit(
+                OWNER,
+                session.id,
+                "hello",
+                request_id="quota-recheck",
+            )
+
+        assert exc.value.decision.action == QuotaAction.BLOCK
+        saved = await manager.get_session(OWNER, session.id)
+        assert saved.last_task_id is None

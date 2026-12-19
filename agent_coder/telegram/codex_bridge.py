@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_coder.codex.history import History, public_text, stream_snapshot
+from agent_coder.codex.limits import quota_message
 from agent_coder.codex.local_rpc import LocalServer, RpcError
 from agent_coder.config import config
 from agent_coder.log_safety import mask_secrets
@@ -454,6 +455,9 @@ class Bridge:
                         session_id=session.id,
                         on_output=job.update_output,
                         on_reasoning=job.emit_reasoning,
+                        on_quota=lambda decision: job.emit(
+                            "status", text=quota_message(decision)
+                        ),
                     )
                     job.output = public_text(text)
                 finally:
@@ -561,6 +565,9 @@ class Bridge:
                         session_id=target.id,
                         on_output=job.update_output,
                         on_reasoning=job.emit_reasoning,
+                        on_quota=lambda decision: job.emit(
+                            "status", text=quota_message(decision)
+                        ),
                     )
                     job.output = public_text(out)
                 finally:

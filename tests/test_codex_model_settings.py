@@ -472,6 +472,13 @@ class AsyncModelSettingsTests(unittest.IsolatedAsyncioTestCase):
                     OWNER, session.id, "high", profile="default"
                 )
                 with patch("agent_coder.codex.manager.CodexClient", FakeClient):
+                    from agent_coder.codex.limits import QuotaAction, QuotaDecision
+
+                    async def quota_available():
+                        return QuotaDecision(QuotaAction.ALLOW, 100, "quota_available")
+
+                    manager._quota_decision_locked = quota_available
+
                     handle = await manager.submit(
                         OWNER, session.id, "test", request_id="r"
                     )

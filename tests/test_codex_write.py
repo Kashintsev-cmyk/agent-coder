@@ -237,6 +237,13 @@ async def test_replacement_during_git(tmp_path, monkeypatch):
     ) as mgr:
         session = await mgr.create_session(owner, project)
         await mgr.set_write(owner, session.id, True)
+        from agent_coder.codex.limits import QuotaAction, QuotaDecision
+
+        async def quota_available():
+            return QuotaDecision(QuotaAction.ALLOW, 100, "quota_available")
+
+        mgr._quota_decision_locked = quota_available
+
         handle = await mgr.submit(owner, session.id, "hello", request_id="swap")
         assert (await handle.wait()).status == TaskStatus.UNKNOWN
         assert (tmp_path / "old").exists()
