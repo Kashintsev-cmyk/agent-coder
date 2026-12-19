@@ -74,6 +74,53 @@ class ShellResult:
         return not self.timed_out and not self.error
 
 
+SHELL_SANDBOX_ENV = "AGENT_CODER_SHELL_SANDBOX"
+BWRAP = "/usr/bin/bwrap"
+
+
+def _git_common_dir(workspace: Path) -> Path | None:
+    """Для worktree (.git — файл) вернуть общий .git основного репозитория."""
+    marker = workspace / ".git"
+    if not marker.is_file() or marker.is_symlink():
+        return None
+    text = marker.read_text(encoding="utf-8", errors="replace").strip()
+    if not text.startswith("gitdir:"):
+        return None
+    gitdir = Path(text.removeprefix("gitdir:").strip())
+    if not gitdir.is_absolute():
+        gitdir = (workspace / gitdir).resolve()
+    common = gitdir.parent.parent  # <repo>/.git/worktrees/<name> -> <repo>/.git
+    return common if common.name == ".git" and common.is_dir() else None
+
+
+def sandbox_argv(
+    workspace: Path, cwd: str | Path | None, cmd: str, shell: str
+) -> list[str]:
+    """argv команды агента: система read-only, рабочая папка read-write.
+
+    Модель доступа одна для обоих исполнителей (как workspace-write у Codex):
+    правка только в рабочей папке, соседние проекты и всё остальное — чтение.
+    """
+    if os.getenv(SHELL_SANDBOX_ENV, "1") == "0":
+        return [shell, "-c", cmd]
+    workspace = Path(workspace).resolve()
+    directory = Path(cwd).resolve() if cwd else workspace
+    # Без отдельного пространства процессов: фоновые процессы агента живут и
+    # держат аренду папки, как раньше; файловая защита остаётся.
+    argv = [
+        BWRAP,
+        "--ro-bind", "/", "/",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--bind", str(workspace), str(workspace),
+    ]  # fmt: skip
+    common = _git_common_dir(workspace)
+    if common is not None:
+        argv += ["--bind", str(common), str(common)]
+    argv += ["--chdir", str(directory), "--", shell, "-c", cmd]
+    return argv
+
+
 async def run_shell(
     cmd: str,
     *,
@@ -104,9 +151,9 @@ async def run_shell(
             if env is not None:
                 env = {**project_uv_env(lease.workspace), **env}
             proc = await workspace_lock.spawn(
-                "/bin/bash" if pipefail else "/bin/sh",
-                "-c",
-                cmd,
+                *sandbox_argv(
+                    lease.workspace, cwd, cmd, "/bin/bash" if pipefail else "/bin/sh"
+                ),
                 cwd=str(cwd) if cwd else None,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
