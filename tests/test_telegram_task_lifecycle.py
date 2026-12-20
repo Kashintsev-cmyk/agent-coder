@@ -103,7 +103,7 @@ class _FakeClient:
 async def test_auto_continue_runs_next_wave_then_shows_continue_button(
     monkeypatch,
 ) -> None:
-    monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
+    monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
     monkeypatch.setattr(task_handlers.config, "MAX_AUTO_CONTINUE", 1)
     monkeypatch.setattr(task_handlers.executor_state, "codex_enabled", lambda: False)
@@ -137,7 +137,7 @@ async def test_auto_continue_runs_next_wave_then_shows_continue_button(
             calls.append((text, continuation))
             return results.pop(0)
 
-    monkeypatch.setattr(task_handlers, "AgentLoop", _Loop)
+    monkeypatch.setattr("agent_coder.agent.runtime.AgentLoop", _Loop)
     session = SimpleNamespace(
         id="session-1",
         task_state={"id": "task-1"},
@@ -157,7 +157,7 @@ async def test_auto_continue_runs_next_wave_then_shows_continue_button(
 
 @pytest.mark.asyncio
 async def test_auto_continue_stops_when_wave_has_no_progress(monkeypatch) -> None:
-    monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
+    monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
     monkeypatch.setattr(task_handlers.config, "MAX_AUTO_CONTINUE", 3)
     calls: list[tuple[str, bool]] = []
@@ -180,7 +180,7 @@ async def test_auto_continue_stops_when_wave_has_no_progress(monkeypatch) -> Non
                 successful_checks=0,
             )
 
-    monkeypatch.setattr(task_handlers, "AgentLoop", _Loop)
+    monkeypatch.setattr("agent_coder.agent.runtime.AgentLoop", _Loop)
     session = SimpleNamespace(
         id="session-2",
         task_state={"id": "task-2"},
@@ -203,7 +203,7 @@ async def test_completed_task_sends_explicit_summary_without_continue_button(
     monkeypatch,
 ) -> None:
     """Нормальный финал не должен выдаваться за «лимит итераций» (A45)."""
-    monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
+    monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
     monkeypatch.setattr(task_handlers.config, "MAX_AUTO_CONTINUE", 0)
     ended: list[bool] = []
@@ -230,7 +230,7 @@ async def test_completed_task_sends_explicit_summary_without_continue_button(
                 final_text="готово",
             )
 
-    monkeypatch.setattr(task_handlers, "AgentLoop", _Loop)
+    monkeypatch.setattr("agent_coder.agent.runtime.AgentLoop", _Loop)
     session = SimpleNamespace(
         id="session-3",
         task_state={"id": "task-3"},
@@ -250,7 +250,7 @@ async def test_completed_task_sends_explicit_summary_without_continue_button(
 
 @pytest.mark.asyncio
 async def test_unexpected_error_closes_task(monkeypatch) -> None:
-    monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
+    monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
 
     class _Loop:
@@ -260,7 +260,7 @@ async def test_unexpected_error_closes_task(monkeypatch) -> None:
         async def run(self, *args, **kwargs):
             raise RuntimeError("boom")
 
-    monkeypatch.setattr(task_handlers, "AgentLoop", _Loop)
+    monkeypatch.setattr("agent_coder.agent.runtime.AgentLoop", _Loop)
     ended: list[bool] = []
     session = SimpleNamespace(
         id="session-4",
@@ -279,7 +279,7 @@ async def test_unexpected_error_closes_task(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 async def test_cancellation_closes_task_and_cleans_running_state(monkeypatch) -> None:
-    monkeypatch.setattr(task_handlers, "LLMClient", _FakeClient)
+    monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
     monkeypatch.setattr(task_handlers, "_shutting_down", False)
 
@@ -290,7 +290,7 @@ async def test_cancellation_closes_task_and_cleans_running_state(monkeypatch) ->
         async def run(self, *args, **kwargs):
             raise asyncio.CancelledError
 
-    monkeypatch.setattr(task_handlers, "AgentLoop", _Loop)
+    monkeypatch.setattr("agent_coder.agent.runtime.AgentLoop", _Loop)
     ended: list[bool] = []
     saved: list[bool] = []
     session = SimpleNamespace(

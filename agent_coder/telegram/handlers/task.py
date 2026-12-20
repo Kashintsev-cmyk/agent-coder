@@ -14,11 +14,10 @@ from pathlib import Path
 from aiogram import Bot, F
 from aiogram.types import CallbackQuery, Message
 
-from agent_coder.agent.loop import AgentLoop
 from agent_coder.agent.loop import summarize_result as loop_result_summary
+from agent_coder.agent.runtime import AgentRuntime
 from agent_coder.agent.session import Session
 from agent_coder.config import config
-from agent_coder.llm.client import LLMClient
 from agent_coder.telegram import codex_runtime, executor_state, keyboards
 from agent_coder.telegram.renderer import html_escape
 from agent_coder.tools import ToolRegistry, build_registry
@@ -675,10 +674,10 @@ async def _run_task(
     """Точка входа задачи.
 
     ВАЖНО: даже если не удалось отправить статус-сообщение или поднять
-    LLMClient, _running[chat_id] должен быть очищен — иначе чат навсегда
+    AgentRuntime, _running[chat_id] должен быть очищен — иначе чат навсегда
     получит «Другая задача уже выполняется» и придётся рестартовать бота.
     """
-    client: LLMClient | None = None
+    agent: AgentRuntime | None = None
     runner: _TaskRunner | None = None
     try:
         from agent_coder.llm.providers import executor_for
@@ -696,21 +695,18 @@ async def _run_task(
             workspace=getattr(session, "workspace", ""),
         )
 
-        client = LLMClient()
-        await client.start()
-
         if reasoning_override is not None:
             session.set_reasoning(reasoning_override, user_selected=False)
 
         if executor_state.codex_enabled():
             session.model_manual = True
-        loop = AgentLoop(
-            client=client,
-            registry=registry if registry is not None else build_registry(),
+        agent = AgentRuntime(
             session=session,
+            registry=registry,
             events=runner.events(),
             yolo=session.yolo,
         )
+        await agent.start()
 
         # Авто-продолжение: если агент упёрся в лимит итераций, но задача
         # не завершена — сами шлём «продолжи» до MAX_AUTO_CONTINUE раз.
@@ -723,7 +719,7 @@ async def _run_task(
         is_continuation = continuation
 
         while True:
-            result = await loop.run(
+            result = await agent.run(
                 current_task,
                 images=current_images,
                 continuation=is_continuation,
@@ -853,11 +849,11 @@ async def _run_task(
                 await runner.finish()
             except Exception as e:
                 logger.warning("runner.finish() failed: %s", e)
-        if client is not None:
+        if agent is not None:
             try:
-                await client.close()
+                await agent.close()
             except Exception as e:
-                logger.warning("client.close() failed: %s", e)
+                logger.warning("AgentRuntime.close() failed: %s", e)
         _running.pop(chat_id, None)
 
 

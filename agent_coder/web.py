@@ -14,12 +14,12 @@ from typing import Any
 
 from aiohttp import web
 
-from agent_coder.agent.loop import AgentLoop, LoopEvents, summarize_result
+from agent_coder.agent.loop import LoopEvents, summarize_result
+from agent_coder.agent.runtime import AgentRuntime
 from agent_coder.agent.session import Session
 from agent_coder.codex.changes import inspect_git
 from agent_coder.codex.local_rpc import RpcError, call
 from agent_coder.config import WEB_HOST, WEB_PORT, config
-from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import router
 from agent_coder.llm.types import ToolCall
 from agent_coder.log_safety import mask_secrets
@@ -35,7 +35,6 @@ from agent_coder.models import (
 from agent_coder.scaffold import OPTIONS, ProjectProfile, scaffold_project
 from agent_coder.standard.paths import bots_dir
 from agent_coder.telegram.handlers.shared import _list_projects
-from agent_coder.tools import build_registry
 from agent_coder.tools.registry import ToolStatus
 from agent_coder.ui.tool_activity import tool_detail, tool_phase
 from agent_coder.web_auth import (
@@ -828,19 +827,17 @@ async def _run_task(
         )
         session.add_message({"role": "user", "content": prompt})
         session.save()
-        client = LLMClient()
-        await client.start()
+        agent = AgentRuntime(
+            session=session,
+            events=events,
+            include_web_search=session.web_search,
+            yolo=False,
+        )
+        await agent.start()
         try:
-            loop = AgentLoop(
-                client=client,
-                session=session,
-                registry=build_registry(include_web_search=session.web_search),
-                events=events,
-                yolo=False,
-            )
-            result = await loop.run(prompt)
+            result = await agent.run(prompt)
         finally:
-            await client.close()
+            await agent.close()
         session.save()
         if not finish:
             return result

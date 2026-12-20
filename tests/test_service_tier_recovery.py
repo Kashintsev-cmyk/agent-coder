@@ -113,9 +113,9 @@ async def test_telegram_provider_error_offers_resume_without_auto_run(monkeypatc
             messages.append((text, kwargs))
             return SimpleNamespace(message_id=1)
 
-    monkeypatch.setattr(task_handlers, "LLMClient", Client)
+    monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", Client)
     monkeypatch.setattr(task_handlers, "_TaskRunner", Runner)
-    monkeypatch.setattr(task_handlers, "AgentLoop", Loop)
+    monkeypatch.setattr("agent_coder.agent.runtime.AgentLoop", Loop)
     session = SimpleNamespace(
         id="session-1",
         task_state={"id": "task-1"},
