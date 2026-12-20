@@ -46,7 +46,7 @@ def test_excluded_project_runs_normally(
     msg = _message()
 
     async def scenario() -> bool:
-        result = await turnkey.maybe_start(None, msg, "сделай под ключ")  # type: ignore[arg-type]
+        result = await turnkey.maybe_start(None, msg, "сделай в отдельной копии")  # type: ignore[arg-type]
         await asyncio.sleep(0)
         return result
 

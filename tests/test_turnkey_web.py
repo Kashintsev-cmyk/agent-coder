@@ -19,11 +19,17 @@ def test_web_uses_core_route(monkeypatch: pytest.MonkeyPatch) -> None:
     owner = config.TELEGRAM_USER_ID
     route = web_mod._route
     assert route(_session("/b/dev", owner), "исправь ошибку").mode == "direct"  # type: ignore[arg-type]
-    assert route(_session("/b/dev", owner), "исправь под ключ").mode == "copy"  # type: ignore[arg-type]
-    assert route(_session("/b/dev", owner + 1), "исправь под ключ").mode == "direct"  # type: ignore[arg-type]
+    assert route(_session("/b/dev", owner), "исправь под ключ").mode == "direct"  # type: ignore[arg-type]
+    assert route(_session("/b/dev", owner), "исправь в отдельной копии").mode == "copy"  # type: ignore[arg-type]
+    assert (
+        route(_session("/b/dev", owner + 1), "исправь в отдельной копии").mode
+        == "direct"
+    )  # type: ignore[arg-type]
     assert route(_session("/b/dev", owner), "почему падает CI?").mode == "direct"  # type: ignore[arg-type]
     monkeypatch.setenv(core.TURNKEY_ENV, "0")
-    assert route(_session("/b/dev", owner), "исправь под ключ").mode == "direct"  # type: ignore[arg-type]
+    assert (
+        route(_session("/b/dev", owner), "исправь в отдельной копии").mode == "direct"
+    )  # type: ignore[arg-type]
 
 
 def test_turnkey_route_registered() -> None:

@@ -37,7 +37,8 @@ class _Ui:
 def test_route_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     dev = tmp_path / "dev"
     assert core.route("исправь ошибку", dev).mode == "direct"
-    assert core.route("исправь ошибку под ключ", dev).mode == "copy"
+    assert core.route("исправь ошибку под ключ", dev).mode == "direct"
+    assert core.route("исправь в отдельной копии", dev).mode == "copy"
     assert core.route("почему падает CI?", dev).mode == "direct"
     assert core.route("/commit под ключ", dev).mode == "direct"
     assert core.route("исправь под ключ", tmp_path / "app--x").mode == "direct"
@@ -45,18 +46,18 @@ def test_route_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     follow = core.route("ещё поправь тест", PREPARED.clone)
     assert follow.mode == "followup" and follow.prepared == PREPARED
     monkeypatch.setenv(tp.EXCLUDED_ENV, "dev")
-    excluded = core.route("исправь под ключ", dev)
+    excluded = core.route("исправь в отдельной копии", dev)
     assert excluded.mode == "direct" and "исключён" in excluded.notice
     monkeypatch.setenv(core.TURNKEY_ENV, "0")
-    assert core.route("исправь под ключ", tmp_path / "other").mode == "direct"
+    assert core.route("исправь в отдельной копии", tmp_path / "other").mode == "direct"
 
 
 def test_markers() -> None:
     assert core.wants_copy("Добавь раздел, через pull request")
     assert not core.wants_copy("закоммить изменения")
+    assert not core.wants_copy("исправь под ключ")
     assert core.is_question("посмотри незакоммиченные файлы")
     assert not core.is_question("посмотри и исправь падающий тест")
-    assert core.direct_request("поправь прямо в проекте")
 
 
 def _pipeline(

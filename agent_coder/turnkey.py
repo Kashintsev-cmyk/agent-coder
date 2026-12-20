@@ -139,12 +139,9 @@ _ACTION = (
     "рефактор", "переименуй", "подключи", "настрой", "убери", "перенеси",
 )  # fmt: skip
 _COPY_REQUEST = (
-    "под ключ", "в отдельной копии", "в копии проекта", "отдельной копией",
+    "в отдельной копии", "в копии проекта", "отдельной копией",
     "в отдельной ветке", "в новой ветке", "изолированно", "через pull request",
     "через пулл", "через pr", "через пр ",
-)  # fmt: skip
-_DIRECT_REQUEST = (
-    "прямо в проекте", "без копии", "в основной папке", "в основном репозитории",
 )  # fmt: skip
 
 
@@ -161,15 +158,9 @@ def is_question(task: str) -> bool:
 
 
 def wants_copy(task: str) -> bool:
-    """Явная просьба делать задачу в отдельной копии (режим «под ключ»)."""
+    """Явная просьба изолировать задачу в отдельной копии или ветке."""
     text = _norm(task) + " "
     return any(marker in text for marker in _COPY_REQUEST)
-
-
-def direct_request(task: str) -> bool:
-    """Явная просьба работать в основной папке."""
-    text = _norm(task)
-    return any(marker in text for marker in _DIRECT_REQUEST)
 
 
 def is_production(path: Path) -> bool:
