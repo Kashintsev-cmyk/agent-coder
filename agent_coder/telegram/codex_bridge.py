@@ -430,25 +430,7 @@ class Bridge:
             ):
                 raise RpcError("Invalid prompt or session", 400)
 
-            from agent_coder import turnkey as tk
-
-            decision = tk.route(prompt, session.workspace)
-            if decision.mode != "direct":
-
-                async def turnkey_worker(job):
-                    await self.turnkey(rt, user, session, prompt, decision, job)
-
-                return self.new_job(rt, sid, "task", turnkey_worker, prompt=prompt)
-
             async def worker(job):
-                if decision.notice:
-                    job.emit("status", text=decision.notice)
-                path = session.workspace
-                before = (
-                    await asyncio.to_thread(tk.commits_ahead, path)
-                    if tk.tracks_push(path)
-                    else None
-                )
                 self.active[session.id] = job
                 try:
                     text, status = await rt.execute(
@@ -466,11 +448,6 @@ class Bridge:
                     job.output = public_text(text)
                 finally:
                     self.active.pop(session.id, None)
-                if before is not None:
-                    after = await asyncio.to_thread(tk.commits_ahead, path)
-                    offer = tk.push_offer(path, before, after)
-                    if offer is not None:
-                        job.emit("turnkey_report", **tk.to_json(offer))
                 job.status = "complete" if status == "completed" else status
 
             return self.new_job(rt, sid, "task", worker, prompt=prompt)
@@ -536,57 +513,6 @@ class Bridge:
         if op == "confirm":
             return await self.confirm(rt, user, data.get("token"))
         raise RpcError("Unknown operation", 400)
-
-    async def turnkey(self, rt, user, session, prompt, decision, job):
-        """«Под ключ» для Codex в вебе: тот же конвейер ядра, что и в Telegram."""
-        from agent_coder import turnkey as tk
-
-        mgr = rt.manager()
-        owner = rt.owner(user)
-
-        class Ui:
-            async def status(self, text):
-                job.emit("status", text=safe(text, 2000))
-
-        async def open_turn(prepared, new):
-            target = session
-            if new:
-                if prepared.clone not in mgr.workspaces or not mgr.can_write(
-                    prepared.clone
-                ):
-                    raise RuntimeError("Копия не разрешена Codex")
-                target = await mgr.create_session(owner, prepared.clone)
-            if not mgr.writing(target.id):
-                await mgr.set_write(owner, target.id, True)
-
-            async def turn(text, attempt):
-                self.active[target.id] = job
-                try:
-                    out, status = await rt.execute(
-                        user,
-                        text,
-                        f"{job.id}-{attempt}",
-                        session_id=target.id,
-                        on_output=job.update_output,
-                        on_reasoning=job.emit_reasoning,
-                        on_assistant_text=job.emit_assistant,
-                        on_quota=lambda decision: job.emit(
-                            "status", text=quota_message(decision)
-                        ),
-                    )
-                    job.output = public_text(out)
-                finally:
-                    self.active.pop(target.id, None)
-                if status != "completed":
-                    raise RuntimeError(f"Codex: {status}")
-
-            return turn
-
-        reply = await tk.run(
-            prompt, decision, source=session.workspace, ui=Ui(), open_turn=open_turn
-        )
-        job.emit("turnkey_report", **tk.to_json(reply))
-        job.emit("complete", turnkey=True, summary="", completed=True)
 
     async def preview(self, rt, user, sid, data):
         from agent_coder.codex.changes import inspect_git

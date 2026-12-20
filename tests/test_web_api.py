@@ -72,6 +72,16 @@ async def test_health_and_pwa_assets(client: TestClient) -> None:
     assert icon.status == 200
 
 
+@pytest.mark.asyncio
+async def test_legacy_turnkey_endpoint_is_removed(client: TestClient) -> None:
+    response = await client.post(
+        "/api/turnkey/old-task/drop",
+        json={},
+        headers=_authenticated_headers(client),
+    )
+    assert response.status == 404
+
+
 def _authenticated_headers(client: TestClient) -> dict[str, str]:
     token = issue_session("secret", 123)
     client.session.cookie_jar.update_cookies({"agent_coder_session": token})

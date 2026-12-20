@@ -732,15 +732,9 @@ async def start_task(request: web.Request) -> web.Response:
 
         task_state = WebTask(task_id=secrets.token_urlsafe(12), session_id=session_id)
         state.tasks[task_state.task_id] = task_state
-        decision = _route(session, prompt)
-        if decision.notice:
-            task_state.emit("status", text=decision.notice)
-        runner = (
-            _run_turnkey(request.app, task_state, session, prompt, decision)
-            if decision.mode != "direct"
-            else _run_task(request.app, task_state, session, prompt)
+        task_state.task = asyncio.create_task(
+            _run_task(request.app, task_state, session, prompt)
         )
-        task_state.task = asyncio.create_task(runner)
     return _json_response(
         {"task_id": task_state.task_id, "status": task_state.status}, 202
     )
@@ -751,10 +745,7 @@ async def _run_task(
     web_task: WebTask,
     session: Session,
     prompt: str,
-    *,
-    finish: bool = True,
-    push_offer: bool = True,
-) -> Any:
+) -> None:
     def emit(kind: str, **data: Any) -> None:
         web_task.emit(kind, **data)
 
@@ -812,19 +803,7 @@ async def _run_task(
         request_approval=approval,
         on_reasoning=lambda text: emit("reasoning", text=text),
     )
-    from agent_coder import turnkey as tk
-
-    pushed_from = (
-        Path(session.workspace)
-        if push_offer
-        and session.chat_id == config.TELEGRAM_USER_ID
-        and tk.tracks_push(session.workspace)
-        else None
-    )
     try:
-        before = (
-            await asyncio.to_thread(tk.commits_ahead, pushed_from) if pushed_from else 0
-        )
         session.add_message({"role": "user", "content": prompt})
         session.save()
         agent = AgentRuntime(
@@ -839,13 +818,6 @@ async def _run_task(
         finally:
             await agent.close()
         session.save()
-        if not finish:
-            return result
-        if pushed_from is not None:
-            after = await asyncio.to_thread(tk.commits_ahead, pushed_from)
-            offer = tk.push_offer(pushed_from, before, after)
-            if offer is not None:
-                emit_reply(web_task, offer)
         web_task.status = "complete" if result.completed else "stopped"
         emit(
             "complete",
@@ -867,99 +839,6 @@ async def _run_task(
     finally:
         with contextlib.suppress(Exception):
             session.save()
-
-
-# --- «Задача под ключ» в вебе: тонкая обёртка над agent_coder.turnkey --------
-
-
-def _route(session: Session, prompt: str) -> Any:
-    from agent_coder import turnkey as tk
-
-    if getattr(session, "chat_id", None) != config.TELEGRAM_USER_ID:
-        return tk.Route("direct")
-    return tk.route(prompt, getattr(session, "workspace", None))
-
-
-def emit_reply(web_task: Any, reply: Any) -> None:
-    """Отчёт ядра в поток событий (общий формат для Agent Coder и Codex)."""
-    from agent_coder import turnkey as tk
-
-    web_task.emit("turnkey_report", **tk.to_json(reply))
-
-
-class _TaskUi:
-    def __init__(self, web_task: Any) -> None:
-        self.web_task = web_task
-
-    async def status(self, text: str) -> None:
-        self.web_task.emit("status", text=mask_secrets(text))
-
-
-async def _run_turnkey(
-    app: web.Application,
-    web_task: WebTask,
-    session: Session,
-    prompt: str,
-    decision: Any,
-) -> None:
-    from agent_coder import turnkey as tk
-
-    async def open_turn(prepared: Any, new: bool) -> Any:
-        work = session
-        if new:
-            work = Session.new(
-                workspace=str(prepared.clone),
-                model=session.model,
-                project=prepared.clone.name,
-                chat_id=session.chat_id,
-            )
-            work.title = prompt[:60]
-            work.save()
-
-        async def turn(text: str, attempt: int) -> None:
-            await _run_task(app, web_task, work, text, finish=False)
-            if web_task.status == "error":
-                raise RuntimeError("исполнитель завершился с ошибкой")
-            web_task.status = "running"
-
-        return turn
-
-    try:
-        reply = await tk.run(
-            prompt,
-            decision,
-            source=Path(session.workspace),
-            ui=_TaskUi(web_task),
-            open_turn=open_turn,
-        )
-        emit_reply(web_task, reply)
-        web_task.status = "complete"
-        web_task.emit("complete", turnkey=True, summary="", completed=True)
-    except asyncio.CancelledError:
-        web_task.status = "cancelled"
-        web_task.emit("error", text="Task cancelled")
-        raise
-    except Exception as exc:
-        logger.warning("Web turnkey task failed", exc_info=True)
-        web_task.status = "error"
-        web_task.emit(
-            "error", text="Задача под ключ остановлена: " + mask_secrets(str(exc))[:800]
-        )
-
-
-async def turnkey_action(request: web.Request) -> web.Response:
-    """Кнопки отчёта: те же действия ядра, что и в Telegram."""
-    from agent_coder import turnkey as tk
-
-    if request[USER_ID] != config.TELEGRAM_USER_ID:
-        return _json_response({"error": "forbidden"}, 403)
-    try:
-        reply = await tk.act(request.match_info["slug"], request.match_info["action"])
-    except LookupError as exc:
-        return _json_response({"error": str(exc)}, 404)
-    except Exception as exc:
-        return _json_response({"error": mask_secrets(str(exc))[:800]}, 400)
-    return _json_response(tk.to_json(reply))
 
 
 async def task_events(request: web.Request) -> web.Response:
@@ -1038,7 +917,6 @@ def create_app() -> web.Application:
     app.router.add_get("/api/sessions/{session_id}/export", export_session)
     app.router.add_get("/api/sessions/{session_id}", session_detail)
     app.router.add_post("/api/sessions/{session_id}/tasks", start_task)
-    app.router.add_post("/api/turnkey/{slug}/{action}", turnkey_action)
     app.router.add_get("/api/tasks/{task_id}/events", task_events)
     app.router.add_post("/api/tasks/{task_id}/approval", answer_approval)
     app.router.add_post("/api/tasks/{task_id}/cancel", cx_cancel)

@@ -1274,37 +1274,6 @@ function showTaskDetails(task) {
   appendToStream(box);
 }
 
-// --- «Задача под ключ»: отчёт и кнопки (только textContent) ---
-function renderTurnkey(text, slug, buttons) {
-  breakAssistantStream();
-  const card = document.createElement("div"); card.className = "event turnkey";
-  const body = document.createElement("div"); body.textContent = text;
-  card.append(body);
-  for (const [label, action] of buttons) {
-    const button = document.createElement("button");
-    button.type = "button"; button.textContent = label;
-    if (action === "drop") button.className = "deny";
-    button.onclick = async () => {
-      if (action === "push") {
-        // Тот же путь, что и в меню ⎇: предпросмотр → подтверждение → push.
-        $("project-operation").value = "push";
-        $("project-operation-run").click();
-        return;
-      }
-      card.querySelectorAll("button").forEach(item => { item.disabled = true; });
-      try {
-        const result = await api(`/turnkey/${encodeURIComponent(slug)}/${encodeURIComponent(action)}`, { method: "POST" });
-        renderTurnkey(result.text, slug, result.buttons || []);
-      } catch (error) {
-        addEvent("Ошибка", error.message);
-        card.querySelectorAll("button").forEach(item => { item.disabled = false; });
-      }
-    };
-    card.append(button);
-  }
-  appendToStream(card);
-}
-
 async function pollEvents() {
   if (!activeTask || polling) return;
   const task = activeTask;
@@ -1330,9 +1299,7 @@ async function pollEvents() {
     }
     for (const item of result.events) {
       activeTask.after = Math.max(activeTask.after, item.id);
-      if (item.type === "status") { addEvent("Под ключ", item.text); continue; }
-      if (item.type === "turnkey_report") { renderTurnkey(item.text, item.slug, item.buttons || []); continue; }
-      if (item.type === "complete" && item.turnkey) continue;
+      if (item.type === "status") { addEvent("Статус", item.text); continue; }
       if (item.type === "assistant") {
         taskPhase = "";
         if (currentExecutor === "codex") breakAssistantStream();

@@ -991,20 +991,3 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   .app { height: 100vh; }
   .session-stats { padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px)); }
 }
-
-/* «Задача под ключ»: отчёт с кнопками */
-.event.turnkey { border-color: var(--accent-border); background: var(--accent-bg); color: var(--text); }
-.event.turnkey > div { margin-bottom: 10px; white-space: pre-wrap; }
-.event.turnkey button {
-  min-height: 32px;
-  margin: 0 6px 6px 0;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #171321;
-  font-size: var(--fs-md);
-  font-weight: 600;
-}
-.event.turnkey button.deny { border: 1px solid var(--danger-border); background: transparent; color: var(--danger); }
-.event.turnkey button:disabled { opacity: .5; cursor: wait; }
