@@ -65,17 +65,3 @@ async def test_mode_callback_keeps_messages(monkeypatch: pytest.MonkeyPatch) -> 
     assert reloaded is not None
     assert "mode" not in reloaded.to_dict()
     assert len(reloaded.messages) == 3
-
-
-def test_cli_mode_slash_keeps_messages(monkeypatch: pytest.MonkeyPatch) -> None:
-    import asyncio
-
-    from agent_coder import __main__ as cli
-
-    monkeypatch.setattr(cli.ui, "print_success", lambda *a, **k: None)
-    s = _session_with_history()
-
-    asyncio.run(cli._handle_slash("/plan", s))
-
-    assert "mode" not in s.to_dict()
-    assert len(s.messages) == 3

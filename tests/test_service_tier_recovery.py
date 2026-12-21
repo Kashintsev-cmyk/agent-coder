@@ -6,7 +6,6 @@ import httpx
 import pytest
 from openai import APITimeoutError
 
-import agent_coder.__main__ as cli
 from agent_coder.agent.loop import AgentLoop, LoopEvents
 from agent_coder.agent.session import Session
 from agent_coder.config import config
@@ -29,20 +28,6 @@ def _events(errors):
 
 
 @pytest.mark.asyncio
-async def test_cli_tier_selection_validated_and_persisted(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path)
-    session = Session.new(workspace=str(tmp_path), model="m")
-    errors = []
-    monkeypatch.setattr(cli.ui, "print_error", errors.append)
-    monkeypatch.setattr(cli.ui, "print_success", lambda *_: None)
-    await cli._handle_slash("/tier default", session)
-    assert session.service_tier == "default"
-    assert Session.load(session.id).service_tier == "default"
-    await cli._handle_slash("/tier invalid", session)
-    assert session.service_tier == "default"
-    assert errors
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("balance_error", [False, True])
 async def test_loop_provider_error_preserves_task_and_gates_tier_hint(

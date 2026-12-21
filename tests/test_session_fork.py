@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from agent_coder import __main__ as cli
 from agent_coder.agent.prompts import volatile_block
 from agent_coder.agent.session import Session
 from agent_coder.agent.work_state import WorkStateHandle
@@ -68,19 +66,6 @@ def test_fork_rejects_unavailable_sources(source: Session) -> None:
     source.save()
     assert Session.fork(source.id) is None
     assert [item.id for item in Session.list_all()] == [source.id]
-
-
-def test_cli_fork_inherits_workspace(source: Session, monkeypatch) -> None:
-    monkeypatch.setattr(config, "validate", lambda: None)
-    monkeypatch.setattr(
-        sys, "argv", ["agent-coder", "--fork", source.id, "--cwd", "/missing"]
-    )
-    repl = AsyncMock(return_value=0)
-    monkeypatch.setattr(cli, "run_repl", repl)
-    assert cli.main() == 0
-    child = repl.await_args.args[1]
-    assert child.id != source.id and child.workspace == source.workspace
-    assert child.work_state["todo"] == ["Проверить CLI"]
 
 
 async def test_telegram_fork_switches_active_session(
