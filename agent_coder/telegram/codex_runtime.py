@@ -26,7 +26,6 @@ task_registry = TaskRegistry()
 _admitting: dict[tuple[int, str], asyncio.Task[object]] = {}
 alerts: set[asyncio.Task[None]] = set()
 jobs: set[asyncio.Task[None]] = set()
-_busy: set[tuple[int, str]] = set()
 
 
 def owner(chat_id: int) -> OwnerRef:
@@ -46,7 +45,11 @@ def manager() -> CodexSessionManager:
 
 
 def busy(chat_id: int) -> bool:
-    return any(c == chat_id for c, _ in _busy) or bool(jobs)
+    return (
+        any(c == chat_id for c, _ in _active)
+        or any(c == chat_id for c, _ in _admitting)
+        or bool(jobs)
+    )
 
 
 async def startup(bot=None) -> None:
@@ -213,12 +216,11 @@ async def execute(
     if not session_id:
         raise RuntimeError("Select a Codex session first")
     key = (chat_id, session_id)
-    if key in _busy:
+    if key in _active or key in _admitting:
         raise RuntimeError("Task already running")
     running = asyncio.current_task()
     if not (running is not None):
         raise RuntimeError("Current task unavailable")
-    _busy.add(key)
     _admitting[key] = running
     handle = None
     snapshot = None
@@ -349,7 +351,6 @@ async def execute(
             snapshot.finish("unknown", snapshot.output)
         _admitting.pop(key, None)
         _active.pop(key, None)
-        _busy.discard(key)
 
 
 def report_limits(chat: int, data: dict, bot=None) -> str:

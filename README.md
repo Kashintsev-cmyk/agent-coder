@@ -4,8 +4,9 @@
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-Автономный coding-агент для сервера. CLI и Telegram-бот на базе RouterAI:
-читает, правит и запускает код прямо на машине — без SSH-туннелей, без
+Автономный coding-агент для сервера с интерфейсами PWA и Telegram. AgentLoop
+и Codex — два отдельных исполнителя. Агент читает, правит и запускает код
+прямо на машине — без SSH-туннелей, без
 remote-helper'ов, с точным учётом стоимости каждой генерации.
 
 ## Возможности
@@ -136,31 +137,9 @@ remote-helper'ов, с точным учётом стоимости каждой
 
 ## Использование
 
-### Slash-команды (REPL)
+### Команды Telegram
 
-| Команда | Действие |
-|---|---|
-| `/plan`, `/act` | Устаревшие алиасы; PLAN — единственный режим |
-| `/tier [default\|flex\|priority]` | Показать/сменить service tier |
-| `/continue` | Продолжить незавершённую задачу |
-| `/yolo [on\|off]` | Переключить режим без подтверждений |
-| `/cost` | Стоимость и число запросов |
-| `/stats` | Токены, стоимость и статистика инструментов |
-| `/session` | Информация о текущей сессии |
-| `/sessions` | Список сессий (до 20, свежие сверху) |
-| `/switch <id>` | Переключиться на сессию |
-| `/title <текст>` | Заголовок сессии |
-| `/clear` | Очистить историю (стоимость сохраняется) |
-| `/history` | Последние 20 сообщений |
-| `/model`, `/reasoning` | Модель и уровень reasoning |
-| `/help`, `/exit`, `/quit`, `/q` | Справка / выход |
-| `/switch <id>` | Переключиться на сессию |
-| `/title <текст>` | Заголовок сессии |
-| `/history` | Последние 20 сообщений |
-| `/clear` | Очистить историю (стоимость сохраняется) |
-| `/model` | Выбрать модель |
-| `/reasoning` | Уровень reasoning |
-| `/help`, `/exit`, `/quit`, `/q` | Справка / выход |
+Актуальный список команд генерируется из реестра обработчиков: [`docs/COMMANDS.md`](docs/COMMANDS.md). В PWA те же операции доступны через интерфейсные элементы; REPL и интерактивного coding CLI в продукте нет.
 
 ## Режим
 
@@ -314,7 +293,7 @@ RouterAI и кэшируются на диск.
 | `MAX_RETRIES` | `3` | Число попыток при ошибках |
 | `RETRY_BACKOFF` | `2.0` | База экспоненциального backoff |
 | `TEMPERATURE` | `0.2` | Для моделей **вне** `MODEL_PROFILES` (ручной `/model` из `_FALLBACK_CATALOG`). Для `MODEL_IDS` — per-model, см. `agent_coder/llm/profiles.py` |
-| `SERVICE_TIER` | `flex` | `flex` / `default` / `priority`; flex дешевле, но может быть недоступен. Автоматического перехода на более дорогой `default` нет. CLI: `/tier default`, `/continue`; Telegram: `/current` → ⚡, затем кнопка продолжения |
+| `SERVICE_TIER` | `flex` | `flex` / `default` / `priority`; flex дешевле, но может быть недоступен. Автоматического перехода на более дорогой `default` нет. В Telegram доступно через настройки сессии; в PWA — через настройки модели |
 | `MAX_OUTPUT_TOKENS` | `32768` | Лимит токенов ответа на запрос (страховка от «улетевшей» генерации; провайдер разрешает до 128K–1M). `0` — не отправлять |
 | `WEB_SEARCH_ENGINE` | `exa` | Движок RouterAI для on-demand инструмента `web_search`: `exa` / `native`; `native` примерно в 16 раз дороже на контрольном запросе |
 | `WEB_SEARCH_MAX_RESULTS` | `5` | Сколько результатов запрашивать |
@@ -470,13 +449,14 @@ ID сессии — 8 hex-символов.
 
 Основные части пакета `agent_coder/`:
 
-- `agent/` — цикл, режимы, сессии, кэш, архив истории, verification, work state и очистка.
-- `llm/` — клиент, типы и профили моделей.
-- `tools/` — 16 инструментов.
-- `standard/` — стандарт проекта и проверки.
-- `templates/` — шаблоны scaffold.
-- `telegram/` — бот, обработчики, клавиатуры и рендерер.
-- `scaffold.py`, `scaffold_cli.py` — создание проекта.
+- `agent/` — AgentLoop, AgentRuntime, сессии, budgets, verification и work state.
+- `llm/` — клиент, маршрутизация и backend-адаптеры RouterAI/Ollama/GigaChat.
+- `codex/` — CodexSessionManager, протокол, история и лимиты Codex.
+- `tools/` — инструменты AgentLoop и их политики.
+- `web.py`, `web/` — HTTP API и PWA.
+- `telegram/` — Telegram UI и текущий Codex runtime/Web bridge.
+- `workspace_lock.py` — общая защита workspace и процессов.
+- `standard/`, `templates/`, `scaffold.py`, `scaffold_cli.py` — стандарт и scaffold.
 - `migrate.py` — миграция.
 
 ## Разработка
@@ -497,9 +477,9 @@ CI (GitHub Actions) запускает Ruff lint/format, mypy, Bandit, pip-audit
 
 ## Известные ограничения
 
-- Агент работает только через RouterAI; других провайдеров нет.
-- `--max-iterations N` переопределяет `MAX_ITERATIONS_*` **только если
-  указан явно**. Без флага используются значения из `.env`.
+- Agent path поддерживает RouterAI, Ollama и GigaChat при соответствующей
+  конфигурации; Codex — отдельный исполнитель. Автоматического fallback
+  между backend/provider нет.
 - `LOG_LEVEL` читается из окружения; `MODEL_FAST` в `config.py` отсутствует
   (зарезервированные имена в документации).
 - Стоимость хранится как `float`. Для UI этого достаточно; для биллинга
@@ -520,9 +500,12 @@ CI (GitHub Actions) запускает Ruff lint/format, mypy, Bandit, pip-audit
 
 ## Развитие
 
-Актуальные направления и статусы: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-Бэклог направлений (безопасность, UX, рефакторинг): [`docs/NEXT_STEPS.md`](docs/NEXT_STEPS.md).
-Подтверждённые баги и технический долг: [`docs/FINDINGS.md`](docs/FINDINGS.md).
+Фактическая архитектура: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Единственный активный план: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Принятые решения: [`docs/DECISIONS.md`](docs/DECISIONS.md).
+Старые аудиты и backlog: [`docs/FINDINGS.md`](docs/FINDINGS.md) и
+[`docs/NEXT_STEPS.md`](docs/NEXT_STEPS.md); перед использованием их пункты
+нужно перепроверять по текущему коду.
 PDF-отчёты пока не планируются; формат отчётов — Markdown.
 
 ## Лицензия

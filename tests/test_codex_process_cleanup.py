@@ -161,7 +161,6 @@ async def test_cancel_during_admission_cleans_manager_task(monkeypatch):
     monkeypatch.setattr(rt.executor_state, "get_codex_session", lambda chat: "selected")
     monkeypatch.setattr(rt, "_active", {})
     monkeypatch.setattr(rt, "_admitting", {})
-    monkeypatch.setattr(rt, "_busy", set())
     runner = asyncio.create_task(
         rt.execute(1, "prompt", "request", session_id="selected")
     )
@@ -172,7 +171,7 @@ async def test_cancel_during_admission_cleans_manager_task(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(runner, 5)
         cancel.assert_awaited_once_with(identity, "admitted-task")
-        assert not rt._active and not rt._admitting and not rt._busy
+        assert not rt._active and not rt._admitting
     finally:
         release.set()
         if not runner.done():
