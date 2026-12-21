@@ -11,15 +11,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent_coder.codex.history import History, public_text, stream_snapshot
+from agent_coder.codex.history import History, public_text
 from agent_coder.codex.local_rpc import LocalServer, RpcError
 from agent_coder.config import config
+from agent_coder.image_attachment import ImageAttachment
 from agent_coder.log_safety import mask_secrets
+from agent_coder.tasks.journal import TaskJournal
 from agent_coder.web_auth import verify_csrf, verify_session
 from agent_coder.workspace_lock import acquire
 
-READ_OPS = {"sessions", "detail", "events"}
+READ_OPS = {"sessions", "detail", "events", "models"}
 MAX_JOBS = 32
+RUNTIME_TASK_PREFIX = "cx:runtime:"
 _bridge = None
 
 
@@ -33,6 +36,11 @@ def history_store() -> History:
     )
 
 
+def public_task_id(snapshot):
+    task_id = snapshot["task_id"]
+    return task_id if task_id.startswith("cx:") else RUNTIME_TASK_PREFIX + task_id
+
+
 def safe(text: Any, size: int = 24000) -> str:
     return mask_secrets(str(text))[:size]
 
@@ -43,15 +51,10 @@ class Job:
     session_id: str
     kind: str
     status: str = "running"
-    output: str = ""
-    prompt: str = ""
     events: deque = field(default_factory=lambda: deque(maxlen=32))
     sequence: int = 0
     pending: dict[str, asyncio.Future] = field(default_factory=dict)
     task: asyncio.Task | None = None
-
-    def update_output(self, text):
-        self.output = stream_snapshot(text)
 
     def emit(self, kind, **kwargs):
         self.sequence += 1
@@ -87,7 +90,7 @@ class Bridge:
         if not rt.available():
             raise RpcError("Codex unavailable")
         try:
-            if op in {"create", "write", "task", "preview", "confirm"}:
+            if op in {"create", "write", "task", "preview", "confirm", "settings"}:
                 async with self.admission:
                     return await self.action(rt, user, op, data)
             return await self.action(rt, user, op, data)
@@ -105,24 +108,52 @@ class Bridge:
             raise RpcError("Workspace unavailable", 409)
         return session
 
-    def active_job(self, sid):
-        return next(
-            (
-                job
-                for job in reversed(self.jobs.values())
-                if job.session_id == sid
-                and job.kind == "task"
-                and job.task is not None
-                and not job.task.done()
-                and job.status in {"running", "waiting_approval"}
-            ),
-            None,
-        )
+    async def runtime_snapshot(self, session):
+        from agent_coder.telegram import codex_runtime as rt
 
-    def session_json(self, mgr, session):
+        journal = TaskJournal()
+        identity = rt.journal_owner(config.TELEGRAM_USER_ID)
+        active = await journal.active_for_session(
+            identity, session.id, executor="codex"
+        )
+        if active is None:
+            return None
+
+        snapshot = await journal.read(active["id"], identity)
+        if (
+            snapshot is None
+            or snapshot["metadata"].get("profile") != session.profile_id
+            or snapshot["status"] not in {"queued", "running", "waiting_approval"}
+        ):
+            return None
+        return snapshot
+
+    async def session_json(self, mgr, session, *, include_history_revision=True):
         from agent_coder.workspace_env import network_allowed
 
-        active = self.active_job("cx:" + session.id)
+        effective = await mgr.effective_model_settings(session.owner, session)
+
+        history_revision = None
+        if include_history_revision:
+            try:
+                history_revision = await asyncio.to_thread(
+                    history_store().revision,
+                    str(config.TELEGRAM_USER_ID),
+                    session.profile_id,
+                    session.id,
+                )
+            except (OSError, sqlite3.Error, ValueError):
+                logging.getLogger(__name__).warning(
+                    "Codex history revision unavailable"
+                )
+
+        snapshot = await self.runtime_snapshot(session)
+
+        def settings_json(settings):
+            if settings is None:
+                return None
+            return {"model": settings.model, "effort": settings.effort}
+
         return {
             "id": "cx:" + session.id,
             "executor": "codex",
@@ -130,7 +161,14 @@ class Bridge:
             "project": session.workspace.name,
             "title": session.workspace.name + " · " + session.id[:8],
             "created_at": session.created_at.timestamp(),
-            "model": mgr.model or "CLI",
+            "model": effective.model or "CLI",
+            "reasoning_effort": effective.effort,
+            "revision": session.revision,
+            "history_revision": history_revision,
+            "effective_model_settings": settings_json(effective),
+            "model_settings": settings_json(session.model_settings),
+            "next_model_settings": settings_json(session.next_model_settings),
+            "model_inherited": session.model_settings is None,
             "profile": session.profile_id,
             "status": session.status.value,
             "write": mgr.writing(session.id),
@@ -139,7 +177,7 @@ class Bridge:
                 mgr.writing(session.id) and mgr.can_write(session.workspace),
             ),
             "can_write": mgr.can_write(session.workspace),
-            "active_task_id": active.id if active else None,
+            "active_task_id": (public_task_id(snapshot) if snapshot else None),
         }
 
     async def selection(self, rt, user, sid, *, write):
@@ -175,7 +213,7 @@ class Bridge:
         if rt.busy(user) or agent_running(user):
             raise RpcError("Сначала заверши текущую задачу", 409)
 
-    def new_job(self, rt, sid, kind, worker, *, prompt=""):
+    def reserve_job_slot(self):
         while len(self.jobs) >= MAX_JOBS:
             old = next(
                 (key for key, job in self.jobs.items() if job.task and job.task.done()),
@@ -185,29 +223,35 @@ class Bridge:
                 raise RpcError("Слишком много активных задач", 409)
             del self.jobs[old]
 
-        job = Job("cx:" + secrets.token_urlsafe(16), sid, kind)
-        job.prompt = public_text(prompt, 8000)
+    def new_job(self, rt, sid, kind, worker, *, task_id=None):
+        self.reserve_job_slot()
+        job = Job(task_id or "cx:" + secrets.token_urlsafe(16), sid, kind)
         self.jobs[job.id] = job
 
         async def run():
             try:
                 await worker(job)
-                if job.status in {"running", "waiting_approval"}:
+                if kind != "task" and job.status in {"running", "waiting_approval"}:
                     job.status = "complete"
             except asyncio.CancelledError:
-                job.status = "cancelled"
+                if kind != "task":
+                    job.status = "cancelled"
                 raise
             except (OSError, RuntimeError, ValueError) as exc:
-                job.status = "error"
-                job.emit("error", text=safe(exc, 1000))
+                if kind != "task":
+                    job.status = "error"
+                    job.emit("error", text=safe(exc, 1000))
             except Exception:
-                job.status = "error"
-                job.emit("error", text="Operation failed")
+                if kind != "task":
+                    job.status = "error"
+                    job.emit("error", text="Operation failed")
             finally:
                 for future in job.pending.values():
                     if not future.done():
                         future.cancel()
                 job.pending.clear()
+                if kind == "task":
+                    self.jobs.pop(job.id, None)
 
         task = asyncio.create_task(run())
         job.task = task
@@ -219,10 +263,83 @@ class Bridge:
         mgr = rt.manager()
         owner = rt.owner(user)
         sid = data.get("session_id")
+        if op == "models":
+            catalog = await mgr.read_models()
+            return {
+                "profile": mgr.profile,
+                "live": catalog.live,
+                "choices": [
+                    {
+                        "model": choice.model,
+                        "efforts": list(choice.efforts),
+                        "default_effort": choice.default_effort,
+                        "is_default": choice.is_default,
+                    }
+                    for choice in catalog.choices
+                ],
+            }
+        if op == "settings":
+            from agent_coder.codex.model_settings import ModelSettings
+
+            self.idle(rt, user)
+            session = await self.codex_session(rt, user, sid)
+            profile = data.get("profile")
+            action = data.get("action")
+
+            if profile != session.profile_id or profile != mgr.profile:
+                raise RpcError("Profile changed", 409)
+
+            revision = data.get("expected_revision")
+            expected = data.get("expected_settings")
+
+            if type(revision) is not int or revision < 0:
+                raise RpcError("Invalid expected revision", 400)
+            if not isinstance(expected, dict) or set(expected) != {"model", "effort"}:
+                raise RpcError("Invalid expected settings", 400)
+
+            try:
+                expected_settings = ModelSettings(expected["model"], expected["effort"])
+            except ValueError as exc:
+                raise RpcError("Invalid expected settings", 400) from exc
+
+            if action == "once":
+                await mgr.set_next_effort(
+                    owner,
+                    session.id,
+                    data.get("effort"),
+                    profile=profile,
+                    expected_revision=revision,
+                    expected_settings=expected_settings,
+                )
+            else:
+                if action == "inherit":
+                    settings = None
+                elif action == "auto":
+                    settings = ModelSettings()
+                elif action == "set":
+                    model = data.get("model")
+                    if not isinstance(model, str) or not model:
+                        raise RpcError("Invalid model", 400)
+                    settings = ModelSettings(model, data.get("effort"))
+                else:
+                    raise RpcError("Invalid settings action", 400)
+
+                await mgr.set_model_settings(
+                    owner,
+                    settings,
+                    profile=profile,
+                    session_id=session.id,
+                    expected_revision=revision,
+                    expected_settings=expected_settings,
+                )
+
+            return await self.session_json(
+                mgr, await mgr.get_session(owner, session.id)
+            )
         if op == "sessions":
             sessions = await mgr.list_sessions(owner)
             return [
-                self.session_json(mgr, s)
+                await self.session_json(mgr, s)
                 for s in sessions
                 if mgr.session_available(s, set(mgr.workspaces))
             ]
@@ -233,30 +350,48 @@ class Bridge:
                 raise RpcError("Invalid project", 400)
             path = Path(project).resolve(strict=True)
             session = await mgr.create_session(owner, path)
-            return self.session_json(mgr, session)
+            return await self.session_json(mgr, session)
         if op == "detail":
             session = await self.codex_session(rt, user, sid)
-            active = self.active_job(sid)
+            snapshot = await self.runtime_snapshot(session)
+            active_request = snapshot["request_id"] if snapshot else None
             try:
-                messages = await asyncio.to_thread(
-                    history_store().read,
+                messages, history_revision = await asyncio.to_thread(
+                    history_store().read_with_revision,
                     str(user),
                     session.profile_id,
                     session.id,
-                    active.id if active else None,
+                    active_request,
+                    include_ids=True,
                 )
                 history_error = False
             except (OSError, sqlite3.Error, ValueError):
                 logging.getLogger(__name__).warning("Codex display history unavailable")
                 messages = []
+                history_revision = None
                 history_error = True
+
+            session_data = await self.session_json(
+                mgr, session, include_history_revision=False
+            )
+            session_data["history_revision"] = history_revision
+
+            active_task = (
+                {
+                    "id": public_task_id(snapshot),
+                    "prompt": snapshot["metadata"].get("prompt", ""),
+                    "request_id": snapshot["request_id"],
+                }
+                if snapshot
+                else None
+            )
+            session_data["active_task_id"] = active_task["id"] if active_task else None
+
             return {
-                "session": self.session_json(mgr, session),
+                "session": session_data,
                 "messages": messages,
                 "history_error": history_error,
-                "active_task": (
-                    {"id": active.id, "prompt": active.prompt} if active else None
-                ),
+                "active_task": active_task,
                 "diff": "",
             }
         if op == "write":
@@ -266,7 +401,9 @@ class Bridge:
             if not isinstance(enabled, bool):
                 raise RpcError("Invalid access mode", 400)
             await mgr.set_write(owner, session.id, enabled)
-            return self.session_json(mgr, await mgr.get_session(owner, session.id))
+            return await self.session_json(
+                mgr, await mgr.get_session(owner, session.id)
+            )
         if op == "task":
             self.idle(rt, user)
             session = await self.codex_session(rt, user, sid)
@@ -278,52 +415,119 @@ class Bridge:
                 or len(prompt) > 12000
             ):
                 raise RpcError("Invalid prompt or session", 400)
+            try:
+                image = ImageAttachment.from_payload(data.get("image"))
+            except ValueError as exc:
+                raise RpcError(str(exc), 400) from exc
 
-            from agent_coder import turnkey as tk
-
-            decision = tk.route(prompt, session.workspace)
-            if decision.mode != "direct":
-
-                async def turnkey_worker(job):
-                    await self.turnkey(rt, user, session, prompt, decision, job)
-
-                return self.new_job(rt, sid, "task", turnkey_worker, prompt=prompt)
+            self.reserve_job_slot()
+            task_id = "cx:" + secrets.token_urlsafe(16)
+            journal = TaskJournal()
+            identity = rt.journal_owner(user)
+            await journal.create(
+                task_id,
+                identity,
+                "codex",
+                session.id,
+                task_id,
+                metadata={
+                    "profile": session.profile_id,
+                    "prompt": public_text(prompt, 8000),
+                },
+            )
 
             async def worker(job):
-                if decision.notice:
-                    job.emit("status", text=decision.notice)
-                path = session.workspace
-                before = (
-                    await asyncio.to_thread(tk.commits_ahead, path)
-                    if tk.tracks_push(path)
-                    else None
-                )
                 self.active[session.id] = job
                 try:
-                    text, status = await rt.execute(
+                    await rt.execute(
                         user,
                         prompt,
                         job.id,
                         session_id=session.id,
-                        on_output=job.update_output,
+                        journal_task_id=job.id,
+                        **({"image": image} if image else {}),
                     )
-                    job.output = public_text(text)
+                except (Exception, asyncio.CancelledError) as exc:
+                    # Admission can fail before runtime enters its cleanup block.
+                    snapshot = await journal.read(job.id, identity)
+                    if snapshot and snapshot["status"] in {
+                        "queued",
+                        "running",
+                        "waiting_approval",
+                    }:
+                        cancelled = isinstance(exc, asyncio.CancelledError)
+                        await journal.set_status(
+                            job.id,
+                            identity,
+                            "cancelled" if cancelled else "error",
+                            event_type="finished" if cancelled else "error",
+                            payload={} if cancelled else {"text": safe(exc, 1000)},
+                        )
+                    raise
                 finally:
                     self.active.pop(session.id, None)
-                if before is not None:
-                    after = await asyncio.to_thread(tk.commits_ahead, path)
-                    offer = tk.push_offer(path, before, after)
-                    if offer is not None:
-                        job.emit("turnkey_report", **tk.to_json(offer))
-                job.status = "complete" if status == "completed" else status
 
-            return self.new_job(rt, sid, "task", worker, prompt=prompt)
+            return self.new_job(rt, sid, "task", worker, task_id=task_id)
         if op in {"events", "approval", "cancel"}:
             task_id = data.get("task_id")
             if not isinstance(task_id, str):
                 raise RpcError("Invalid task", 400)
+            after = data.get("after", 0) if op == "events" else 0
+            if type(after) is not int or after < 0:
+                raise RpcError("Invalid cursor", 400)
+            runtime_task = task_id.startswith(RUNTIME_TASK_PREFIX)
+            journal_id = (
+                task_id[len(RUNTIME_TASK_PREFIX) :] if runtime_task else task_id
+            )
+            snapshot = await TaskJournal().read(
+                journal_id, rt.journal_owner(user), after=after
+            )
+            if snapshot is not None or runtime_task:
+                if (
+                    snapshot is None
+                    or snapshot["executor"] != "codex"
+                    or snapshot["metadata"].get("profile") != mgr.profile
+                ):
+                    raise RpcError("Task not found", 404)
+                session = await self.codex_session(
+                    rt, user, "cx:" + snapshot["session_id"]
+                )
+                if session.profile_id != snapshot["metadata"].get("profile"):
+                    raise RpcError("Task not found", 404)
+                job = self.jobs.get(task_id) if not runtime_task else None
+                active = snapshot["status"] in {"queued", "running", "waiting_approval"}
+                if op == "events":
+                    if active and job:
+                        snapshot["pending_approvals"] = [
+                            key
+                            for key, future in job.pending.items()
+                            if not future.done()
+                        ]
+                    return snapshot
+                if op == "cancel":
+                    if not active:
+                        raise RpcError("Task cannot be cancelled", 409)
+                    if job and job.task and not job.task.done():
+                        job.task.cancel()
+                    elif not snapshot["executor_task_id"] or not await rt.cancel(
+                        user, snapshot["executor_task_id"]
+                    ):
+                        raise RpcError("Task cannot be cancelled", 409)
+                    return {"ok": True}
+                if not active or job is None:
+                    raise RpcError("Approval belongs to the originating interface", 409)
+                request_id = data.get("request_id")
+                approve = data.get("approve")
+                future = (
+                    job.pending.get(request_id) if isinstance(request_id, str) else None
+                )
+                if future is None or future.done() or not isinstance(approve, bool):
+                    raise RpcError("Approval expired", 404)
+                future.set_result(approve)
+                return {"ok": True}
+
             job = self.jobs.get(task_id)
-            if job is None:
+            if job is None or job.kind == "task":
                 raise RpcError("Task not found", 404)
             if op == "events":
                 after = data.get("after", 0)
@@ -331,75 +535,19 @@ class Bridge:
                     raise RpcError("Invalid cursor", 400)
                 return {
                     "status": job.status,
-                    "output": job.output if job.kind == "task" else None,
+                    "output": None,
                     "pending_approvals": list(job.pending),
                     "events": [event for event in job.events if event["id"] > after],
                 }
-            if op == "cancel":
-                if job.kind != "task" or job.task is None or job.task.done():
-                    raise RpcError("Task cannot be cancelled", 409)
-                job.task.cancel()
-                return {"ok": True}
-            request_id = data.get("request_id")
-            if not isinstance(request_id, str):
-                raise RpcError("Invalid approval", 400)
-            future = job.pending.get(request_id)
-            approve = data.get("approve")
-            if future is None or future.done() or not isinstance(approve, bool):
-                raise RpcError("Approval expired", 404)
-            future.set_result(approve)
-            return {"ok": True}
+            raise RpcError(
+                "Git operations do not support task approval or cancellation", 409
+            )
+
         if op == "preview":
             return await self.preview(rt, user, sid, data)
         if op == "confirm":
             return await self.confirm(rt, user, data.get("token"))
         raise RpcError("Unknown operation", 400)
-
-    async def turnkey(self, rt, user, session, prompt, decision, job):
-        """«Под ключ» для Codex в вебе: тот же конвейер ядра, что и в Telegram."""
-        from agent_coder import turnkey as tk
-
-        mgr = rt.manager()
-        owner = rt.owner(user)
-
-        class Ui:
-            async def status(self, text):
-                job.emit("status", text=safe(text, 2000))
-
-        async def open_turn(prepared, new):
-            target = session
-            if new:
-                if prepared.clone not in mgr.workspaces or not mgr.can_write(
-                    prepared.clone
-                ):
-                    raise RuntimeError("Копия не разрешена Codex")
-                target = await mgr.create_session(owner, prepared.clone)
-            if not mgr.writing(target.id):
-                await mgr.set_write(owner, target.id, True)
-
-            async def turn(text, attempt):
-                self.active[target.id] = job
-                try:
-                    out, status = await rt.execute(
-                        user,
-                        text,
-                        f"{job.id}-{attempt}",
-                        session_id=target.id,
-                        on_output=job.update_output,
-                    )
-                    job.output = public_text(out)
-                finally:
-                    self.active.pop(target.id, None)
-                if status != "completed":
-                    raise RuntimeError(f"Codex: {status}")
-
-            return turn
-
-        reply = await tk.run(
-            prompt, decision, source=session.workspace, ui=Ui(), open_turn=open_turn
-        )
-        job.emit("turnkey_report", **tk.to_json(reply))
-        job.emit("complete", turnkey=True, summary="", completed=True)
 
     async def preview(self, rt, user, sid, data):
         from agent_coder.codex.changes import inspect_git
@@ -491,21 +639,43 @@ class Bridge:
             return False
         request_id = secrets.token_urlsafe(16)
         future = asyncio.get_running_loop().create_future()
+        from agent_coder.telegram import codex_runtime as rt
+
+        journal = TaskJournal()
+        identity = rt.journal_owner(config.TELEGRAM_USER_ID)
         job.pending[request_id] = future
-        job.status = "waiting_approval"
-        job.emit(
-            "approval_required",
-            request_id=request_id,
-            tool="Codex",
-            arguments={"operation": safe(description, 2000)},
-        )
         try:
+            await journal.set_status(
+                job.id,
+                identity,
+                "waiting_approval",
+                event_type="approval_required",
+                payload={
+                    "request_id": request_id,
+                    "tool": "Codex",
+                    "arguments": {"operation": safe(description, 2000)},
+                },
+            )
             return await asyncio.wait_for(future, 120)
         except TimeoutError:
             return False
         finally:
             job.pending.pop(request_id, None)
-            job.status = "running"
+            if not future.done():
+                future.cancel()
+            snapshot = await journal.read(job.id, identity)
+            if (
+                snapshot
+                and snapshot["status"] == "waiting_approval"
+                and not job.pending
+            ):
+                await journal.set_status(
+                    job.id,
+                    identity,
+                    "running",
+                    event_type="approval_resolved",
+                    payload={"request_id": request_id},
+                )
 
 
 async def start():

@@ -11,6 +11,7 @@ from time import monotonic
 from typing import Self
 from uuid import uuid4
 
+from agent_coder.image_attachment import ImageAttachment
 from agent_coder.workspace_lock import (
     WorkspaceLease,
     acquire,
@@ -21,6 +22,7 @@ from agent_coder.workspace_lock import (
 from .changes import inspect_git
 from .client import CodexClient
 from .errors import Conflict
+from .limits import QuotaAction, QuotaCache, QuotaDecision, decide, quota_message
 from .model_settings import Catalog, ModelSettings, fallback_catalog, valid_model
 from .models import (
     ACTIVE_STATUSES,
@@ -34,6 +36,12 @@ from .models import (
 )
 from .store import SessionStore
 from .transport import CodexError, Message
+
+
+class QuotaAdmissionError(Conflict):
+    def __init__(self, decision: QuotaDecision):
+        self.decision = decision
+        super().__init__(quota_message(decision))
 
 
 class TaskHandle:
@@ -99,6 +107,7 @@ class CodexSessionManager:
         # Legacy profile preference, used only until owner saves new defaults.
         self.model: str | None = None
         self._model_catalog: dict[str, tuple[float, Catalog]] = {}
+        self._quota_cache = QuotaCache()
         self._limit = max_concurrent_tasks
         self._timeout = task_timeout
         self._binary = binary.resolve(strict=True)
@@ -348,6 +357,7 @@ class CodexSessionManager:
             raise Conflict("Profile unavailable")
         self._write_sessions.clear()
         self.profile = name
+        self._quota_cache.invalidate(name)
         self.model = None
 
     def _client(self, path: Path) -> CodexClient:
@@ -406,6 +416,8 @@ class CodexSessionManager:
         *,
         profile: str,
         session_id: str | None = None,
+        expected_revision: int | None = None,
+        expected_settings: ModelSettings | None = None,
     ) -> None:
         async with self._gate:
             self._check()
@@ -420,6 +432,16 @@ class CodexSessionManager:
                 if settings is None:
                     raise ValueError("Profile needs explicit defaults")
                 session = None
+            if expected_revision is not None and (
+                session is None or session.revision != expected_revision
+            ):
+                raise Conflict("Stale model settings: reopen settings")
+
+            if expected_settings is not None:
+                current = await self.effective_model_settings(owner, session)
+                if current != expected_settings:
+                    raise Conflict("Stale model settings: reopen settings")
+
             if settings is not None and settings.model is not None:
                 (await self._models_locked()).validate(settings)
             if session is not None:
@@ -439,6 +461,8 @@ class CodexSessionManager:
         effort: str | None,
         *,
         profile: str,
+        expected_revision: int | None = None,
+        expected_settings: ModelSettings | None = None,
     ) -> None:
         async with self._gate:
             self._check()
@@ -446,7 +470,13 @@ class CodexSessionManager:
                 raise Conflict("Profile changed or task active")
             session = await self.get_session(owner, sid)
             self._verify(session)
+            if expected_revision is not None and session.revision != expected_revision:
+                raise Conflict("Stale model settings: reopen settings")
+
             current = await self.effective_model_settings(owner, session)
+            if expected_settings is not None and current != expected_settings:
+                raise Conflict("Stale model settings: reopen settings")
+
             if effort is not None and current.effort is None:
                 raise ValueError(
                     "Set a persistent reasoning effort before a one-time override"
@@ -471,51 +501,153 @@ class CodexSessionManager:
             self._check()
             if self._active:
                 raise Conflict("Unavailable")
-            probe = self._store.path.parent / "account-check"
-            probe.mkdir(mode=0o700, exist_ok=True)
-            if probe.resolve(strict=True) != probe:
-                raise Conflict("Unexpected profile inspection workspace")
-            async with self._client(probe) as client:
-                if auth_only:
-                    return {}
-                return await client.limits()
+            return await self._read_limits_locked(auth_only=auth_only)
+
+    async def _read_limits_locked(self, *, auth_only: bool = False) -> Message:
+        probe = self._store.path.parent / "account-check"
+        probe.mkdir(mode=0o700, exist_ok=True)
+        if probe.resolve(strict=True) != probe:
+            raise Conflict("Unexpected profile inspection workspace")
+        async with self._client(probe) as client:
+            if auth_only:
+                return {}
+            data = await client.limits()
+            self._quota_cache.observe(self.profile, data)
+            return data
+
+    async def _quota_decision_locked(self) -> QuotaDecision:
+        snapshot = self._quota_cache.get(self.profile)
+
+        if snapshot is None and not self._active:
+            try:
+                async with asyncio.timeout(15):
+                    await self._read_limits_locked()
+            except (OSError, TimeoutError, CodexError):
+                pass
+
+            snapshot = self._quota_cache.get(self.profile)
+
+        return decide(snapshot)
 
     async def submit(
-        self, owner: OwnerRef, session_id: str, prompt: str, *, request_id: str
+        self,
+        owner: OwnerRef,
+        session_id: str,
+        prompt: str,
+        *,
+        request_id: str,
+        admission_cancel: asyncio.Event | None = None,
+        image: ImageAttachment | None = None,
+        on_quota=None,
     ) -> TaskHandle:
         check_id(request_id)
         if not prompt.strip() or len(prompt.encode()) > 1024 * 1024:
             raise ValueError("Invalid prompt size")
-        async with self._gate:
-            session = await self.get_session(owner, session_id)
-            previous = await self._store.find_request(owner, session_id, request_id)
-            if previous:
-                if previous.id in self._active:
-                    return self._active[previous.id]
-                if previous.status in ACTIVE_STATUSES:
-                    raise Conflict("Unresolved earlier request")
-                replay = TaskHandle(previous)
-                replay._result.set_result(previous)
-                replay._events.put_nowait(None)
-                return replay
-            if (
-                session.status != SessionStatus.READY
-                or len(self._active) >= self._limit
-            ):
-                raise Conflict("Session unavailable or concurrency limit reached")
-            self._verify(session)
-            settings = await self.effective_model_settings(owner, session)
-            if session.next_model_settings is not None:
+
+        confirmed = None
+
+        def check_cancel():
+            if admission_cancel is not None and admission_cancel.is_set():
+                raise asyncio.CancelledError
+
+        check_cancel()
+
+        while True:
+            async with self._gate:
+                session = await self.get_session(owner, session_id)
+                previous = await self._store.find_request(owner, session_id, request_id)
+                if previous:
+                    if previous.id in self._active:
+                        return self._active[previous.id]
+                    if previous.status in ACTIVE_STATUSES:
+                        raise Conflict("Unresolved earlier request")
+                    replay = TaskHandle(previous)
+                    replay._result.set_result(previous)
+                    replay._events.put_nowait(None)
+                    return replay
+
                 if (
-                    session.next_model_settings.model != settings.model
-                    or settings.effort is None
+                    session.status != SessionStatus.READY
+                    or len(self._active) >= self._limit
                 ):
-                    raise Conflict("Next-task model changed; reset the one-time effort")
-                settings = session.next_model_settings
-            # Freeze model settings before spawning the admitted worker.
-            return await _join(
-                asyncio.create_task(self._admit(session, request_id, prompt, settings))
+                    raise Conflict("Session unavailable or concurrency limit reached")
+
+                self._verify(session)
+                settings = await self.effective_model_settings(owner, session)
+
+                if session.next_model_settings is not None:
+                    if (
+                        session.next_model_settings.model != settings.model
+                        or settings.effort is None
+                    ):
+                        raise Conflict(
+                            "Next-task model changed; reset the one-time effort"
+                        )
+                    settings = session.next_model_settings
+
+                fingerprint = (
+                    session.profile_id,
+                    session.revision,
+                    settings,
+                )
+
+                if confirmed is not None and confirmed != fingerprint:
+                    raise Conflict("Session or model changed during confirmation")
+
+                quota = await self._quota_decision_locked()
+                check_cancel()
+
+                if quota.action == QuotaAction.BLOCK:
+                    raise QuotaAdmissionError(quota)
+
+                if quota.action != QuotaAction.CONFIRM or confirmed == fingerprint:
+                    if quota.action == QuotaAction.WARN and on_quota:
+                        on_quota(quota)
+                    check_cancel()
+                    return await _join(
+                        asyncio.create_task(
+                            self._admit(session, request_id, prompt, settings, image)
+                        )
+                    )
+
+                if not self._approve:
+                    raise QuotaAdmissionError(quota)
+
+            operation = (
+                f"Quota Guard: остаток квоты {quota.remaining}%. "
+                "Разрешить запуск одного запроса Codex?"
             )
+
+            approval_task = asyncio.create_task(
+                self._approve(session, request_id, operation)
+            )
+            cancel_task = (
+                asyncio.create_task(admission_cancel.wait())
+                if admission_cancel is not None
+                else None
+            )
+            waiting = {approval_task}
+            if cancel_task is not None:
+                waiting.add(cancel_task)
+
+            try:
+                async with asyncio.timeout(90):
+                    await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+                    check_cancel()
+                    approved = approval_task.result()
+            except TimeoutError:
+                approved = False
+            finally:
+                for task in waiting:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*waiting, return_exceptions=True)
+
+            if not approved:
+                raise QuotaAdmissionError(quota)
+
+            check_cancel()
+            confirmed = fingerprint
 
     @staticmethod
     def session_available(session: CodexSession, catalog: set[Path]) -> bool:
@@ -560,6 +692,7 @@ class CodexSessionManager:
         request_id: str,
         prompt: str,
         settings: ModelSettings,
+        image: ImageAttachment | None = None,
     ) -> TaskHandle:
         lease = await acquire(session.workspace)
         try:
@@ -577,7 +710,7 @@ class CodexSessionManager:
             handle = TaskHandle(task)
             self._active[task.id] = handle
             worker = asyncio.create_task(
-                self._run(session, task, prompt, lease, handle)
+                self._run(session, task, prompt, lease, handle, image)
             )
             self._workers.add(worker)
             worker.add_done_callback(self._workers.discard)
@@ -601,6 +734,7 @@ class CodexSessionManager:
         prompt: str,
         lease: WorkspaceLease,
         handle: TaskHandle,
+        image: ImageAttachment | None = None,
     ) -> None:
         owner = session.owner
 
@@ -670,7 +804,17 @@ class CodexSessionManager:
                 on_turn_started=turn_started,
             )
             async with client:
-                async for event in client.stream(prompt, resume=session.thread_id):
+                async for event in client.stream(
+                    prompt,
+                    resume=session.thread_id,
+                    **({"image": image} if image else {}),
+                ):
+                    if event.get("method") == "account/rateLimits/updated":
+                        data = event.get("params")
+                        if isinstance(data, dict):
+                            self._quota_cache.observe(
+                                session.profile_id, data, partial=True
+                            )
                     if handle._events.qsize() >= 256:
                         raise CodexError("Consumer backlog exceeded")
                     handle._events.put_nowait(event)

@@ -6,7 +6,6 @@ import httpx
 import pytest
 from openai import APITimeoutError
 
-import agent_coder.__main__ as cli
 from agent_coder.agent.loop import AgentLoop, LoopEvents
 from agent_coder.agent.session import Session
 from agent_coder.config import config
@@ -29,20 +28,6 @@ def _events(errors):
 
 
 @pytest.mark.asyncio
-async def test_cli_tier_selection_validated_and_persisted(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path)
-    session = Session.new(workspace=str(tmp_path), model="m")
-    errors = []
-    monkeypatch.setattr(cli.ui, "print_error", errors.append)
-    monkeypatch.setattr(cli.ui, "print_success", lambda *_: None)
-    await cli._handle_slash("/tier default", session)
-    assert session.service_tier == "default"
-    assert Session.load(session.id).service_tier == "default"
-    await cli._handle_slash("/tier invalid", session)
-    assert session.service_tier == "default"
-    assert errors
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("balance_error", [False, True])
 async def test_loop_provider_error_preserves_task_and_gates_tier_hint(
@@ -89,7 +74,22 @@ async def test_telegram_provider_error_offers_resume_without_auto_run(monkeypatc
             pass
 
         def events(self):
-            return SimpleNamespace()
+            from agent_coder.agent.loop import LoopEvents
+
+            async def deny(_call):
+                return False
+
+            return LoopEvents(
+                on_assistant_text=lambda _: None,
+                on_tool_call=lambda _: None,
+                on_tool_result=lambda *_: None,
+                on_usage=lambda _: None,
+                on_error=lambda _: None,
+                request_approval=deny,
+            )
+
+        async def finish(self):
+            pass
 
         async def flush(self):
             pass
@@ -102,9 +102,9 @@ async def test_telegram_provider_error_offers_resume_without_auto_run(monkeypatc
 
         async def run(self, *args, **kwargs):
             calls.append((args, kwargs))
-            return SimpleNamespace(
-                watchdog_triggered=False, provider_error=True, tier_hint=True
-            )
+            from agent_coder.agent.loop import LoopResult
+
+            return LoopResult(provider_error=True, tier_hint=True)
 
     messages = []
 
@@ -113,9 +113,9 @@ async def test_telegram_provider_error_offers_resume_without_auto_run(monkeypatc
             messages.append((text, kwargs))
             return SimpleNamespace(message_id=1)
 
-    monkeypatch.setattr(task_handlers, "LLMClient", Client)
+    monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", Client)
     monkeypatch.setattr(task_handlers, "_TaskRunner", Runner)
-    monkeypatch.setattr(task_handlers, "AgentLoop", Loop)
+    monkeypatch.setattr("agent_coder.agent.runtime.AgentLoop", Loop)
     session = SimpleNamespace(
         id="session-1",
         task_state={"id": "task-1"},

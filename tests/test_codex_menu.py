@@ -135,3 +135,200 @@ async def test_reopen_send_failure_keeps_old_menu(monkeypatch, tmp_path):
         await menu.show(msg, "home", dashboard_keyboard(), reopen=True)
     assert menu.state.pref(1, "menu") == "7"
     msg.bot.delete_message.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "scope, operation, value, revision",
+    [
+        ("profile", "choose", "model-a", None),
+        ("profile", "auto", "", None),
+        ("profile", "effort", "high", None),
+        ("session", "choose", "model-a", 7),
+        ("session", "auto", "", 7),
+        ("session", "inherit", "", 7),
+        ("session", "effort", "high", 7),
+        ("session", "effort", "", 7),
+        ("session", "once", "high", 7),
+        ("session", "once", "", 7),
+    ],
+)
+def test_model_snapshot_roundtrip(scope, operation, value, revision):
+    base = ModelSettings("model-a", "low")
+    action = menu.model_action_snapshot(
+        f"model:{scope}:{operation}:{value}",
+        base,
+        revision,
+    )
+
+    assert menu.parse_model_action(action.removeprefix("model:")) == (
+        scope,
+        operation,
+        value,
+        revision,
+        base,
+    )
+
+    assert not menu.retryable(action)
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        "session:effort:high",
+        'session:effort:high|[null,"model-a","low"]',
+        'session:effort:high|[-1,"model-a","low"]',
+        'session:effort:high|[true,"model-a","low"]',
+        'profile:effort:high|[7,"model-a","low"]',
+        'unknown:effort:high|[null,"model-a","low"]',
+        "session:effort:high|invalid",
+    ],
+)
+def test_invalid_model_snapshot_rejected(arg):
+    with pytest.raises(ValueError):
+        menu.parse_model_action(arg)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "route, scope, operations",
+    [
+        ("models:profile", "profile", {"auto", "choose"}),
+        ("models:session", "session", {"auto", "inherit", "choose"}),
+        ("models:effort-profile", "profile", {"effort"}),
+        ("models:effort-session", "session", {"effort"}),
+        ("models:next", "session", {"once"}),
+    ],
+)
+async def test_model_buttons_include_snapshot(
+    monkeypatch, tmp_path, route, scope, operations
+):
+    from agent_coder.codex.model_settings import Catalog, ModelChoice
+
+    base = ModelSettings("model-a", "low")
+    session = SimpleNamespace(
+        id="sid",
+        workspace=tmp_path,
+        revision=7,
+        model_settings=None,
+        next_model_settings=None,
+    )
+
+    mgr = SimpleNamespace(
+        effective_model_settings=AsyncMock(return_value=base),
+        model_defaults=AsyncMock(return_value=base),
+        writing=lambda sid: False,
+        can_write=lambda workspace: False,
+        read_models=AsyncMock(
+            return_value=Catalog(
+                (ModelChoice("model-a", ("low", "high"), "low", True),),
+                True,
+            )
+        ),
+    )
+
+    monkeypatch.setattr(menu.state, "STATE_PATH", tmp_path / "menu")
+    monkeypatch.setattr(menu.rt, "manager", lambda: mgr)
+    monkeypatch.setattr(menu.rt, "owner", lambda chat: chat)
+    monkeypatch.setattr(menu, "active_session", AsyncMock(return_value=session))
+
+    _, markup = await menu.screen(1, route)
+
+    found = set()
+
+    for row in markup.inline_keyboard:
+        for button in row:
+            action = button.callback_data or ""
+            if not action.startswith("ui:model:"):
+                continue
+
+            parsed = menu.parse_model_action(action.removeprefix("ui:model:"))
+            actual_scope, operation, _, revision, settings = parsed
+
+            assert actual_scope == scope
+            assert revision == (7 if scope == "session" else None)
+            assert settings == base
+            found.add(operation)
+
+    assert found == operations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scope, operation, value, revision",
+    [
+        ("profile", "effort", "high", None),
+        ("session", "effort", "high", 7),
+        ("session", "once", "high", 7),
+        ("session", "once", "", 7),
+        ("session", "inherit", "", 7),
+        ("session", "auto", "", 7),
+    ],
+)
+async def test_stale_model_action_forwards_original_snapshot(
+    monkeypatch, tmp_path, scope, operation, value, revision
+):
+    from agent_coder.codex.errors import Conflict
+
+    base = ModelSettings("model-a", "low")
+    current = ModelSettings("model-b", "high")
+
+    session = SimpleNamespace(
+        id="sid",
+        revision=8,
+        model_settings=current,
+    )
+
+    mgr = SimpleNamespace(
+        effective_model_settings=AsyncMock(return_value=current),
+        model_defaults=AsyncMock(return_value=current),
+        set_model_settings=AsyncMock(side_effect=Conflict("Stale model settings")),
+        set_next_effort=AsyncMock(side_effect=Conflict("Stale model settings")),
+    )
+
+    monkeypatch.setattr(menu.state, "STATE_PATH", tmp_path / "menu")
+    monkeypatch.setattr(menu.rt, "manager", lambda: mgr)
+    monkeypatch.setattr(menu.rt, "owner", lambda chat: chat)
+    monkeypatch.setattr(menu.rt, "busy", lambda chat: False)
+    monkeypatch.setattr(menu, "active_session", AsyncMock(return_value=session))
+
+    action = menu.model_action_snapshot(
+        f"model:{scope}:{operation}:{value}",
+        base,
+        revision,
+    )
+
+    with pytest.raises(Conflict, match="Stale model settings"):
+        await menu.screen(1, action)
+
+    if operation == "once":
+        mgr.set_next_effort.assert_awaited_once_with(
+            1,
+            "sid",
+            value or None,
+            profile="default",
+            expected_revision=revision,
+            expected_settings=base,
+        )
+        mgr.set_model_settings.assert_not_awaited()
+    else:
+        chosen = (
+            None
+            if operation == "inherit"
+            else ModelSettings()
+            if operation == "auto"
+            else ModelSettings(base.model, value)
+        )
+
+        mgr.set_model_settings.assert_awaited_once_with(
+            1,
+            chosen,
+            profile="default",
+            session_id="sid" if scope == "session" else None,
+            expected_revision=revision,
+            expected_settings=base,
+        )
+        mgr.set_next_effort.assert_not_awaited()
+
+    mgr.effective_model_settings.assert_not_awaited()
+    mgr.model_defaults.assert_not_awaited()
+    assert not menu.retryable(action)

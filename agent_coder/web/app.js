@@ -7,9 +7,19 @@ let loadingSession = false;
 let activeTask = null;
 let pollTimer = null;
 let currentSessionId = null;
+const jpegPrefix = "data:image/jpeg;base64,";
+const maxPhotoUrlLength = jpegPrefix.length + 4 * Math.ceil(1024 * 1024 / 3);
+let promptImage = null;
+let imageSelection = 0;
+let readingImage = false;
 let totalCost = 0;
 let totalTokens = 0;
 let availableModels = [];
+let codexSession = null;
+let codexCatalog = null;
+let codexSettingsBusy = false;
+let codexSyncBusy = false;
+let codexHistoryRevision = null;
 
 const $ = (id) => document.getElementById(id);
 const stream = () => $("stream");
@@ -20,9 +30,6 @@ let taskPhase = "";
 let taskStartedAt = 0;
 let typingEl = null;
 let typingTimer = null;
-let taskInput = 0;
-let taskOutput = 0;
-let taskCost = 0;
 let searchMatches = [];
 let searchIndex = -1;
 
@@ -30,9 +37,6 @@ function resetTaskUi() {
   currentAssistantBubble = null;
   taskPhase = "";
   taskStartedAt = 0;
-  taskInput = 0;
-  taskOutput = 0;
-  taskCost = 0;
   hideTyping();
 }
 
@@ -106,7 +110,11 @@ async function api(path, options = {}) {
   if (options.method && options.method !== "GET") headers.set("X-CSRF-Token", csrf);
   const response = await fetch(`/api${path}`, { ...options, headers, credentials: "same-origin" });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+  if (!response.ok) {
+    const error = new Error(data.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -273,10 +281,14 @@ function appendToStream(el) {
   }
 }
 
-function addMessage(role, text) {
+function addMessage(role, text, requestId = null) {
   if (!text || !String(text).trim()) return;
   const box = document.createElement("article");
   box.className = `message ${role}`;
+  if (typeof requestId === "string" && requestId) {
+    box.dataset.requestId = requestId;
+    box.dataset.messageRole = role;
+  }
   const label = document.createElement("span"); label.className = "role"; label.textContent = role === "user" ? "Вы" : "agent-coder";
   const body = document.createElement("div"); body.className = "message-body"; setMessageBody(body, role, text);
 
@@ -297,6 +309,7 @@ function addMessage(role, text) {
   actions.append(copy);
   box.append(label, body, actions);
   appendToStream(box);
+  return box;
 }
 
 function addEvent(type, text) {
@@ -315,9 +328,6 @@ function updateStats(usage) {
   const context = Number(usage.context_tokens) || inp;
   totalTokens += inp + out;
   totalCost += cost;
-  taskInput += inp;
-  taskOutput += out;
-  taskCost += cost;
   const incStat = (id, val) => {
     const el = $(id);
     if (!el) return;
@@ -337,19 +347,6 @@ function updateStats(usage) {
     const limit = Number(usage.context_limit) || 0;
     ctxEl.textContent = `${context.toLocaleString()} / ${limit.toLocaleString()}`;
   }
-}
-
-function appendTaskStats() {
-  if (!taskInput && !taskOutput && !taskCost) return;
-  const el = document.createElement("div");
-  el.className = "event task-stats";
-  const kind = document.createElement("span"); kind.className = "kind"; kind.textContent = "Метрики";
-  const body = document.createElement("div");
-  body.textContent =
-    `вход: ${taskInput.toLocaleString()} · выход: ${taskOutput.toLocaleString()} · стоимость: $${taskCost.toFixed(4)}`;
-  el.append(kind, body);
-  breakAssistantStream();
-  appendToStream(el);
 }
 
 // --- поиск по чату ---
@@ -472,6 +469,27 @@ async function onTelegramAuth(user) {
   } catch (error) { showError(error.message); }
 }
 window.onTelegramAuth = onTelegramAuth;
+
+$("key-login").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = $("access-key");
+  const button = event.currentTarget.querySelector("button");
+  button.disabled = true;
+  showError("");
+  try {
+    const data = await api("/auth/key", {
+      method: "POST",
+      body: JSON.stringify({key: field.value}),
+    });
+    csrf = data.csrf;
+    field.value = "";
+    await enterApp();
+  } catch (error) {
+    showError(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 async function loadModels() {
   const sel = $("model-select");
@@ -607,7 +625,7 @@ function renderSessions(sessions) {
 
     const detail = document.createElement("span");
     detail.textContent = session.executor === "codex"
-      ? `${session.project} · Codex · ${session.write ? "RW" : "RO"}`
+      ? `${session.project} · Codex · ${session.write ? "RW" : "RO"} · ${session.model || "CLI"}`
       : `${session.project || "проект"} · ${session.model}`;
     button.append(detail);
 
@@ -682,7 +700,10 @@ async function handleSessionAction(action, sessionId, row) {
       body: "{}",
     });
     const deletedCurrent = sessionId === currentSessionId;
-    if (deletedCurrent) currentSessionId = null;
+    if (deletedCurrent) {
+      setPromptImage(null);
+      currentSessionId = null;
+    }
     const sessions = await api("/sessions");
     renderSessions(sessions);
     if (deletedCurrent && sessions.length) {
@@ -761,6 +782,358 @@ async function refreshSessions() {
   renderSessions(await api("/sessions"));
 }
 
+function codexSettingsAvailable() {
+  return currentExecutor === "codex" && codexSession &&
+    !activeTask && !loadingSession && !$("send").disabled;
+}
+
+function codexSnapshotValid(session) {
+  const settings = session?.effective_model_settings;
+  return Number.isInteger(session?.revision) &&
+    session.revision >= 0 &&
+    Boolean(settings) &&
+    (settings.model === null || typeof settings.model === "string") &&
+    (settings.effort === null || typeof settings.effort === "string");
+}
+
+function updateCodexControls(selected = null) {
+  const action = $("codex-model-action").value;
+  const model = $("codex-model-select");
+  const effort = $("reasoning-select");
+  const base = codexSession?.model === "CLI" ? "" : codexSession?.model || "";
+  const ready = Boolean(codexCatalog) &&
+    codexSnapshotValid(codexSession) &&
+    !codexSettingsBusy && codexSettingsAvailable();
+
+  if (action === "once") model.value = base;
+  const choice = codexCatalog?.choices.find(item => item.model === model.value);
+  const levels = choice?.efforts || [];
+  effort.replaceChildren(
+    new Option("Авто", ""),
+    ...levels.map(level => new Option(level, level)),
+  );
+  const value = selected ?? choice?.default_effort ?? "";
+  effort.value = levels.includes(value) ? value : "";
+  model.disabled = !ready || action !== "set";
+  effort.disabled = !ready || !levels.length ||
+    !["set", "once"].includes(action);
+  $("codex-model-action").disabled = !ready;
+  $("codex-model-save").disabled = !ready ||
+    (action === "set" && !choice) ||
+    (action === "once" && (!choice || !codexSession?.reasoning_effort));
+}
+
+async function loadCodexControls() {
+  if (!codexSettingsAvailable() || codexSettingsBusy) return;
+  const sid = currentSessionId;
+  const version = loadVersion;
+  codexSettingsBusy = true;
+  codexCatalog = null;
+  updateCodexControls();
+  $("codex-model-status").textContent = "Загрузка каталога…";
+
+  try {
+    const sessions = await api("/sessions");
+    if (sid !== currentSessionId || version !== loadVersion) return;
+
+    const latest = sessions.find(item =>
+      item.id === sid && item.executor === "codex"
+    );
+    if (!latest || !codexSnapshotValid(latest)) {
+      throw new Error("Настройки недоступны. Откройте сессию заново.");
+    }
+
+    applyCodexSessionMetadata(latest);
+
+    const catalog = await api("/codex/models");
+    if (sid !== currentSessionId || version !== loadVersion) return;
+    if (catalog.profile !== codexSession.profile) {
+      throw new Error("Профиль изменился. Откройте сессию заново.");
+    }
+    codexCatalog = catalog;
+    const model = $("codex-model-select");
+    model.replaceChildren(
+      new Option("Авто (CLI)", ""),
+      ...catalog.choices.map(item => new Option(item.model, item.model)),
+    );
+    model.value = codexSession.model === "CLI" ? "" : codexSession.model;
+    $("codex-model-action").value = codexSession.next_model_settings
+      ? "once" : codexSession.model_inherited
+        ? "inherit" : codexSession.effective_model_settings.model ? "set" : "auto";
+    $("codex-model-status").textContent = catalog.live
+      ? "" : "Резервный каталог: уровни effort могут быть недоступны.";
+  } catch (error) {
+    if (sid === currentSessionId && version === loadVersion) {
+      codexCatalog = null;
+      $("codex-model-status").textContent = error.message;
+    }
+  } finally {
+    codexSettingsBusy = false;
+    if (sid === currentSessionId && version === loadVersion) {
+      updateCodexControls(
+        codexSession.next_model_settings?.effort ??
+        codexSession.reasoning_effort ?? ""
+      );
+    }
+  }
+}
+
+async function saveCodexControls() {
+  if (!codexSettingsAvailable() || codexSettingsBusy || !codexCatalog ||
+      $("codex-model-save").disabled) return;
+  const sid = currentSessionId;
+  const version = loadVersion;
+  codexSettingsBusy = true;
+  $("codex-model-save").disabled = true;
+  $("codex-model-select").disabled = true;
+  $("reasoning-select").disabled = true;
+  $("codex-model-action").disabled = true;
+  try {
+    await api("/codex/settings", {
+      method: "POST",
+      body: JSON.stringify({
+        session_id: sid,
+        profile: codexSession.profile,
+        expected_revision: codexSession.revision,
+        expected_settings: codexSession.effective_model_settings,
+        action: $("codex-model-action").value,
+        model: $("codex-model-select").value || null,
+        effort: $("reasoning-select").value || null,
+      }),
+    });
+    if (sid === currentSessionId && version === loadVersion) {
+      await loadSession(sid);
+    }
+    await refreshSessions();
+  } catch (error) {
+    if (sid === currentSessionId && version === loadVersion) {
+      if (error.status === 409) {
+        codexCatalog = null;
+        $("codex-model-status").textContent =
+          "Настройки изменились или исполнитель занят. Закройте и снова откройте параметры.";
+      } else {
+        $("codex-model-status").textContent = error.message;
+      }
+    }
+  } finally {
+    codexSettingsBusy = false;
+    if (sid === currentSessionId && version === loadVersion) {
+      updateCodexControls($("reasoning-select").value);
+    }
+  }
+}
+
+function codexSyncAllowed() {
+  return Boolean(
+    currentExecutor === "codex" &&
+    currentSessionId &&
+    codexSession &&
+    !document.hidden &&
+    !activeTask &&
+    !loadingSession &&
+    !codexSettingsBusy &&
+    !$("send").disabled &&
+    $("settings-panel").classList.contains("hidden")
+  );
+}
+
+function applyCodexSessionMetadata(session) {
+  codexSession = session;
+  codexCatalog = null;
+  currentWrite = Boolean(session.write);
+
+  $("current-session-scope").textContent =
+    `${session.workspace || ""} · Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${codexModelLabel(session)}`;
+
+  $("codex-model-select").replaceChildren(
+    new Option(
+      session.model === "CLI" ? "Авто (CLI)" : session.model,
+      session.model === "CLI" ? "" : session.model
+    )
+  );
+  $("reasoning-select").replaceChildren(
+    new Option(session.reasoning_effort || "Авто",
+      session.reasoning_effort || "")
+  );
+
+  $("model-select").replaceChildren(
+    new Option(
+      session.model === "CLI" ? "Авто (CLI)" : session.model,
+      session.model === "CLI" ? "" : session.model
+    )
+  );
+  $("model-select").disabled = true;
+  $("codex-model-select").disabled = true;
+  $("reasoning-select").disabled = true;
+  $("codex-model-save").disabled = true;
+  $("codex-access").disabled = !currentWrite && !session.can_write;
+  $("codex-access").textContent = currentWrite
+    ? "Переключить на Read-only" : "Разрешить запись";
+
+  renderSettingPills();
+}
+
+function mergeCodexHistory(messages) {
+  const existing = new Set();
+
+  for (const node of stream().querySelectorAll(
+    ".message[data-request-id][data-message-role]"
+  )) {
+    existing.add(JSON.stringify([
+      node.dataset.requestId,
+      node.dataset.messageRole,
+    ]));
+  }
+
+  for (const message of messages) {
+    if (typeof message.request_id !== "string" ||
+        !message.request_id ||
+        !["user", "assistant"].includes(message.role) ||
+        typeof message.content !== "string") continue;
+
+    const key = JSON.stringify([
+      message.request_id,
+      message.role,
+    ]);
+
+    if (existing.has(key)) continue;
+
+    addMessage(
+      message.role,
+      message.content,
+      message.request_id
+    );
+
+    existing.add(key);
+  }
+}
+
+async function syncCodexHistory(session, sid, version) {
+  const revision = session.history_revision;
+
+  if (typeof revision !== "string" || !revision ||
+      revision === codexHistoryRevision) return;
+
+  const data = await api(
+    `/sessions/${encodeURIComponent(sid)}`
+  );
+
+  if (sid !== currentSessionId || version !== loadVersion ||
+      !codexSyncAllowed()) return;
+
+  if (data.active_task?.id) {
+    await loadSession(sid);
+    return;
+  }
+
+  if (data.history_error ||
+      data.session?.id !== sid ||
+      typeof data.session.history_revision !== "string" ||
+      !data.session.history_revision ||
+      !Array.isArray(data.messages)) return;
+
+  mergeCodexHistory(data.messages);
+  codexHistoryRevision = data.session.history_revision;
+  applyCodexSessionMetadata(data.session);
+}
+
+async function syncCodexMetadata() {
+  if (!codexSyncAllowed() || codexSyncBusy) return;
+
+  const sid = currentSessionId;
+  const version = loadVersion;
+  codexSyncBusy = true;
+
+  try {
+    const sessions = await api("/sessions");
+    if (sid !== currentSessionId || version !== loadVersion ||
+        !codexSyncAllowed()) return;
+
+    const session = sessions.find(item =>
+      item.id === sid && item.executor === "codex"
+    );
+    if (!session) return;
+
+    if (session.active_task_id) {
+      renderSessions(sessions);
+      await loadSession(sid);
+      return;
+    }
+
+    applyCodexSessionMetadata(session);
+    renderSessions(sessions);
+    await syncCodexHistory(session, sid, version);
+  } catch (error) {
+    console.warn("Codex metadata sync failed", error);
+  } finally {
+    codexSyncBusy = false;
+  }
+}
+
+function codexModelLabel(session) {
+  const parts = [
+    session.model === "CLI" || !session.model
+      ? "Авто (CLI)" : session.model,
+    `effort: ${session.reasoning_effort || "авто"}`,
+  ];
+  if (typeof session.model_inherited === "boolean") {
+    parts.push(session.model_inherited ? "из профиля" : "настройки сессии");
+  }
+  if (session.next_model_settings?.effort) {
+    parts.push(`следующая: ${session.next_model_settings.effort}`);
+  }
+  return parts.join(" · ");
+}
+
+function showJournalHistory(tasks, activeId) {
+  const finished = (tasks || []).filter(task => task.id !== activeId);
+  if (!finished.length) return;
+  const block = document.createElement("details");
+  block.className = "event task-details";
+  const label = document.createElement("summary");
+  label.textContent = "История задач";
+  block.append(label);
+  const labels = {complete: "Завершена", stopped: "Остановлена", error: "Ошибка",
+    cancelled: "Отменена", interrupted: "Прервана", running: "В работе",
+    waiting_approval: "Ожидает подтверждения"};
+  for (const task of finished) {
+    const item = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `${labels[task.status] || task.status}: ${(task.prompt || "Задача").slice(0, 120)}`;
+    const body = document.createElement("div");
+    body.style.whiteSpace = "pre-wrap";
+    body.style.overflowWrap = "anywhere";
+    item.append(summary, body);
+    item.addEventListener("toggle", async () => {
+      if (!item.open || item.dataset.loaded) return;
+      item.dataset.loaded = "1";
+      body.textContent = "Загрузка…";
+      try {
+        let after = 0;
+        const lines = [];
+        // Fetch ordered pages, without reviving historical approval buttons.
+        for (;;) {
+          const row = await api(`/tasks/${encodeURIComponent(task.id)}/events?after=${after}`);
+          for (const event of row.events || []) {
+            after = Math.max(after, event.id);
+            if (["assistant", "reasoning", "error", "tool_detail"].includes(event.type) && event.text) {
+              lines.push(event.type === "reasoning" ? "💭 " + event.text : event.text);
+            }
+            if (event.type === "complete" && event.summary) lines.push(event.summary);
+          }
+          if (!row.events?.length || after >= row.sequence) break;
+        }
+        body.textContent = lines.join("\n\n") || "Нет публичных событий";
+      } catch (error) {
+        delete item.dataset.loaded;
+        body.textContent = error.message;
+      }
+    });
+    block.append(item);
+  }
+  appendToStream(block);
+}
+
 async function loadSession(id) {
   if (!id || activeTask || $("send").disabled) return;
   const version = ++loadVersion;
@@ -772,6 +1145,7 @@ async function loadSession(id) {
     if (version === loadVersion) loadingSession = false;
   }
   if (version !== loadVersion) return;
+  if (currentSessionId !== id) setPromptImage(null);
   currentSessionId = id;
   stream().replaceChildren();
   totalCost = 0; totalTokens = 0;
@@ -780,23 +1154,39 @@ async function loadSession(id) {
   const statCache = $("stat-cache"); if (statCache) statCache.textContent = "0";
   const statCost = $("stat-cost"); if (statCost) statCost.textContent = "0.00 ₽";
   const statCtx = $("stat-ctx"); if (statCtx) statCtx.textContent = "0 / 0";
-  for (const message of data.messages || []) addMessage(message.role, message.content);
+  for (const message of data.messages || []) {
+    addMessage(message.role, message.content, message.request_id);
+  }
+  showJournalHistory(data.tasks, data.active_task?.id);
   const session = data.session || {};
   currentExecutor = session.executor || "agent";
   currentWrite = Boolean(session.write);
+  codexSession = currentExecutor === "codex" ? session : null;
+  codexHistoryRevision = codexSession && !data.history_error
+    ? session.history_revision ?? null : null;
+  codexCatalog = null;
+  $("codex-model-controls").classList.toggle("hidden", !codexSession);
+  $("codex-model-save").disabled = true;
+  $("codex-model-status").textContent = "";
+  $("model-select").disabled = Boolean(codexSession);
   $("executor-select").value = currentExecutor;
   if (session.workspace) $("project").value = session.workspace;
   $("current-session-scope").textContent =
     `${session.workspace || ""} · ${currentExecutor === "codex"
-      ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${session.model || "CLI"}`
+      ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${codexModelLabel(session)}`
       : ({ollama: "Ollama / Qwen", gigachat: "GigaChat"}[currentExecutor] || "Agent Coder")}`;
   $("codex-access").classList.toggle("hidden", currentExecutor !== "codex");
   $("codex-access").disabled = currentWrite ? false : !session.can_write;
   $("codex-access").textContent = currentWrite ? "Переключить на Read-only" : "Разрешить запись";
-  for (const name of ["model-select", "web-search-toggle", "reasoning-select",
-    "verbosity-select", "tier-select", "session-stats-bar", "settings-toggle",
-    "session-actions"]) {
+  for (const name of ["web-search-toggle", "verbosity-select",
+    "tier-select", "session-stats-bar", "session-actions"]) {
     $(name).classList.toggle("hidden", currentExecutor === "codex");
+  }
+  for (const name of ["web-search-toggle", "verbosity-select", "tier-select"]) {
+    $(name).closest(".setting-row")?.classList.toggle("hidden", Boolean(codexSession));
+  }
+  for (const name of ["model-select", "reasoning-select", "settings-toggle"]) {
+    $(name).classList.remove("hidden");
   }
   closePopovers();
   syncExecutorSwitch();
@@ -811,7 +1201,16 @@ async function loadSession(id) {
   $("current-session-title").textContent =
     session.title || session.project || "Рабочая сессия";
   const modelSelect = $("model-select");
-  if (modelSelect && session.model) {
+  if (modelSelect && codexSession) {
+    modelSelect.replaceChildren(
+      new Option(session.model === "CLI" ? "Авто (CLI)" : session.model,
+        session.model === "CLI" ? "" : session.model),
+    );
+    $("reasoning-select").replaceChildren(
+      new Option(session.reasoning_effort || "Авто", session.reasoning_effort || ""),
+    );
+    $("reasoning-select").disabled = true;
+  } else if (modelSelect && session.model) {
     modelSelect.replaceChildren(...(currentExecutor === "agent" ? [new Option("Авто", "")] : []),
       ...availableModels.filter(m => (m.executor || "agent") === currentExecutor).map(m => new Option(m.name || m.id, m.id)));
     modelSelect.dataset.sessionModel = session.model;
@@ -824,12 +1223,20 @@ async function loadSession(id) {
   updateWebSearchButton(Boolean(session.web_search));
   renderSettingPills();
   stream().scrollTop = stream().scrollHeight;
-  if (currentExecutor === "codex" && data.active_task?.id) {
+  if (data.active_task?.id) {
     resetTaskUi();
-    if (data.active_task.prompt) addMessage("user", data.active_task.prompt);
-    activeTask = { id: data.active_task.id, after: 0 };
+    const requestId = data.active_task.request_id ?? null;
+    if (data.active_task.prompt) {
+      addMessage("user", data.active_task.prompt, requestId);
+    }
+    activeTask = {
+      id: data.active_task.id,
+      after: 0,
+      requestId,
+    };
+    codexHistoryRevision = null;
     $("send").disabled = true;
-    $("codex-cancel").classList.remove("hidden");
+    $("codex-cancel").classList.toggle("hidden", data.active_task.origin === "telegram");
     $("status").textContent = "В работе…";
     showTyping();
     clearInterval(pollTimer);
@@ -841,8 +1248,10 @@ async function loadSession(id) {
 async function startTask(event) {
   event.preventDefault();
   const prompt = $("prompt").value.trim();
-  if (!prompt || !currentSessionId || activeTask || loadingSession || $("send").disabled) return;
-  addMessage("user", prompt);
+  if (!prompt || !currentSessionId || activeTask || loadingSession || readingImage ||
+      codexSettingsBusy || $("send").disabled) return;
+  const image = promptImage;
+  const promptNode = addMessage("user", image ? `${prompt}\n\n[Изображение]` : prompt);
   $("prompt").value = "";
   $("send").disabled = true;
   resetTaskUi();
@@ -860,15 +1269,33 @@ async function startTask(event) {
   try {
     const result = await api(`/sessions/${encodeURIComponent(currentSessionId)}/tasks`, {
       method: "POST",
-      body: JSON.stringify(currentExecutor === "codex"
-        ? { prompt } : { prompt, model, web_search: webSearch, ...settings }),
+      body: JSON.stringify({
+        prompt,
+        ...(image ? { image } : {}),
+        ...(currentExecutor === "codex" ? {} : { model, web_search: webSearch, ...settings }),
+      }),
     });
+    if (image && image === promptImage) setPromptImage(null);
     activeTask = { id: result.task_id, after: 0 };
-    $("codex-cancel").classList.toggle("hidden", currentExecutor !== "codex");
+    if (currentExecutor === "codex") {
+      activeTask.requestId = result.task_id;
+      if (promptNode) {
+        promptNode.dataset.requestId = result.task_id;
+        promptNode.dataset.messageRole = "user";
+      }
+    }
+    $("codex-cancel").classList.remove("hidden");
     clearInterval(pollTimer);
     pollTimer = setInterval(pollEvents, 1200);
     await pollEvents();
   } catch (error) {
+    if (image && !activeTask) {
+      promptNode?.remove();
+      if (!$("prompt").value) {
+        $("prompt").value = prompt;
+        $("prompt").dispatchEvent(new Event("input"));
+      }
+    }
     hideTyping();
     addEvent("Ошибка", error.message);
     $("status").textContent = "Ошибка"; $("status").className = "status error"; $("send").disabled = false;
@@ -891,7 +1318,7 @@ function showCodexSnapshot(task, text) {
   hideTyping();
   breakAssistantStream();
   const previous = stream().lastElementChild;
-  addMessage("assistant", text);
+  addMessage("assistant", text, task.requestId);
   const nodes = [];
   let node = previous ? previous.nextElementSibling : stream().firstElementChild;
   while (node) {
@@ -918,50 +1345,51 @@ function showTaskDetails(task) {
   appendToStream(box);
 }
 
-// --- «Задача под ключ»: отчёт и кнопки (только textContent) ---
-function renderTurnkey(text, slug, buttons) {
-  breakAssistantStream();
-  const card = document.createElement("div"); card.className = "event turnkey";
-  const body = document.createElement("div"); body.textContent = text;
-  card.append(body);
-  for (const [label, action] of buttons) {
-    const button = document.createElement("button");
-    button.type = "button"; button.textContent = label;
-    if (action === "drop") button.className = "deny";
-    button.onclick = async () => {
-      if (action === "push") {
-        // Тот же путь, что и в меню ⎇: предпросмотр → подтверждение → push.
-        $("project-operation").value = "push";
-        $("project-operation-run").click();
-        return;
-      }
-      card.querySelectorAll("button").forEach(item => { item.disabled = true; });
-      try {
-        const result = await api(`/turnkey/${encodeURIComponent(slug)}/${encodeURIComponent(action)}`, { method: "POST" });
-        renderTurnkey(result.text, slug, result.buttons || []);
-      } catch (error) {
-        addEvent("Ошибка", error.message);
-        card.querySelectorAll("button").forEach(item => { item.disabled = false; });
-      }
-    };
-    card.append(button);
-  }
-  appendToStream(card);
-}
-
 async function pollEvents() {
   if (!activeTask || polling) return;
+  const task = activeTask;
+  const sid = currentSessionId;
+  const version = loadVersion;
+  let eventsReceived = false;
   polling = true;
   try {
-    const result = await api(`/tasks/${encodeURIComponent(activeTask.id)}/events?after=${activeTask.after}`);
+    const result = await api(`/tasks/${encodeURIComponent(task.id)}/events?after=${task.after}`);
+    if (activeTask !== task || sid !== currentSessionId ||
+        version !== loadVersion) return;
+
+    if (!Array.isArray(result.events) ||
+        typeof result.status !== "string") {
+      throw new Error("Некорректный ответ сервера");
+    }
+
+    eventsReceived = true;
+
+    if (task.connectionLost) {
+      task.connectionLost = false;
+      addEvent("Связь", "Соединение восстановлено.");
+    }
     for (const item of result.events) {
       activeTask.after = Math.max(activeTask.after, item.id);
-      if (item.type === "status") { addEvent("Под ключ", item.text); continue; }
-      if (item.type === "turnkey_report") { renderTurnkey(item.text, item.slug, item.buttons || []); continue; }
-      if (item.type === "complete" && item.turnkey) { appendTaskStats(); continue; }
+      if (item.type === "status") { addEvent("Статус", item.text); continue; }
       if (item.type === "assistant") {
         taskPhase = "";
+        if (currentExecutor === "codex") breakAssistantStream();
         appendAssistantChunk(item.text);
+        if (currentExecutor === "codex") breakAssistantStream();
+      } else if (item.type === "reasoning") {
+        if (typeof item.text === "string" && item.text.trim()) {
+          breakAssistantStream();
+          const box = document.createElement("details");
+          box.className = "event task-details";
+          const label = document.createElement("summary");
+          label.textContent = "💭 Рассуждения модели";
+          const body = document.createElement("div");
+          body.textContent = item.text;
+          body.style.whiteSpace = "pre-wrap";
+          body.style.overflowWrap = "anywhere";
+          box.append(label, body);
+          appendToStream(box);
+        }
       } else if (item.type === "approval_required") {
         if (Array.isArray(result.pending_approvals) &&
             !result.pending_approvals.includes(item.request_id)) continue;
@@ -978,7 +1406,6 @@ async function pollEvents() {
         appendToStream(card);
       } else if (item.type === "complete") {
         if (item.summary) addEvent("Итог", item.summary);
-        appendTaskStats();
       } else if (item.type === "tool_phase") {
         breakAssistantStream();
         taskPhase = item.text;
@@ -990,7 +1417,7 @@ async function pollEvents() {
       } else if (item.type === "usage") updateStats(item);
       else if (item.type === "error") addEvent("Ошибка", item.text);
     }
-    if (typeof result.output === "string") showCodexSnapshot(activeTask, result.output);
+    if (currentExecutor === "codex" && typeof result.output === "string") showCodexSnapshot(activeTask, result.output);
     $("status").textContent = result.status === "running" ? "В работе…"
       : result.status === "waiting_approval" ? "Ожидает подтверждения"
       : ["complete", "completed"].includes(result.status) ? "Завершено"
@@ -998,20 +1425,72 @@ async function pollEvents() {
     if (result.status === "waiting_approval") taskPhase = "Ожидаю подтверждения";
     else if (taskPhase === "Ожидаю подтверждения") taskPhase = "";
     updateTyping();
-    if (!["running", "waiting_approval"].includes(result.status)) {
+    if (!["queued", "running", "waiting_approval"].includes(result.status) &&
+        (!Number.isInteger(result.sequence) || task.after >= result.sequence)) {
       hideTyping();
       showTaskDetails(activeTask);
       clearInterval(pollTimer); activeTask = null; $("send").disabled = false;
       $("codex-cancel").classList.add("hidden");
-      await refreshSessions();
+      if (currentExecutor === "codex" && codexSyncAllowed()) {
+        await syncCodexMetadata();
+      } else {
+        await refreshSessions();
+      }
       const projects = await api("/projects");
       const selected = $("project").value;
       $("project").replaceChildren(...projects.map(p => new Option(p.name, p.path)));
       $("project").value = selected;
     }
-  } catch (error) { addEvent("Связь", error.message); }
-  finally { polling = false; }
+  } catch (error) {
+    if (sid !== currentSessionId || version !== loadVersion) return;
+
+    if (activeTask !== task) {
+      console.warn("Task follow-up failed", error);
+      return;
+    }
+
+    if (currentExecutor === "codex" &&
+        !eventsReceived && error.status === 404) {
+      hideTyping();
+      clearInterval(pollTimer);
+      pollTimer = null;
+      activeTask = null;
+      codexHistoryRevision = null;
+      $("send").disabled = false;
+      $("codex-cancel").classList.add("hidden");
+      $("status").textContent = "Состояние задачи неизвестно";
+      $("status").className = "status";
+      addEvent("Связь",
+        "Задача недоступна. Проверяю сохранённую историю.");
+
+      await syncCodexMetadata();
+    } else if (!task.connectionLost) {
+      task.connectionLost = true;
+      $("status").textContent = "Ожидание соединения…";
+      addEvent("Связь",
+        "Не удалось получить события. Повторяю подключение.");
+    }
+  } finally {
+    polling = false;
+  }
 }
+
+function resumeConnection() {
+  if (document.hidden) return;
+  if (activeTask) {
+    void pollEvents();
+  } else {
+    void syncCodexMetadata();
+  }
+}
+
+window.addEventListener("online", resumeConnection);
+
+setInterval(syncCodexMetadata, 15000);
+
+document.addEventListener("visibilitychange", resumeConnection);
+
+window.addEventListener("focus", resumeConnection);
 
 const scrollBtn = $("scroll-to-bottom");
 const streamEl = $("stream");
@@ -1098,13 +1577,77 @@ $("new-session").addEventListener("click", async () => {
   } catch (error) { addEvent("Ошибка", error.message); }
 });
 
+$("codex-model-select").addEventListener("change", () => {
+  updateCodexControls();
+});
+
 $("model-select").addEventListener("change", (event) => {
+  if (currentExecutor === "codex") return;
   updateModelSettings(event.target.value || event.target.dataset.sessionModel || "");
 });
+
+$("settings-toggle").addEventListener("click", () => {
+  if (currentExecutor === "codex" &&
+      $("settings-panel").classList.contains("hidden")) {
+    loadCodexControls();
+  }
+});
+
+$("codex-model-action").addEventListener("change", () => {
+  updateCodexControls(codexSession?.reasoning_effort || "");
+});
+
+$("codex-model-save").addEventListener("click", saveCodexControls);
 $("web-search-toggle").addEventListener("click", () => {
   const enabled = $("web-search-toggle").getAttribute("aria-pressed") !== "true";
   updateWebSearchButton(enabled);
 });
+function setPromptImage(url) {
+  imageSelection++;
+  readingImage = false;
+  promptImage = url;
+  const thumbnail = $("prompt-image-thumbnail");
+  if (url) thumbnail.src = url;
+  else thumbnail.removeAttribute("src");
+  $("prompt-image-preview").classList.toggle("hidden", !url);
+}
+
+$("prompt-image-open").addEventListener("click", () => $("prompt-image").click());
+$("prompt-image-remove").addEventListener("click", () => setPromptImage(null));
+$("prompt-image").addEventListener("change", async (event) => {
+  const input = event.target;
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  const selection = ++imageSelection;
+  readingImage = true;
+  const source = URL.createObjectURL(file);
+  try {
+    const photo = new Image();
+    photo.src = source;
+    await photo.decode();
+    const scale = Math.min(1, 1600 / Math.max(photo.naturalWidth, photo.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(photo.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(photo.naturalHeight * scale));
+    const context = canvas.getContext("2d", { alpha: false });
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(photo, 0, 0, canvas.width, canvas.height);
+    let url = canvas.toDataURL("image/jpeg", 0.88);
+    if (url.length > maxPhotoUrlLength) url = canvas.toDataURL("image/jpeg", 0.65);
+    if (!url.startsWith(jpegPrefix) || url.length > maxPhotoUrlLength) {
+      throw new Error("Слишком большое изображение.");
+    }
+    if (selection === imageSelection) setPromptImage(url);
+  } catch {
+    if (selection === imageSelection) addEvent("Фото", "Не удалось прикрепить это изображение.");
+  } finally {
+    URL.revokeObjectURL(source);
+    if (selection === imageSelection) readingImage = false;
+  }
+});
+
 $("prompt-file").addEventListener("change", async () => {
   const input = $("prompt-file");
   const file = input.files[0];
@@ -1125,7 +1668,8 @@ $("prompt-file").addEventListener("change", async () => {
 });
 
 $("codex-access").addEventListener("click", async () => {
-  if (activeTask || loadingSession || currentExecutor !== "codex" || $("send").disabled) return;
+  if (activeTask || loadingSession || codexSettingsBusy ||
+      currentExecutor !== "codex" || $("send").disabled) return;
   const sid = currentSessionId;
   try {
     await api("/codex/access", {
@@ -1275,6 +1819,22 @@ $("session-stats-bar").addEventListener("click", () => {
   bar.classList.toggle("expanded", expanded);
 });
 
+const viewport = window.visualViewport;
+if (viewport) {
+  const updateChatHeight = () => {
+    if (viewport.scale !== 1) return;
+    const chat = stream();
+    const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 24;
+    const style = document.documentElement.style;
+    style.setProperty("--visible-height", `${viewport.height}px`);
+    style.setProperty("--prompt-max-height", `${viewport.height * 0.28}px`);
+    if (atBottom) chat.scrollTop = chat.scrollHeight;
+    updateScrollToBottom();
+  };
+  viewport.addEventListener("resize", updateChatHeight);
+  updateChatHeight();
+}
+
 $("prompt").addEventListener("input", () => {
   const area = $("prompt");
   area.style.height = "auto";
@@ -1292,7 +1852,13 @@ async function loginConfig() {
   document.body.dataset.telegramBot = config.telegram_bot_username || "";
 }
 async function startLogin() {
-  await loginConfig(); $("login").classList.remove("hidden"); showTelegramLogin();
+  $("login").classList.remove("hidden");
+  try {
+    await loginConfig();
+    if (document.body.dataset.telegramBot) showTelegramLogin();
+  } catch (error) {
+    console.warn("Telegram login unavailable", error);
+  }
 }
 (async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

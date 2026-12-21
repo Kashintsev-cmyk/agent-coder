@@ -82,36 +82,19 @@ def test_history_is_bounded_and_rejects_symlink(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_active_web_job_can_be_recovered(tmp_path, monkeypatch):
-    import asyncio
-    from contextlib import suppress
+async def test_active_snapshot_survives_reopening(tmp_path):
+    from agent_coder.tasks.journal import TaskJournal
 
-    from agent_coder.telegram import codex_bridge
-
-    for name in (
-        "WEB_SESSION_SECRET",
-        "TELEGRAM_TOKEN",
-        "OPENAI_API_KEY",
-        "ROUTERAI_API_KEY",
-        "GITHUB_TOKEN",
-        "GH_TOKEN",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(codex_bridge.config, "SESSIONS_DIR", tmp_path)
-    bridge = codex_bridge.Bridge()
-    job = codex_bridge.Job("cx:task", "cx:session", "task")
-    job.task = asyncio.create_task(asyncio.sleep(60))
-    bridge.jobs[job.id] = job
-    try:
-        assert bridge.active_job("cx:session") is job
-        assert bridge.active_job("cx:other") is None
-        job.update_output("visible sk-" + "x" * 24)
-        assert job.output == "visible "
-        job.update_output("visible sk-" + "x" * 24 + " ")
-        assert job.output == "visible sk-<hidden> "
-        job.status = "complete"
-        assert bridge.active_job("cx:session") is None
-    finally:
-        job.task.cancel()
-        with suppress(asyncio.CancelledError):
-            await job.task
+    journal = TaskJournal(tmp_path / "state.sqlite3")
+    owner = ("telegram", "1", "1")
+    await journal.create("task", owner, "codex", "session", "request")
+    await journal.update_output(
+        "task", owner, stream_snapshot("visible sk-" + "x" * 24)
+    )
+    reopened = TaskJournal(journal.path)
+    assert (await reopened.active_for_session(owner, "session", executor="codex"))[
+        "id"
+    ] == "task"
+    assert (await reopened.read("task", owner))["output"] == "visible "
+    await reopened.set_status("task", owner, "complete", output="Final")
+    assert await journal.active_for_session(owner, "session", executor="codex") is None

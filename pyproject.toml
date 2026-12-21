@@ -3,13 +3,12 @@ name = "agent-coder"
 version = "0.1.0"
 license = "MIT"
 license-files = ["LICENSE"]
-description = "CLI coding agent powered by RouterAI"
+description = "Coding agent powered by RouterAI"
 requires-python = ">=3.12"
 dependencies = [
     "openai>=1.50.0",
     "httpx>=0.27.0",
     "python-dotenv>=1.0.0",
-    "rich>=13.0.0",
     "packaging>=24",
     "aiogram>=3.13,<4",
     # Security floor for aiohttp used by the web API and aiogram.
@@ -18,7 +17,6 @@ dependencies = [
 ]
 
 [project.scripts]
-agent-coder = "agent_coder.__main__:main"
 agent-coder-bot = "agent_coder.telegram.bot:main"
 agent-coder-web = "agent_coder.web:main"
 agent-coder-migrate = "agent_coder.migrate:main"

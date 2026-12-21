@@ -1,4 +1,4 @@
-"""Owner-scoped metadata store. No prompts, RPC payloads or credentials.
+"""Owner-scoped Codex metadata store. No prompts, RPC payloads or credentials.
 
 Use one async context per store. Each connection lives on its own worker.
 Writers reserve SQLite's write lock before reading any state they will change.
@@ -141,8 +141,10 @@ def _migrate(db: sqlite3.Connection) -> None:
         )
     }
     required = {"codex_sessions", "codex_tasks"}
-    if (version == 0 and tables) or (version > 0 and not required <= tables):
-        raise SchemaError("Expected a dedicated Codex database")
+    shared_tables = {"app_tasks", "task_events", "task_journal_meta"}
+    unexpected = tables - shared_tables
+    if (version == 0 and unexpected) or (version > 0 and not required <= tables):
+        raise SchemaError("Unexpected shared metadata database schema")
     for number in range(version, SCHEMA_VERSION):
         for statement in _MIGRATIONS[number]:
             db.execute(statement)

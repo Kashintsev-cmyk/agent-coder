@@ -7,6 +7,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
+from agent_coder.image_attachment import ImageAttachment
 from agent_coder.isolated_tests import check_allowed, run_suite
 from agent_coder.workspace_lock import WorkspaceLease
 
@@ -333,7 +334,11 @@ class CodexClient:
         return await self._call("account/rateLimits/read", {})
 
     async def stream(
-        self, text: str, *, resume: str | None = None
+        self,
+        text: str,
+        *,
+        resume: str | None = None,
+        image: ImageAttachment | None = None,
     ) -> AsyncIterator[Message]:
         """Yield turn notifications including the terminal event. Caller owns deadline."""
         if self._used or not self._reader:
@@ -345,7 +350,9 @@ class CodexClient:
         )
         from .protocol import developer_rules
 
-        params["developerInstructions"] = developer_rules(self._managed_tests)
+        params["developerInstructions"] = developer_rules(
+            self._managed_tests, dynamic_tools=resume is None
+        )
         if self._managed_tests and resume is None:
             params["dynamicTools"] = [
                 {
@@ -415,13 +422,17 @@ class CodexClient:
         self.reported_effort = effort if valid_effort(effort) else None
         if self._on_thread:
             await self._on_thread(self.thread_id)
+        inputs = [{"type": "text", "text": text}]
+        if image:
+            inputs.append({"type": "image", "url": image.url})
         result = await self._call(
             "turn/start",
             {
                 **options,
                 "threadId": self.thread_id,
                 "sandboxPolicy": sandbox_policy(self._io.write, self._io.network),
-                "input": [{"type": "text", "text": text}],
+                "input": inputs,
+                "summary": "concise",
                 **({"model": self._model} if self._model else {}),
                 **({"effort": self._effort} if self._effort is not None else {}),
             },

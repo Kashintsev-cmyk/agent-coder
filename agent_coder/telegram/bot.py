@@ -206,11 +206,6 @@ async def _run() -> None:
 
         return True  # не пробрасывать дальше
 
-    me = await bot.get_me()
-    logger.info("Бот запущен: @%s (id=%d)", me.username, me.id)
-
-    await _register_commands(bot)
-
     refresh_task = asyncio.create_task(_catalog_refresh_once())
     refresh_loop_task = asyncio.create_task(_catalog_refresh_loop())
     media_task = asyncio.create_task(_media_cleanup_loop())
@@ -222,8 +217,22 @@ async def _run() -> None:
     try:
         await codex_runtime.startup(bot)
         web_runner = await _start_embedded_web()
-        await bot.delete_webhook(drop_pending_updates=True)
-        await dp.start_polling(bot)
+        while True:
+            try:
+                me = await bot.get_me()
+                logger.info("Бот запущен: @%s (id=%d)", me.username, me.id)
+                await _register_commands(bot)
+                await bot.delete_webhook(drop_pending_updates=True)
+                await dp.start_polling(bot, close_bot_session=False)
+                break
+            except (OSError, TimeoutError):
+                logger.warning("Telegram unavailable; retry in 30 seconds")
+                await asyncio.sleep(30)
+            except Exception:
+                if web_runner is None:
+                    raise
+                logger.warning("Telegram unavailable; Web remains active")
+                await asyncio.sleep(30)
     finally:
         if web_runner is not None:
             try:

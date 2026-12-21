@@ -44,9 +44,20 @@ UNMANAGED_RULES = (
 )
 
 
-def developer_rules(managed: bool) -> str:
-    """Executor rules sent on every Codex turn, including resumed threads."""
-    return MANAGED_RULES if managed else UNMANAGED_RULES
+RESUMED_MANAGED_RULES = (
+    "agent-coder rules. This is a resumed thread. The resume protocol does "
+    "not accept dynamic tool declarations. Do not assume agent_coder_check "
+    "or agent_coder_checkpoint is available. Never run pytest or ruff in "
+    "shell, never request sandbox escalation, never run git add or git commit. "
+    "Finish edits and tell the user to run /test and /commit. Never push or merge."
+)
+
+
+def developer_rules(managed: bool, *, dynamic_tools: bool = True) -> str:
+    """Return instructions matching tools actually declared for this turn."""
+    if not managed:
+        return UNMANAGED_RULES
+    return MANAGED_RULES if dynamic_tools else RESUMED_MANAGED_RULES
 
 
 def check_thread(

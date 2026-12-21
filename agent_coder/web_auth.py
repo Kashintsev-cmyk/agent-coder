@@ -39,6 +39,13 @@ def verify_telegram_login(
     return parsed_id
 
 
+def verify_access_key(key: str, expected_hash: str) -> bool:
+    if not expected_hash or not key or len(key) > 256:
+        return False
+    digest = hashlib.sha256(key.encode()).hexdigest()
+    return hmac.compare_digest(digest, expected_hash)
+
+
 def issue_session(secret: str, user_id: int) -> str:
     """Create an opaque signed session token with an expiry."""
     expires = int(time.time()) + 7 * 24 * 60 * 60

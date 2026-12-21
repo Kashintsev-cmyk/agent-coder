@@ -14,11 +14,11 @@ from pathlib import Path
 from aiogram import Bot, F
 from aiogram.types import CallbackQuery, Message
 
-from agent_coder.agent.loop import AgentLoop
 from agent_coder.agent.loop import summarize_result as loop_result_summary
+from agent_coder.agent.runtime import AgentRuntime, AgentTask
 from agent_coder.agent.session import Session
 from agent_coder.config import config
-from agent_coder.llm.client import LLMClient
+from agent_coder.tasks.journal import TaskConflict
 from agent_coder.telegram import codex_runtime, executor_state, keyboards
 from agent_coder.telegram.renderer import html_escape
 from agent_coder.tools import ToolRegistry, build_registry
@@ -309,10 +309,6 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_task(message: Message, bot: Bot) -> None:
-    from .turnkey import maybe_start
-
-    if await maybe_start(bot, message, message.text or ""):
-        return
     chat_id = message.chat.id
     if executor_state.get_executor(chat_id) == "codex":
         await _start_codex_task(bot, message, message.text or "")
@@ -363,6 +359,8 @@ async def _run_codex(
     *,
     expected_workspace: Path | None = None,
 ) -> None:
+    from agent_coder.codex.limits import quota_message
+    from agent_coder.codex.manager import QuotaAdmissionError
     from agent_coder.telegram.codex_monitor import Monitor, answer
     from agent_coder.workspace_lock import WorkspaceBusy
 
@@ -383,9 +381,52 @@ async def _run_codex(
         workspace = session.workspace
         monitor = Monitor(bot, chat_id, workspace.name, sid)
         publisher = asyncio.create_task(monitor.publish())
+
+        async def show_reasoning(summary: str) -> None:
+            from agent_coder.telegram import renderer
+            from agent_coder.telegram.codex_monitor import deliver
+            from agent_coder.telegram.text_chunks import split_text
+
+            for part in split_text(summary, limit=1800):
+                block = renderer.render_reasoning(part)
+                if block:
+                    try:
+                        await deliver(
+                            bot.send_message,
+                            chat_id,
+                            block,
+                            parse_mode="HTML",
+                        )
+                    except Exception:
+                        logger.warning("Codex summary delivery failed")
+                        break
+
+        async def show_assistant(text: str) -> None:
+            await answer(bot, chat_id, text)
+
+        def show_quota(decision):
+            async def notify():
+                with suppress(Exception):
+                    await bot.send_message(
+                        chat_id, quota_message(decision), parse_mode=None
+                    )
+
+            task = asyncio.create_task(notify())
+            codex_runtime.alerts.add(task)
+            task.add_done_callback(codex_runtime.alerts.discard)
+
         text, status = await codex_runtime.execute(
-            chat_id, prompt, request_id, monitor, session_id=sid
+            chat_id,
+            prompt,
+            request_id,
+            monitor,
+            session_id=sid,
+            on_reasoning=show_reasoning,
+            on_assistant_text=show_assistant,
+            on_quota=show_quota,
         )
+    except QuotaAdmissionError as exc:
+        status = str(exc)
     except WorkspaceBusy:
         status = "Рабочая копия занята"
     except asyncio.CancelledError:
@@ -630,11 +671,15 @@ async def _run_task(
     """Точка входа задачи.
 
     ВАЖНО: даже если не удалось отправить статус-сообщение или поднять
-    LLMClient, _running[chat_id] должен быть очищен — иначе чат навсегда
+    AgentRuntime, _running[chat_id] должен быть очищен — иначе чат навсегда
     получит «Другая задача уже выполняется» и придётся рестартовать бота.
     """
-    client: LLMClient | None = None
+    agent: AgentRuntime | None = None
     runner: _TaskRunner | None = None
+    journal_task: AgentTask | None = None
+    result = None
+    status = "error"
+    error = ""
     try:
         from agent_coder.llm.providers import executor_for
 
@@ -643,6 +688,27 @@ async def _run_task(
         ):
             await bot.send_message(chat_id, "Эта задача требует Agent Coder.")
             return
+        try:
+            journal_task = await AgentTask.begin(
+                chat_id,
+                session.id,
+                task_text,
+                origin="telegram",
+                message_count=len(getattr(session, "messages", [])),
+            )
+        except TaskConflict:
+            await bot.send_message(chat_id, "⚠️ Эта сессия уже выполняет задачу.")
+            return
+        if isinstance(session, Session):
+            fresh = Session.load(session.id)
+            if (
+                fresh is None
+                or fresh.chat_id != chat_id
+                or fresh.updated_at != session.updated_at
+            ):
+                status = "cancelled"
+                await bot.send_message(chat_id, "Сессия изменилась. Повтори запрос.")
+                return
         status_msg = await bot.send_message(chat_id, "⏺ Начинаю...")
         runner = _TaskRunner(
             bot,
@@ -651,21 +717,19 @@ async def _run_task(
             workspace=getattr(session, "workspace", ""),
         )
 
-        client = LLMClient()
-        await client.start()
-
         if reasoning_override is not None:
             session.set_reasoning(reasoning_override, user_selected=False)
 
         if executor_state.codex_enabled():
             session.model_manual = True
-        loop = AgentLoop(
-            client=client,
-            registry=registry if registry is not None else build_registry(),
+        agent = AgentRuntime(
             session=session,
+            registry=registry,
             events=runner.events(),
             yolo=session.yolo,
+            journal_task=journal_task,
         )
+        await agent.start()
 
         # Авто-продолжение: если агент упёрся в лимит итераций, но задача
         # не завершена — сами шлём «продолжи» до MAX_AUTO_CONTINUE раз.
@@ -678,11 +742,12 @@ async def _run_task(
         is_continuation = continuation
 
         while True:
-            result = await loop.run(
+            result = await agent.run(
                 current_task,
                 images=current_images,
                 continuation=is_continuation,
             )
+            status = "complete" if getattr(result, "completed", False) else "stopped"
             session.save()
             await runner.flush()
 
@@ -786,6 +851,8 @@ async def _run_task(
             return
 
     except asyncio.CancelledError:
+        status = "cancelled"
+        result = None
         session.end_task()
         with suppress(Exception):
             session.save()
@@ -794,6 +861,9 @@ async def _run_task(
                 await bot.send_message(chat_id, "⏹ Отменено")
         raise
     except Exception as e:
+        status = "error"
+        result = None
+        error = str(e)
         logger.exception("task failed")
         # Задача не должна оставаться «активной» после падения: иначе кнопка
         # «Продолжить» вводит в заблуждение и продолжает мёртвый task_state.
@@ -808,12 +878,18 @@ async def _run_task(
                 await runner.finish()
             except Exception as e:
                 logger.warning("runner.finish() failed: %s", e)
-        if client is not None:
+        if agent is not None:
             try:
-                await client.close()
+                await agent.close()
             except Exception as e:
-                logger.warning("client.close() failed: %s", e)
-        _running.pop(chat_id, None)
+                logger.warning("AgentRuntime.close() failed: %s", e)
+        try:
+            if journal_task is not None:
+                await journal_task.finish(status, result, error=error)
+        except Exception:
+            logger.exception("Agent task journal finalization failed")
+        finally:
+            _running.pop(chat_id, None)
 
 
 @router.callback_query(F.data.startswith("cxapprove:"))

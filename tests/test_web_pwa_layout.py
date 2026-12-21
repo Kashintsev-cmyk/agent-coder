@@ -60,14 +60,16 @@ def test_streaming_and_typing():
     assert "prefers-reduced-motion" in css, "typing-анимация должна уважать reduce"
 
 
-def test_chat_search_and_task_stats():
-    """P1.4: поиск по чату + per-task счётчики токенов/стоимости."""
+def test_chat_search_and_session_stats():
+    """Поиск по чату и статистика сессии без метрик в ленте."""
     js = (WEB / "app.js").read_text(encoding="utf-8")
     assert "applyChatSearch" in js
     assert "moveChatSearch" in js
     assert "chat-search-hit" in js
-    assert "appendTaskStats" in js
-    assert "taskInput" in js and "taskOutput" in js and "taskCost" in js
+    assert "appendTaskStats" not in js
+    assert all(name not in js for name in ("taskInput", "taskOutput", "taskCost"))
+    assert "updateStats" in js
+    assert "session-stats-bar" in js
     html = (WEB / "index.html").read_text(encoding="utf-8")
     assert 'id="chat-search"' in html
     assert 'id="chat-search-input"' in html
@@ -75,7 +77,8 @@ def test_chat_search_and_task_stats():
     css = (WEB / "style.css").read_text(encoding="utf-8")
     assert ".chat-search" in css
     assert "mark.chat-search-hit" in css
-    assert ".task-stats" in css
+    assert ".task-stats" not in css
+    assert ".session-stats" in css
 
 
 def test_sidebar_drawer():
@@ -107,3 +110,16 @@ def test_composer_toolbar_and_stats():
     assert "loadModels" in js
     assert "toggleWebSearch" in js
     assert "if (!text || !String(text).trim()) return;" in js
+
+
+def test_composer_preserves_stats_and_exposes_photo_picker():
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    css = (WEB / "style.css").read_text(encoding="utf-8")
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+
+    assert html.index('id="prompt-form"') < html.index('id="session-stats-bar"')
+    assert 'id="prompt-image" type="file" accept="image/*"' in html
+    assert 'id="prompt-file" type="file" accept=".md,.txt,.markdown' in html
+    assert "height: var(--visible-height, 100dvh)" in css
+    assert "height: 100vh" not in css
+    assert "window.visualViewport" in js

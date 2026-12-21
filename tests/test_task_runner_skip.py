@@ -74,3 +74,24 @@ async def test_append_only_edits_tail():
     # если он был «продолжение ниже» и это первый раз, когда len>1).
     # Но заведомо: не все N частей.
     assert new_edits <= 2, f"ожидалось 1–2 edits, было {new_edits}"
+
+
+@pytest.mark.asyncio
+async def test_reasoning_callback_preserves_assistant_text():
+    bot = _FakeBot()
+    runner = _TaskRunner(bot, chat_id=42, message_id=1)
+    events = runner.events()
+
+    assert events.on_reasoning is not None
+
+    await events.on_reasoning("Проверяю <test>")
+    await events.on_assistant_text("Причина найдена.")
+
+    assert len(runner.buffer) == 2
+    assert "blockquote expandable" in runner.buffer[0]
+    assert "&lt;test&gt;" in runner.buffer[0]
+    assert "Причина найдена." in runner.buffer[1]
+
+    before = list(runner.buffer)
+    await events.on_reasoning("   ")
+    assert runner.buffer == before

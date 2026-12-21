@@ -163,6 +163,48 @@ def test_offline_command(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_service_checks_use_one_filtered_working_snapshot(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    repository(source)
+    (source / "app.py").write_text("edited\n")
+    (source / "new.py").write_text("new\n")
+    (source / ".env").write_text("private")
+    (source / ".gitignore").write_text("ignored.py\n")
+    (source / "ignored.py").touch()
+    venv = source / ".venv"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin" / "python").touch()
+    fake = tmp_path / "bwrap"
+    fake.touch()
+    monkeypatch.setattr(isolated_tests, "SERVICE_WORKSPACE", source)
+    monkeypatch.setattr(isolated_tests, "BWRAP", fake)
+    calls = []
+
+    async def run(workspace, lease, check, timeout, *, snapshot):
+        calls.append((check, snapshot))
+        assert (snapshot / "app.py").read_text() == "edited\n"
+        assert (snapshot / "new.py").read_text() == "new\n"
+        for name in (".env", ".git", ".codex-work", "ignored.py"):
+            assert not (snapshot / name).exists()
+        argv = isolated_tests.command(workspace, check, snapshot=snapshot)
+        mount = argv.index(str(snapshot))
+        assert argv[mount - 1 : mount + 2] == ["--ro-bind", str(snapshot), str(source)]
+        assert "--unshare-net" in argv
+        return True, "ok"
+
+    monkeypatch.setattr(isolated_tests, "_run", run)
+    lease = await acquire(source)
+    try:
+        assert await isolated_tests.run_suite(source, lease, "pytest") == (True, "ok")
+    finally:
+        lease.release()
+
+    snapshot = calls[0][1]
+    assert calls == [("preflight", snapshot), ("pytest", snapshot)]
+    assert not snapshot.exists()
+
+
+@pytest.mark.asyncio
 async def test_preflight_failure_stops_tests(tmp_path, monkeypatch):
     run = AsyncMock(return_value=(False, "blocked"))
     monkeypatch.setattr(isolated_tests, "_run", run)

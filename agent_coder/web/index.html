@@ -11,6 +11,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <title>agent-coder</title>
   <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -20,7 +21,14 @@
       <div class="login-card">
         <img class="welcome-mark" src="/icons/icon.svg" alt="">
         <h1>agent-coder</h1>
-        <p>Войдите через Telegram, чтобы продолжить.</p>
+        <p>Введите ключ доступа владельца.</p>
+        <form id="key-login">
+          <input id="access-key" type="password"
+                 autocomplete="current-password"
+                 placeholder="Ключ доступа" required>
+          <button type="submit">Войти</button>
+        </form>
+        <p>Или войдите через Telegram</p>
         <div id="telegram-login"></div>
         <p id="login-error" class="error"></p>
         <small>Доступ разрешён только владельцу.</small>
@@ -161,13 +169,40 @@
                 <select id="verbosity-select" aria-label="Подробность ответа"></select></label>
               <label class="setting-row"><span>Тариф</span>
                 <select id="tier-select" aria-label="Тариф обслуживания"></select></label>
+              <div id="codex-model-controls" class="hidden">
+                <label class="setting-row">
+                  <span>Модель Codex</span>
+                  <select id="codex-model-select"
+                    aria-label="Модель Codex" disabled></select>
+                </label>
+                <label class="setting-row">
+                  <span>Применить</span>
+                  <select id="codex-model-action">
+                    <option value="set">Для сессии</option>
+                    <option value="once">Effort следующей задачи</option>
+                    <option value="inherit">Наследовать профиль</option>
+                    <option value="auto">Авто (CLI)</option>
+                  </select>
+                </label>
+                <button id="codex-model-save" type="button"
+                  class="primary-btn" disabled>Сохранить</button>
+                <small id="codex-model-status" aria-live="polite"></small>
+              </div>
             </div>
             <textarea id="prompt" maxlength="12000" rows="1"
               placeholder="Опишите задачу…" aria-label="Ваше сообщение"
               required></textarea>
+            <div id="prompt-image-preview" class="prompt-image-preview hidden">
+              <img id="prompt-image-thumbnail" alt="Прикреплённое фото">
+              <button id="prompt-image-remove" class="round-btn" type="button"
+                aria-label="Удалить фото" title="Удалить фото">×</button>
+            </div>
             <div class="composer-toolbar">
               <label class="round-btn" for="prompt-file" title="Прикрепить MD/TXT" aria-label="Прикрепить MD/TXT">＋</label>
               <input id="prompt-file" type="file" accept=".md,.txt,.markdown,text/plain,text/markdown" class="hidden">
+              <button id="prompt-image-open" type="button" class="round-btn"
+                aria-controls="prompt-image" aria-label="Прикрепить фото" title="Прикрепить фото">📷</button>
+              <input id="prompt-image" type="file" accept="image/*" class="hidden">
               <button id="settings-toggle" type="button" class="round-btn" aria-expanded="false"
                 aria-controls="settings-panel" aria-label="Параметры запуска" title="Параметры">⚙</button>
               <div id="setting-pills" class="setting-pills"></div>

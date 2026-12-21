@@ -1,6 +1,7 @@
 """Private, single-message navigation. Button capabilities expire on redraw."""
 
 import asyncio
+import json
 import secrets
 from contextlib import suppress
 from dataclasses import dataclass
@@ -46,6 +47,38 @@ def consume(chat: int, mid: int, data: str) -> str:
     if actions[data] != "home" and trail[-1].context != selection(chat):
         return ""
     return actions.pop(data)
+
+
+def model_action_snapshot(
+    action: str,
+    settings: ModelSettings,
+    revision: int | None,
+) -> str:
+    snapshot = json.dumps(
+        [revision, settings.model, settings.effort],
+        separators=(",", ":"),
+    )
+    return f"{action}|{snapshot}"
+
+
+def parse_model_action(arg: str):
+    command, separator, snapshot = arg.partition("|")
+    if not separator:
+        raise ValueError("Stale model settings: reopen settings")
+
+    revision, model, effort = json.loads(snapshot)
+    scope, operation, value = command.split(":", 2)
+
+    if scope == "session":
+        if type(revision) is not int or revision < 0:
+            raise ValueError("Invalid session revision")
+    elif scope == "profile":
+        if revision is not None:
+            raise ValueError("Invalid profile revision")
+    else:
+        raise ValueError("Unknown model scope")
+
+    return scope, operation, value, revision, ModelSettings(model, effort)
 
 
 def retryable(action: str) -> bool:
@@ -248,16 +281,18 @@ async def screen(chat: int, action: str):
     if name == "model":
         if rt.busy(chat):
             raise ValueError("Task active")
-        scope, operation, value = arg.split(":", 2)
-        if scope not in {"profile", "session"} or (scope == "session" and not sid):
+        scope, operation, value, revision, base = parse_model_action(arg)
+        if scope == "session" and not sid:
             raise ValueError("Session unavailable")
-        base = (
-            await mgr.model_defaults(owner)
-            if scope == "profile"
-            else await mgr.effective_model_settings(owner, session)
-        )
         if operation == "once" and scope == "session":
-            await mgr.set_next_effort(owner, sid, value or None, profile=profile)
+            await mgr.set_next_effort(
+                owner,
+                sid,
+                value or None,
+                profile=profile,
+                expected_revision=revision,
+                expected_settings=base,
+            )
             return await screen(chat, "settings")
         if operation == "inherit" and scope == "session" and not value:
             chosen = None
@@ -280,6 +315,8 @@ async def screen(chat: int, action: str):
             chosen,
             profile=profile,
             session_id=sid if scope == "session" else None,
+            expected_revision=revision,
+            expected_settings=base,
         )
         session = await active_session(chat)
         name = "settings"
@@ -365,6 +402,14 @@ async def screen(chat: int, action: str):
             if scope not in {"profile", "session"} or (scope == "session" and not sid):
                 raise ValueError("Session unavailable")
             selected = defaults if scope == "profile" else settings
+            revision = session.revision if scope == "session" else None
+
+            def add_model(label: str, action: str):
+                add(
+                    label,
+                    model_action_snapshot(action, selected, revision),
+                )
+
             title = (
                 "Следующая задача"
                 if one_time
@@ -405,21 +450,21 @@ async def screen(chat: int, action: str):
                                 if one_time
                                 else selected.effort
                             )
-                            add(
+                            add_model(
                                 ("✅ " if item == marked else "") + label,
                                 f"model:{scope}:{'once' if one_time else 'effort'}:{item}",
                             )
                     if not one_time:
-                        add(
+                        add_model(
                             "Без явного override (CLI / thread)",
                             f"model:{scope}:effort:",
                         )
                 if one_time:
-                    add("Отменить разовый reasoning", "model:session:once:")
+                    add_model("Отменить разовый reasoning", "model:session:once:")
             else:
-                add("CLI / thread (Auto)", f"model:{scope}:auto:")
+                add_model("CLI / thread (Auto)", f"model:{scope}:auto:")
                 if scope == "session":
-                    add("Наследовать профиль", "model:session:inherit:")
+                    add_model("Наследовать профиль", "model:session:inherit:")
                 choices = catalog.choices
                 size = 18
                 pages = max(1, (len(choices) + size - 1) // size)
@@ -430,7 +475,7 @@ async def screen(chat: int, action: str):
                     ) + model_choice.model
                     if model_choice.is_default:
                         label += " (default)"
-                    add(label, f"model:{scope}:choose:{model_choice.model}")
+                    add_model(label, f"model:{scope}:choose:{model_choice.model}")
                 if page:
                     add("◀ Предыдущая", f"models:{scope}:{page - 1}")
                 if page + 1 < pages:

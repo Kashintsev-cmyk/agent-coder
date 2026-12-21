@@ -10,6 +10,7 @@ from agent_coder.telegram import codex_runtime as rt
 from agent_coder.telegram.codex_monitor import deliver, redact
 
 pending: dict[str, tuple[CodexSession, str, int, asyncio.Future[bool]]] = {}
+quota_pending: dict[str, asyncio.Task] = {}
 
 
 async def ask(bot, s: CodexSession, tid: str, op: str) -> bool:
@@ -36,10 +37,17 @@ async def ask(bot, s: CodexSession, tid: str, op: str) -> bool:
         bot.send_message, chat, text, parse_mode=None, reply_markup=markup
     )
     pending[token] = (s, tid, sent.message_id, future)
+    if op.startswith("Quota Guard:"):
+        task = rt._admitting.get((chat, s.id))
+        if task is None or task.done():
+            pending.pop(token, None)
+            return False
+        quota_pending[token] = task
     try:
         return await future
     finally:
         pending.pop(token, None)
+        quota_pending.pop(token, None)
 
 
 def resolve(chat: int, mid: int, data: str) -> bool:
@@ -53,7 +61,14 @@ def resolve(chat: int, mid: int, data: str) -> bool:
         or str(chat) != s.owner.user_id
         or rt.owner(chat) != s.owner
         or rt.manager().profile != s.profile_id
-        or rt._active.get((chat, s.id)) != tid
+        or (
+            rt._active.get((chat, s.id)) != tid
+            and not (
+                token in quota_pending
+                and rt._admitting.get((chat, s.id)) is quota_pending[token]
+                and not quota_pending[token].done()
+            )
+        )
     ):
         return False
     pending.pop(token)

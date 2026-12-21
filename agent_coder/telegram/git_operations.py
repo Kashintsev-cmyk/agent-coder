@@ -16,7 +16,7 @@ from agent_coder.codex.git_operations import operation, stage_digest
 from agent_coder.codex.integration import integrate, sibling
 from agent_coder.codex.profiles import homes
 from agent_coder.config import config
-from agent_coder.isolated_tests import check_allowed, command, run_suite
+from agent_coder.isolated_tests import check_allowed, run_suite, validate_workspace
 from agent_coder.scaffold import bootstrap_project
 from agent_coder.telegram import codex_menu, control_menu
 from agent_coder.telegram import codex_runtime as rt
@@ -113,7 +113,7 @@ async def run_operation(session, lease, kind, args, *, expected=None):
             raise ValueError("Формат: /test preflight|pytest|ruff")
         check = args[0]
         lease.checked_cwd(session.workspace)
-        await asyncio.to_thread(command, session.workspace, check)
+        await asyncio.to_thread(validate_workspace, session.workspace)
         fingerprint = await asyncio.to_thread(
             stage_digest,
             session.workspace,
@@ -124,7 +124,7 @@ async def run_operation(session, lease, kind, args, *, expected=None):
                 f"Изолированная проверка: {check}\n"
                 "Текущие файлы выбранного проекта, только чтение; "
                 "без внешней сети, HOME хоста и Git metadata. "
-                "Сначала preflight. Только для доверенной копии без секретов."
+                "Сначала preflight. Только для доверенного проекта."
             )
         if expected != fingerprint:
             raise ValueError("Конфигурация тестов изменилась. Повтори /test")
