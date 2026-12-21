@@ -70,6 +70,14 @@ async def test_health_and_pwa_assets(client: TestClient) -> None:
     assert "Content-Security-Policy" in index.headers
     icon = await client.get("/icons/icon.svg")
     assert icon.status == 200
+    for path in (
+        "/icons/apple-touch-icon-180.png",
+        "/icons/icon-maskable-512.png",
+        "/vendor/prism.min.js",
+        "/vendor/prism-vsc-dark-plus.min.css",
+    ):
+        response = await client.get(path)
+        assert response.status == 200
 
 
 @pytest.mark.asyncio

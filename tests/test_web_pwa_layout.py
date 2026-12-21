@@ -112,14 +112,50 @@ def test_composer_toolbar_and_stats():
     assert "if (!text || !String(text).trim()) return;" in js
 
 
-def test_composer_preserves_stats_and_exposes_photo_picker():
+def test_composer_preserves_stats_and_exposes_one_attachment_picker():
     html = (WEB / "index.html").read_text(encoding="utf-8")
     css = (WEB / "style.css").read_text(encoding="utf-8")
     js = (WEB / "app.js").read_text(encoding="utf-8")
 
     assert html.index('id="prompt-form"') < html.index('id="session-stats-bar"')
-    assert 'id="prompt-image" type="file" accept="image/*"' in html
-    assert 'id="prompt-file" type="file" accept=".md,.txt,.markdown' in html
+    composer = html.split('id="prompt-form"', 1)[1].split("</form>", 1)[0]
+    assert composer.count('type="file"') == 1
+    assert 'aria-controls="prompt-attachment"' in composer
+    assert 'accept="image/*,.md,.txt,.markdown' in composer
     assert "height: var(--visible-height, 100dvh)" in css
     assert "height: 100vh" not in css
     assert "window.visualViewport" in js
+
+
+def test_composer_groups_attachments_and_keeps_settings_in_one_panel():
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    panel, toolbar = html.split('<div class="composer-toolbar">', 1)
+    settings = panel.split('id="settings-panel"', 1)[1]
+    assert 'id="model-select"' in settings
+    assert 'id="codex-access"' in settings
+    previews = settings.split('class="prompt-attachments"', 1)[1].split(
+        'id="prompt"', 1
+    )[0]
+    assert 'id="prompt-file-preview"' in previews
+    assert 'id="prompt-image-preview"' in previews
+    assert 'id="composer-summary"' in toolbar
+
+
+def test_pwa_shell_assets_are_public_and_present():
+    import json
+
+    from agent_coder.web import PUBLIC_ASSETS
+
+    manifest = json.loads((WEB / "manifest.webmanifest").read_text(encoding="utf-8"))
+    icon_paths = {icon["src"] for icon in manifest["icons"]}
+    assert any(icon["purpose"] == "maskable" for icon in manifest["icons"])
+    shell = (WEB / "sw.js").read_text(encoding="utf-8")
+    assets = icon_paths | {
+        "/icons/apple-touch-icon-180.png",
+        "/vendor/prism.min.js",
+        "/vendor/prism-vsc-dark-plus.min.css",
+    }
+    for asset in assets:
+        assert asset in PUBLIC_ASSETS
+        assert (WEB / asset.lstrip("/")).is_file()
+        assert asset in shell

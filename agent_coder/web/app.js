@@ -10,6 +10,9 @@ let currentSessionId = null;
 const jpegPrefix = "data:image/jpeg;base64,";
 const maxPhotoUrlLength = jpegPrefix.length + 4 * Math.ceil(1024 * 1024 / 3);
 let promptImage = null;
+let promptFile = null;
+let fileSelection = 0;
+let readingFile = false;
 let imageSelection = 0;
 let readingImage = false;
 let totalCost = 0;
@@ -64,6 +67,8 @@ function hideTyping() {
 }
 
 function breakAssistantStream() {
+  const body = currentAssistantBubble?.querySelector(".message-body");
+  if (body) highlightCode(body);
   currentAssistantBubble = null;
 }
 
@@ -74,7 +79,7 @@ function appendAssistantChunk(text) {
     (typingEl?.previousElementSibling ?? stream().lastElementChild) === currentAssistantBubble
   ) {
     const body = currentAssistantBubble.querySelector(".message-body");
-    if (body) setMessageBody(body, "assistant", (rawText.get(body) ?? body.textContent) + text);
+    if (body) setMessageBody(body, "assistant", (rawText.get(body) ?? body.textContent) + text, false);
   } else {
     currentAssistantBubble = makeAssistantBubble(text);
     appendToStream(currentAssistantBubble);
@@ -87,7 +92,7 @@ function makeAssistantBubble(text) {
   const box = document.createElement("article");
   box.className = "message assistant";
   const label = document.createElement("span"); label.className = "role"; label.textContent = "agent-coder";
-  const body = document.createElement("div"); body.className = "message-body"; setMessageBody(body, "assistant", text);
+  const body = document.createElement("div"); body.className = "message-body"; setMessageBody(body, "assistant", text, false);
   const actions = document.createElement("div"); actions.className = "message-actions";
   const copy = document.createElement("button");
   copy.className = "message-copy"; copy.type = "button"; copy.textContent = "⧉";
@@ -243,6 +248,24 @@ async function copyWithFeedback(button, text, idle, done = "✓", fail = "✗") 
   setTimeout(() => { button.textContent = idle; }, 1500);
 }
 
+const prismAliases = new Map([
+  ["py", "python"], ["sh", "bash"], ["shell", "bash"], ["js", "javascript"],
+  ["yml", "yaml"], ["webmanifest", "json"], ["html", "markup"],
+  ["xml", "markup"], ["svg", "markup"], ["patch", "diff"],
+]);
+
+function highlightCode(container) {
+  const prism = window.Prism;
+  if (!prism) return;
+  for (const code of container.querySelectorAll("code[data-language]")) {
+    const language = code.dataset.language;
+    if (!Object.hasOwn(prism.languages, language) ||
+        typeof prism.languages[language] !== "object" || code.textContent.length > 20000) continue;
+    code.classList.add(`language-${language}`);
+    prism.highlightElement(code);
+  }
+}
+
 function renderAssistantText(container, text) {
   const codeFence = /```([^\n`]*)\r?\n([\s\S]*?)```/g;
   let lastIndex = 0;
@@ -258,15 +281,23 @@ function renderAssistantText(container, text) {
     copy.addEventListener("click", () => copyWithFeedback(copy, codeText, "Копировать", "Скопировано", "Ошибка"));
     const pre = document.createElement("pre");
     const code = document.createElement("code"); code.textContent = codeText;
+    const languageId = match[1].trim().toLowerCase().split(/\s+/, 1)[0];
+    if (/^[a-z][a-z0-9-]*$/.test(languageId)) {
+      code.dataset.language = prismAliases.get(languageId) || languageId;
+    }
     pre.append(code); toolbar.append(language, copy); panel.append(toolbar, pre); container.append(panel);
     lastIndex = codeFence.lastIndex;
   }
   if (lastIndex < text.length) renderMarkdownText(container, text.slice(lastIndex));
 }
 
-function setMessageBody(body, role, text) {
+function setMessageBody(body, role, text, highlight = true) {
   rawText.set(body, text);
-  if (role === "assistant") { body.replaceChildren(); renderAssistantText(body, text); }
+  if (role === "assistant") {
+    body.replaceChildren();
+    renderAssistantText(body, text);
+    if (highlight) highlightCode(body);
+  }
   else body.textContent = text;
 }
 
@@ -646,6 +677,7 @@ function renderSessions(sessions) {
       ["download", "Скачать Markdown"],
       ["delete", "Удалить"],
     ]) {
+      if (session.executor === "codex" && action !== "download") continue;
       const item = document.createElement("button");
       item.className = `session-menu-action${action === "delete" ? " danger" : ""}`;
       item.type = "button";
@@ -655,8 +687,7 @@ function renderSessions(sessions) {
       menu.append(item);
     }
 
-    if (session.executor === "codex") row.append(button);
-    else row.append(button, more, menu);
+    row.append(button, more, menu);
     list.append(row);
   }
 }
@@ -702,6 +733,7 @@ async function handleSessionAction(action, sessionId, row) {
     const deletedCurrent = sessionId === currentSessionId;
     if (deletedCurrent) {
       setPromptImage(null);
+      setPromptFile(null);
       currentSessionId = null;
     }
     const sessions = await api("/sessions");
@@ -714,19 +746,32 @@ async function handleSessionAction(action, sessionId, row) {
   }
 
   if (action === "download") {
-    const response = await fetch(
-      `/api/sessions/${encodeURIComponent(sessionId)}/export`,
-      { credentials: "same-origin" },
-    );
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new Error(body.error || `Не удалось скачать сессию (HTTP ${response.status})`);
+    const path = `/sessions/${encodeURIComponent(sessionId)}`;
+    let blob;
+    if (sessionId.startsWith("cx:")) {
+      const { session, messages, history_error: historyError } = await api(path);
+      if (historyError || !Array.isArray(messages)) {
+        throw new Error("История Codex недоступна.");
+      }
+      const lines = [`# ${session?.title || title}`, ""];
+      for (const { role, content } of messages) {
+        if (!["user", "assistant"].includes(role) || typeof content !== "string" ||
+            !content.trim()) continue;
+        lines.push(`## ${role === "user" ? "Вы" : "Codex"}`, "", content, "");
+      }
+      blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    } else {
+      const response = await fetch(`/api${path}/export`, { credentials: "same-origin" });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `Не удалось скачать сессию (HTTP ${response.status})`);
+      }
+      blob = await response.blob();
     }
-    const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `agent-coder-${sessionId}.md`;
+    link.download = `agent-coder-${sessionId.replace(/^cx:/, "codex-")}.md`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -1145,7 +1190,10 @@ async function loadSession(id) {
     if (version === loadVersion) loadingSession = false;
   }
   if (version !== loadVersion) return;
-  if (currentSessionId !== id) setPromptImage(null);
+  if (currentSessionId !== id) {
+    setPromptImage(null);
+    setPromptFile(null);
+  }
   currentSessionId = id;
   stream().replaceChildren();
   totalCost = 0; totalTokens = 0;
@@ -1182,7 +1230,7 @@ async function loadSession(id) {
     "tier-select", "session-stats-bar", "session-actions"]) {
     $(name).classList.toggle("hidden", currentExecutor === "codex");
   }
-  for (const name of ["web-search-toggle", "verbosity-select", "tier-select"]) {
+  for (const name of ["model-select", "web-search-toggle", "verbosity-select", "tier-select"]) {
     $(name).closest(".setting-row")?.classList.toggle("hidden", Boolean(codexSession));
   }
   for (const name of ["model-select", "reasoning-select", "settings-toggle"]) {
@@ -1237,6 +1285,7 @@ async function loadSession(id) {
     codexHistoryRevision = null;
     $("send").disabled = true;
     $("codex-cancel").classList.toggle("hidden", data.active_task.origin === "telegram");
+    $("status").className = "status running";
     $("status").textContent = "В работе…";
     showTyping();
     clearInterval(pollTimer);
@@ -1247,12 +1296,21 @@ async function loadSession(id) {
 
 async function startTask(event) {
   event.preventDefault();
-  const prompt = $("prompt").value.trim();
-  if (!prompt || !currentSessionId || activeTask || loadingSession || readingImage ||
-      codexSettingsBusy || $("send").disabled) return;
+  if (!currentSessionId || activeTask || loadingSession || readingImage ||
+      readingFile || codexSettingsBusy || $("send").disabled) return;
+  const sid = currentSessionId;
+  const input = $("prompt");
+  const draft = input.value;
+  const file = promptFile;
+  const prompt = [draft.trim(), file && `Файл: ${file.name}\n${file.content}`]
+    .filter(Boolean).join("\n\n");
+  if (!prompt) return;
+  if (prompt.length > input.maxLength) {
+    addEvent("Запрос", `Общий лимит запроса — ${input.maxLength} символов.`);
+    return;
+  }
   const image = promptImage;
   const promptNode = addMessage("user", image ? `${prompt}\n\n[Изображение]` : prompt);
-  $("prompt").value = "";
   $("send").disabled = true;
   resetTaskUi();
   taskStartedAt = Date.now();
@@ -1267,7 +1325,7 @@ async function startTask(event) {
     if (select && !select.disabled) settings[key] = select.value;
   }
   try {
-    const result = await api(`/sessions/${encodeURIComponent(currentSessionId)}/tasks`, {
+    const result = await api(`/sessions/${encodeURIComponent(sid)}/tasks`, {
       method: "POST",
       body: JSON.stringify({
         prompt,
@@ -1275,6 +1333,12 @@ async function startTask(event) {
         ...(currentExecutor === "codex" ? {} : { model, web_search: webSearch, ...settings }),
       }),
     });
+    if (!result.task_id) throw new Error("Сервер не вернул идентификатор задачи.");
+    if (draft === input.value) {
+      input.value = "";
+      resizePrompt();
+    }
+    if (file && file === promptFile) setPromptFile(null);
     if (image && image === promptImage) setPromptImage(null);
     activeTask = { id: result.task_id, after: 0 };
     if (currentExecutor === "codex") {
@@ -1289,16 +1353,21 @@ async function startTask(event) {
     pollTimer = setInterval(pollEvents, 1200);
     await pollEvents();
   } catch (error) {
-    if (image && !activeTask) {
-      promptNode?.remove();
-      if (!$("prompt").value) {
-        $("prompt").value = prompt;
-        $("prompt").dispatchEvent(new Event("input"));
-      }
-    }
+    promptNode?.remove();
     hideTyping();
+    $("send").disabled = false;
+    if (!error.status || error.status >= 500 || error.status === 409) {
+      try {
+        await loadSession(sid);
+        if (activeTask) return;
+      } catch {
+        // Черновик остаётся в поле до восстановления связи.
+      }
+      addEvent("Связь", "Проверьте историю задачи перед повторной отправкой.");
+    }
     addEvent("Ошибка", error.message);
-    $("status").textContent = "Ошибка"; $("status").className = "status error"; $("send").disabled = false;
+    $("status").textContent = "Ошибка";
+    $("status").className = "status error";
   }
 }
 
@@ -1418,6 +1487,7 @@ async function pollEvents() {
       else if (item.type === "error") addEvent("Ошибка", item.text);
     }
     if (currentExecutor === "codex" && typeof result.output === "string") showCodexSnapshot(activeTask, result.output);
+    $("status").className = ["queued", "running"].includes(result.status) ? "status running" : "status";
     $("status").textContent = result.status === "running" ? "В работе…"
       : result.status === "waiting_approval" ? "Ожидает подтверждения"
       : ["complete", "completed"].includes(result.status) ? "Завершено"
@@ -1427,6 +1497,7 @@ async function pollEvents() {
     updateTyping();
     if (!["queued", "running", "waiting_approval"].includes(result.status) &&
         (!Number.isInteger(result.sequence) || task.after >= result.sequence)) {
+      breakAssistantStream();
       hideTyping();
       showTaskDetails(activeTask);
       clearInterval(pollTimer); activeTask = null; $("send").disabled = false;
@@ -1466,7 +1537,8 @@ async function pollEvents() {
       await syncCodexMetadata();
     } else if (!task.connectionLost) {
       task.connectionLost = true;
-      $("status").textContent = "Ожидание соединения…";
+      $("status").className = "status reconnecting";
+      $("status").textContent = "Нет связи";
       addEvent("Связь",
         "Не удалось получить события. Повторяю подключение.");
     }
@@ -1612,13 +1684,8 @@ function setPromptImage(url) {
   $("prompt-image-preview").classList.toggle("hidden", !url);
 }
 
-$("prompt-image-open").addEventListener("click", () => $("prompt-image").click());
 $("prompt-image-remove").addEventListener("click", () => setPromptImage(null));
-$("prompt-image").addEventListener("change", async (event) => {
-  const input = event.target;
-  const file = input.files[0];
-  input.value = "";
-  if (!file) return;
+async function attachPromptImage(file) {
   const selection = ++imageSelection;
   readingImage = true;
   const source = URL.createObjectURL(file);
@@ -1646,25 +1713,44 @@ $("prompt-image").addEventListener("change", async (event) => {
     URL.revokeObjectURL(source);
     if (selection === imageSelection) readingImage = false;
   }
-});
+}
 
-$("prompt-file").addEventListener("change", async () => {
-  const input = $("prompt-file");
-  const file = input.files[0];
-  const sid = currentSessionId;
+function setPromptFile(file) {
+  fileSelection++;
+  readingFile = false;
+  promptFile = file;
+  $("prompt-file-name").textContent = file?.name || "";
+  $("prompt-file-preview").classList.toggle("hidden", !file);
+}
+
+$("prompt-file-remove").addEventListener("click", () => setPromptFile(null));
+async function attachPromptText(file) {
+  const selection = ++fileSelection;
+  readingFile = true;
   try {
-    if (!file) return;
     if (!/\.(md|txt|markdown)$/i.test(file.name) || file.size > 48 * 1024) {
       throw new Error("Только MD/TXT до 48 КиБ.");
     }
     const content = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer());
-    if (sid !== currentSessionId) throw new Error("Сессия изменилась.");
-    const combined = [$("prompt").value.trim(), `Файл: ${file.name}\n${content}`].filter(Boolean).join("\n\n");
-    if (combined.length > 12000) throw new Error("Общий лимит запроса — 12000 символов.");
-    $("prompt").value = combined;
-    $("prompt").focus();
-  } catch (error) { addEvent("Файл", error.message); }
-  finally { input.value = ""; }
+    if (selection === fileSelection) setPromptFile({name: file.name, content});
+  } catch (error) {
+    if (selection === fileSelection) addEvent("Файл", error.message);
+  } finally {
+    if (selection === fileSelection) readingFile = false;
+  }
+}
+
+$("prompt-attachment-open").addEventListener("click", () => $("prompt-attachment").click());
+$("prompt-attachment").addEventListener("change", async (event) => {
+  const input = event.target;
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  if (file.type.startsWith("image/")) {
+    await attachPromptImage(file);
+  } else {
+    await attachPromptText(file);
+  }
 });
 
 $("codex-access").addEventListener("click", async () => {
@@ -1767,11 +1853,13 @@ function renderSettingPills() {
   const box = $("setting-pills");
   if (!box) return;
   box.replaceChildren();
-  if (currentExecutor === "codex") {
-    box.append(makePill(currentWrite ? "Codex · запись" : "Codex · чтение",
-      "Переключить режим доступа", () => $("codex-access").click()));
-    return;
-  }
+  const model = optionLabel($("model-select"));
+  const summary = currentExecutor === "codex"
+    ? `${currentWrite ? "Запись" : "Чтение"} · ${model}`
+    : model;
+  $("composer-summary").textContent = summary;
+  $("composer-summary").title = summary;
+  if (currentExecutor === "codex") return;
   if ($("web-search-toggle").getAttribute("aria-pressed") === "true") {
     box.append(makePill("Поиск ×", "Выключить поиск", () => updateWebSearchButton(false)));
   }
@@ -1821,28 +1909,42 @@ $("session-stats-bar").addEventListener("click", () => {
 
 const viewport = window.visualViewport;
 if (viewport) {
+  const style = document.documentElement.style;
+  const updateChatOffset = () => {
+    if (viewport.scale !== 1) return;
+    style.setProperty("--visible-top", `${viewport.offsetTop}px`);
+  };
   const updateChatHeight = () => {
     if (viewport.scale !== 1) return;
     const chat = stream();
     const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 24;
-    const style = document.documentElement.style;
+    updateChatOffset();
     style.setProperty("--visible-height", `${viewport.height}px`);
     style.setProperty("--prompt-max-height", `${viewport.height * 0.28}px`);
+    resizePrompt();
     if (atBottom) chat.scrollTop = chat.scrollHeight;
     updateScrollToBottom();
   };
   viewport.addEventListener("resize", updateChatHeight);
+  viewport.addEventListener("scroll", updateChatOffset);
   updateChatHeight();
 }
 
-$("prompt").addEventListener("input", () => {
+function resizePrompt() {
   const area = $("prompt");
-  area.style.height = "auto";
-  area.style.height = `${Math.min(area.scrollHeight, 240)}px`;
-});
-$("prompt-form").addEventListener("submit", () => { $("prompt").style.height = ""; });
+  const style = getComputedStyle(area);
+  const min = parseFloat(style.minHeight) || 54;
+  const max = parseFloat(style.maxHeight) || 240;
+  area.style.height = "0px";
+  const height = area.scrollHeight;
+  area.style.height = `${Math.max(min, Math.min(height, max))}px`;
+  area.style.overflowY = height > max ? "auto" : "hidden";
+}
+
+$("prompt").addEventListener("input", resizePrompt);
 $("prompt").addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing ||
+      window.matchMedia("(pointer: coarse)").matches) return;
   event.preventDefault();
   $("prompt-form").requestSubmit();
 });

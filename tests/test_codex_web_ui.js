@@ -746,6 +746,8 @@ test("Network failure preserves active task", async () => {
   assert.equal(ctx.activeTask, task);
   assert.equal(ctx.$("send").disabled, true);
   assert.equal(task.connectionLost, true);
+  assert.equal(ctx.$("status").className, "status reconnecting");
+  assert.equal(ctx.$("status").textContent, "Нет связи");
   assert.equal(notices.length, 1);
   assert.equal(ctx.polling, false);
 });
@@ -772,6 +774,7 @@ test("Successful polling restores connection state", async () => {
   await poll();
 
   assert.equal(ctx.activeTask.connectionLost, false);
+  assert.equal(ctx.$("status").className, "status running");
   assert.equal(notices.length, 1);
   assert.match(notices[0].text, /восстановлено/);
 });

@@ -498,6 +498,7 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
 }
 .status.running { border-color: var(--accent-border); background: var(--accent-bg); color: var(--accent); }
 .status.running::before { background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
+.status.reconnecting { border-color: var(--border-strong); background: var(--surface-1); color: var(--text-soft); }
 .status.error { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger); }
 .status.error::before { background: var(--danger); }
 
@@ -793,10 +794,21 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   line-height: 1.55;
 }
 .composer textarea::placeholder { color: #777; }
-.prompt-image-preview { display: flex; align-items: center; gap: 8px; }
-.prompt-image-preview img { width: 44px; height: 44px; object-fit: cover; border-radius: var(--radius-m); }
+.prompt-attachments { display: flex; gap: 8px; min-width: 0; }
+.prompt-attachments:not(:has(.prompt-attachment-preview:not(.hidden))) { display: none; }
+.prompt-attachment-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 4px 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-1);
+}
+.prompt-attachment-preview img { width: 36px; height: 36px; object-fit: cover; border-radius: var(--radius-m); }
+#prompt-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.composer-spacer { flex: 1 1 0; min-width: 0; }
 
 .round-btn {
   display: inline-flex;
@@ -833,19 +845,17 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
 }
 .setting-pill:hover { filter: brightness(1.15); }
 
-.model-select {
-  flex: 0 1 auto;
-  max-width: 220px;
-  height: var(--control-size);
-  padding: 0 24px 0 8px;
-  border: 0;
-  background-color: transparent;
-  background-position: right 6px center;
+.composer-summary {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  padding-inline: 4px;
   color: var(--text-dim);
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
+  text-align: right;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.model-select:hover { background-color: var(--surface-4); }
 
 .send-btn {
   display: inline-flex;
@@ -922,13 +932,18 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
 @media (max-width: 760px) {
   :root { --sidebar-w: min(320px, 84vw); }
 
-  .sidebar {
+  .app {
     position: fixed;
+    inset: var(--visible-top, 0px) 0 auto;
+  }
+
+  .sidebar {
+    position: absolute;
     z-index: 1;
     inset: 0 auto 0 0;
     width: 100%;
     max-width: var(--sidebar-w);
-    height: 100dvh;
+    height: 100%;
     transform: translateX(-100%);
     transition: transform .26s cubic-bezier(.2, .8, .2, 1);
   }
@@ -942,15 +957,15 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
     border-radius: var(--radius-mobile-sheet);
     box-shadow: -12px 0 36px rgb(0 0 0 / 55%);
   }
-  .sidebar-overlay { z-index: 3; left: var(--sidebar-w); background: transparent; }
+  .sidebar-overlay { position: absolute; z-index: 3; left: var(--sidebar-w); background: transparent; }
 
   .chat-heading { padding: max(6px, env(safe-area-inset-top)) 10px 4px; }
   .topbar { gap: 8px; }
   .conversation-title h1 { font-size: var(--fs-xl); }
   #current-session-scope { display: none; }
-  .status { padding: 4px 8px; font-size: var(--fs-xs); }
   .status { font-size: 0; gap: 0; padding: 7px; }
   .status::before { width: 8px; height: 8px; }
+  .status.reconnecting { font-size: var(--fs-xs); gap: 5px; padding: 4px 8px; }
 
   .stream { gap: 14px; padding: 8px 12px 20px; }
   .message { max-width: 96%; }
@@ -960,8 +975,7 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   .composer-wrapper { padding-inline: 10px; }
   .composer { padding: 10px; }
   .composer textarea { min-height: 44px; }
-  .model-select { max-width: 96px; }
-  .setting-pill { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+  .setting-pills { display: none; }
   .popover { right: -6px; }
   .settings-panel { width: 100%; }
 

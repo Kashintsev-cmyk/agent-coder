@@ -175,17 +175,25 @@ def _json_response(data: Any, status: int = 200) -> web.Response:
     )
 
 
+PUBLIC_ASSETS = {
+    "/app.js",
+    "/style.css",
+    "/manifest.webmanifest",
+    "/sw.js",
+    "/icons/icon.svg",
+    "/icons/icon-192.png",
+    "/icons/icon-512.png",
+    "/icons/icon-maskable-512.png",
+    "/icons/apple-touch-icon-180.png",
+    "/vendor/prism.min.js",
+    "/vendor/prism-vsc-dark-plus.min.css",
+}
+
+
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
-    if request.path in {
+    if request.path in PUBLIC_ASSETS or request.path in {
         "/",
-        "/app.js",
-        "/style.css",
-        "/manifest.webmanifest",
-        "/sw.js",
-        "/icons/icon.svg",
-        "/icons/icon-192.png",
-        "/icons/icon-512.png",
         "/api/auth/telegram",
         "/api/auth/key",
         "/api/health",
@@ -243,20 +251,9 @@ async def index(_: web.Request) -> web.FileResponse:
 
 
 async def asset(request: web.Request) -> web.FileResponse:
-    name = request.match_info["name"]
-    if request.path.startswith("/icons/"):
-        name = f"icons/{name}"
-    if name not in {
-        "app.js",
-        "style.css",
-        "manifest.webmanifest",
-        "sw.js",
-        "icons/icon.svg",
-        "icons/icon-192.png",
-        "icons/icon-512.png",
-    }:
+    if request.path not in PUBLIC_ASSETS:
         raise web.HTTPNotFound()
-    return web.FileResponse(WEB_DIR / name)
+    return web.FileResponse(WEB_DIR / request.path.lstrip("/"))
 
 
 async def health(_: web.Request) -> web.Response:
@@ -980,6 +977,7 @@ def create_app() -> web.Application:
     app.on_shutdown.append(_shutdown_tasks)
     app.router.add_get("/", index)
     app.router.add_get("/icons/{name}", asset)
+    app.router.add_get("/vendor/{name}", asset)
     app.router.add_get("/{name:app.js|style.css|manifest.webmanifest|sw.js}", asset)
     app.router.add_get("/api/health", health)
     app.router.add_get("/api/public-config", web_config)

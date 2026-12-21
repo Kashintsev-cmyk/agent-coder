@@ -52,7 +52,10 @@ asyncio_mode = "auto"
 include = ["agent_coder*"]
 
 [tool.setuptools.package-data]
-"agent_coder.web" = ["*.html", "*.js", "*.css", "*.webmanifest", "icons/*.svg"]
+"agent_coder.web" = [
+    "*.html", "*.js", "*.css", "*.webmanifest", "icons/*.svg", "icons/*.png",
+    "vendor/*.js", "vendor/*.css", "vendor/*.txt",
+]
 "agent_coder.web.icons" = ["*.svg"]
 "agent_coder.templates" = [
     "*.md",
