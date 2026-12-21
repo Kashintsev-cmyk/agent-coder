@@ -2,11 +2,15 @@
 
 import asyncio
 import os
+import shutil
 import stat
-from contextlib import suppress
+import subprocess
+from contextlib import ExitStack, suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from agent_coder.log_safety import mask_secrets
+from agent_coder.workspace_env import project_temp_env, sensitive_data_path
 from agent_coder.workspace_lock import WorkspaceLease, git_layout, spawn
 
 # Executed inside the same namespace as the test suite, not in the host bot.
@@ -35,6 +39,7 @@ print("Preflight OK: socketpair, asyncio, loopback, SQLite, pytest")
 """
 MAX_OUTPUT = 24_000
 BWRAP = Path("/usr/bin/bwrap")
+SERVICE_WORKSPACE = Path("/home/botuser/bots/agent-coder")
 
 
 def check_allowed(workspace: Path, write: bool) -> bool:
@@ -74,7 +79,17 @@ def _services_map() -> dict[str, list[str]] | None:
         data = ast.literal_eval(match.group(1)) if match else None
     except (OSError, ValueError, SyntaxError):
         return None
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if any(
+        not isinstance(name, str)
+        or not name
+        or not isinstance(services, list)
+        or any(not isinstance(service, str) or not service for service in services)
+        for name, services in data.items()
+    ):
+        return None
+    return data
 
 
 def _development_project(workspace: Path) -> bool:
@@ -86,14 +101,20 @@ def _development_project(workspace: Path) -> bool:
     if os.getenv(DEV_AUTONOMY_ENV, "1") == "0" or "--" in workspace.name:
         return False
     roots = {Path.home() / "bots", Path.home() / "projects"}
+    if workspace.parent not in roots:
+        return False
+
+    services = _services_map()
+    if services is None or workspace.name in services:
+        return False
+
     git = workspace / ".git"
-    # Рабочая папка проекта: правка, проверки и коммиты.
-    return workspace.parent in roots and not git.is_symlink() and git.is_dir()
+    # Только основная рабочая копия проекта без зарегистрированной службы.
+    return not git.is_symlink() and git.is_dir()
 
 
 def check_project_files(workspace: Path) -> None:
     """Refuse obvious sensitive data before mounting the selected clone."""
-    from agent_coder.workspace_env import sensitive_data_path
 
     def fail(error: OSError) -> None:
         raise error
@@ -120,14 +141,78 @@ def check_project_files(workspace: Path) -> None:
                 )
 
 
-def command(workspace: Path, check: str) -> list[str]:
-    """Only the project and system runtime are visible; project is read-only."""
+def _copy_check_sources(workspace: Path, snapshot: Path) -> None:
+    try:
+        paths = subprocess.run(
+            [
+                "/usr/bin/git",
+                "-c",
+                "core.fsmonitor=false",
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+            cwd=workspace,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_OPTIONAL_LOCKS": "0",
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=10,
+        ).stdout
+    except subprocess.SubprocessError as exc:
+        raise ValueError("Не удалось получить список файлов для снимка") from exc
+    names = set(paths.split(b"\0")) - {b""}
+    if len(names) > 50_000:
+        raise ValueError("Слишком много файлов для снимка")
+    for raw in sorted(names):
+        name = os.fsdecode(raw)
+        relative = Path(name)
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or relative.parts[0] in {".venv", ".cache", ".backups"}
+            or sensitive_data_path(name)
+        ):
+            continue
+        with ExitStack() as stack:
+            directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+            directory_fd = os.open(workspace, directory_flags)
+            stack.callback(os.close, directory_fd)
+            try:
+                for part in relative.parts[:-1]:
+                    directory_fd = os.open(part, directory_flags, dir_fd=directory_fd)
+                    stack.callback(os.close, directory_fd)
+                fd = os.open(
+                    relative.name,
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=directory_fd,
+                )
+            except FileNotFoundError:
+                continue  # Tracked file removed in the working tree.
+            source = stack.enter_context(os.fdopen(fd, "rb"))
+            info = os.fstat(source.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Снимок тестов принимает только обычные файлы")
+            target = snapshot / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            target.chmod(0o700 if info.st_mode & stat.S_IXUSR else 0o600)
+    (snapshot / ".venv").mkdir()
+
+
+def validate_workspace(workspace: Path) -> None:
     if workspace.resolve(strict=True) != workspace or not workspace.is_dir():
         raise ValueError("Noncanonical workspace")
     if git_layout(workspace) != (workspace / ".git", workspace / ".git"):
         raise ValueError("Для изолированных тестов нужен отдельный clone")
-    if workspace == Path("/home/botuser/bots/agent-coder"):
-        raise ValueError("Используй отдельную копию для тестирования")
     if not BWRAP.is_file() or BWRAP.stat().st_mode & stat.S_ISUID:
         raise ValueError("Нужен обычный /usr/bin/bwrap без setuid")
     venv = workspace / ".venv"
@@ -142,7 +227,17 @@ def command(workspace: Path, check: str) -> list[str]:
         )
     ):
         raise ValueError("Нужно локальное .venv с системным Python; сначала /bootstrap")
-    check_project_files(workspace)
+    if workspace != SERVICE_WORKSPACE:
+        check_project_files(workspace)
+
+
+def command(workspace: Path, check: str, *, snapshot: Path | None = None) -> list[str]:
+    """Only the project and system runtime are visible; project is read-only."""
+    validate_workspace(workspace)
+    venv = workspace / ".venv"
+    python = venv / "bin" / "python"
+    if workspace == SERVICE_WORKSPACE and snapshot is None:
+        raise ValueError("Для служебного репозитория нужен временный снимок")
     if check == "preflight":
         args = ["-I", "-B", "-c", PREFLIGHT]
     elif check == "pytest":
@@ -206,17 +301,19 @@ def command(workspace: Path, check: str) -> list[str]:
         "--dir",
         home,
         "--ro-bind",
+        str(snapshot or workspace),
         str(workspace),
-        str(workspace),
-        "--tmpfs",
-        str(workspace / ".git"),
     ]
-    for name in (".cache", ".codex-work"):
-        item = workspace / name
-        if os.path.lexists(item):
-            if item.is_symlink() or not item.is_dir():
-                raise ValueError("Небезопасный рабочий каталог")
-            result.extend(["--tmpfs", str(item)])
+    if snapshot is not None:
+        result.extend(["--ro-bind", str(venv), str(venv)])
+    else:
+        result.extend(["--tmpfs", str(workspace / ".git")])
+        for name in (".cache", ".codex-work"):
+            item = workspace / name
+            if os.path.lexists(item):
+                if item.is_symlink() or not item.is_dir():
+                    raise ValueError("Небезопасный рабочий каталог")
+                result.extend(["--tmpfs", str(item)])
     result.extend(
         [
             "--setenv",
@@ -251,9 +348,14 @@ def command(workspace: Path, check: str) -> list[str]:
 
 
 async def _run(
-    workspace: Path, lease: WorkspaceLease, check: str, timeout: int
+    workspace: Path,
+    lease: WorkspaceLease,
+    check: str,
+    timeout: int,
+    *,
+    snapshot: Path | None = None,
 ) -> tuple[bool, str]:
-    argv = await asyncio.to_thread(command, workspace, check)
+    argv = await asyncio.to_thread(command, workspace, check, snapshot=snapshot)
     launch = asyncio.create_task(
         spawn(
             *argv,
@@ -336,8 +438,35 @@ async def run_suite(
     }
     if check not in timeouts:
         raise ValueError("Неизвестная проверка")
-    if check != "preflight":
-        ok, output = await _run(workspace, lease, "preflight", 15)
-        if not ok:
-            return False, "Sandbox preflight не прошёл. Тесты не запущены.\n" + output
-    return await _run(workspace, lease, check, timeouts[check])
+
+    async def execute(**options) -> tuple[bool, str]:
+        if check != "preflight":
+            ok, output = await _run(workspace, lease, "preflight", 15, **options)
+            if not ok:
+                return (
+                    False,
+                    "Sandbox preflight не прошёл. Тесты не запущены.\n" + output,
+                )
+        return await _run(workspace, lease, check, timeouts[check], **options)
+
+    if workspace != SERVICE_WORKSPACE:
+        return await execute()
+
+    lease.checked_cwd(workspace)
+    await asyncio.to_thread(validate_workspace, workspace)
+    temp = project_temp_env(workspace)["TMPDIR"]
+    with TemporaryDirectory(prefix="checks-", dir=temp) as directory:
+        snapshot = Path(directory)
+        copy = asyncio.create_task(
+            asyncio.to_thread(_copy_check_sources, workspace, snapshot)
+        )
+        try:
+            await asyncio.shield(copy)
+        except asyncio.CancelledError:
+            while not copy.done():
+                with suppress(asyncio.CancelledError):
+                    await asyncio.shield(copy)
+            if not copy.cancelled():
+                copy.exception()
+            raise
+        return await execute(snapshot=snapshot)

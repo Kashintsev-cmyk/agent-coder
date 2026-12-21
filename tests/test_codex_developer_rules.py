@@ -37,5 +37,16 @@ def test_stream_sends_rules_on_every_turn() -> None:
         )
     ]
     assert len(targets) == 1
-    # Not nested under the start-only branch (`resume is None`).
-    assert "resume" not in ast.unparse(targets[0])
+    # Instructions are assigned on every turn, with capabilities
+    # selected according to whether dynamic tools can be declared.
+    expression = ast.unparse(targets[0])
+    assert "developer_rules" in expression
+    assert "dynamic_tools=resume is None" in expression
+
+
+def test_managed_resume_rules_do_not_claim_dynamic_tools() -> None:
+    text = developer_rules(True, dynamic_tools=False)
+    assert "does not accept dynamic tool declarations" in text
+    assert "Do not assume agent_coder_check" in text
+    assert "Never run pytest or ruff in shell" in text
+    assert "Never push or merge" in text

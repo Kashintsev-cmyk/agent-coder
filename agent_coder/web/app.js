@@ -7,6 +7,11 @@ let loadingSession = false;
 let activeTask = null;
 let pollTimer = null;
 let currentSessionId = null;
+const jpegPrefix = "data:image/jpeg;base64,";
+const maxPhotoUrlLength = jpegPrefix.length + 4 * Math.ceil(1024 * 1024 / 3);
+let promptImage = null;
+let imageSelection = 0;
+let readingImage = false;
 let totalCost = 0;
 let totalTokens = 0;
 let availableModels = [];
@@ -695,7 +700,10 @@ async function handleSessionAction(action, sessionId, row) {
       body: "{}",
     });
     const deletedCurrent = sessionId === currentSessionId;
-    if (deletedCurrent) currentSessionId = null;
+    if (deletedCurrent) {
+      setPromptImage(null);
+      currentSessionId = null;
+    }
     const sessions = await api("/sessions");
     renderSessions(sessions);
     if (deletedCurrent && sessions.length) {
@@ -1077,6 +1085,55 @@ function codexModelLabel(session) {
   return parts.join(" · ");
 }
 
+function showJournalHistory(tasks, activeId) {
+  const finished = (tasks || []).filter(task => task.id !== activeId);
+  if (!finished.length) return;
+  const block = document.createElement("details");
+  block.className = "event task-details";
+  const label = document.createElement("summary");
+  label.textContent = "История задач";
+  block.append(label);
+  const labels = {complete: "Завершена", stopped: "Остановлена", error: "Ошибка",
+    cancelled: "Отменена", interrupted: "Прервана", running: "В работе",
+    waiting_approval: "Ожидает подтверждения"};
+  for (const task of finished) {
+    const item = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = `${labels[task.status] || task.status}: ${(task.prompt || "Задача").slice(0, 120)}`;
+    const body = document.createElement("div");
+    body.style.whiteSpace = "pre-wrap";
+    body.style.overflowWrap = "anywhere";
+    item.append(summary, body);
+    item.addEventListener("toggle", async () => {
+      if (!item.open || item.dataset.loaded) return;
+      item.dataset.loaded = "1";
+      body.textContent = "Загрузка…";
+      try {
+        let after = 0;
+        const lines = [];
+        // Fetch ordered pages, without reviving historical approval buttons.
+        for (;;) {
+          const row = await api(`/tasks/${encodeURIComponent(task.id)}/events?after=${after}`);
+          for (const event of row.events || []) {
+            after = Math.max(after, event.id);
+            if (["assistant", "reasoning", "error", "tool_detail"].includes(event.type) && event.text) {
+              lines.push(event.type === "reasoning" ? "💭 " + event.text : event.text);
+            }
+            if (event.type === "complete" && event.summary) lines.push(event.summary);
+          }
+          if (!row.events?.length || after >= row.sequence) break;
+        }
+        body.textContent = lines.join("\n\n") || "Нет публичных событий";
+      } catch (error) {
+        delete item.dataset.loaded;
+        body.textContent = error.message;
+      }
+    });
+    block.append(item);
+  }
+  appendToStream(block);
+}
+
 async function loadSession(id) {
   if (!id || activeTask || $("send").disabled) return;
   const version = ++loadVersion;
@@ -1088,6 +1145,7 @@ async function loadSession(id) {
     if (version === loadVersion) loadingSession = false;
   }
   if (version !== loadVersion) return;
+  if (currentSessionId !== id) setPromptImage(null);
   currentSessionId = id;
   stream().replaceChildren();
   totalCost = 0; totalTokens = 0;
@@ -1099,6 +1157,7 @@ async function loadSession(id) {
   for (const message of data.messages || []) {
     addMessage(message.role, message.content, message.request_id);
   }
+  showJournalHistory(data.tasks, data.active_task?.id);
   const session = data.session || {};
   currentExecutor = session.executor || "agent";
   currentWrite = Boolean(session.write);
@@ -1164,7 +1223,7 @@ async function loadSession(id) {
   updateWebSearchButton(Boolean(session.web_search));
   renderSettingPills();
   stream().scrollTop = stream().scrollHeight;
-  if (currentExecutor === "codex" && data.active_task?.id) {
+  if (data.active_task?.id) {
     resetTaskUi();
     const requestId = data.active_task.request_id ?? null;
     if (data.active_task.prompt) {
@@ -1177,7 +1236,7 @@ async function loadSession(id) {
     };
     codexHistoryRevision = null;
     $("send").disabled = true;
-    $("codex-cancel").classList.remove("hidden");
+    $("codex-cancel").classList.toggle("hidden", data.active_task.origin === "telegram");
     $("status").textContent = "В работе…";
     showTyping();
     clearInterval(pollTimer);
@@ -1189,9 +1248,10 @@ async function loadSession(id) {
 async function startTask(event) {
   event.preventDefault();
   const prompt = $("prompt").value.trim();
-  if (!prompt || !currentSessionId || activeTask || loadingSession ||
+  if (!prompt || !currentSessionId || activeTask || loadingSession || readingImage ||
       codexSettingsBusy || $("send").disabled) return;
-  const promptNode = addMessage("user", prompt);
+  const image = promptImage;
+  const promptNode = addMessage("user", image ? `${prompt}\n\n[Изображение]` : prompt);
   $("prompt").value = "";
   $("send").disabled = true;
   resetTaskUi();
@@ -1209,9 +1269,13 @@ async function startTask(event) {
   try {
     const result = await api(`/sessions/${encodeURIComponent(currentSessionId)}/tasks`, {
       method: "POST",
-      body: JSON.stringify(currentExecutor === "codex"
-        ? { prompt } : { prompt, model, web_search: webSearch, ...settings }),
+      body: JSON.stringify({
+        prompt,
+        ...(image ? { image } : {}),
+        ...(currentExecutor === "codex" ? {} : { model, web_search: webSearch, ...settings }),
+      }),
     });
+    if (image && image === promptImage) setPromptImage(null);
     activeTask = { id: result.task_id, after: 0 };
     if (currentExecutor === "codex") {
       activeTask.requestId = result.task_id;
@@ -1220,11 +1284,18 @@ async function startTask(event) {
         promptNode.dataset.messageRole = "user";
       }
     }
-    $("codex-cancel").classList.toggle("hidden", currentExecutor !== "codex");
+    $("codex-cancel").classList.remove("hidden");
     clearInterval(pollTimer);
     pollTimer = setInterval(pollEvents, 1200);
     await pollEvents();
   } catch (error) {
+    if (image && !activeTask) {
+      promptNode?.remove();
+      if (!$("prompt").value) {
+        $("prompt").value = prompt;
+        $("prompt").dispatchEvent(new Event("input"));
+      }
+    }
     hideTyping();
     addEvent("Ошибка", error.message);
     $("status").textContent = "Ошибка"; $("status").className = "status error"; $("send").disabled = false;
@@ -1346,7 +1417,7 @@ async function pollEvents() {
       } else if (item.type === "usage") updateStats(item);
       else if (item.type === "error") addEvent("Ошибка", item.text);
     }
-    if (typeof result.output === "string") showCodexSnapshot(activeTask, result.output);
+    if (currentExecutor === "codex" && typeof result.output === "string") showCodexSnapshot(activeTask, result.output);
     $("status").textContent = result.status === "running" ? "В работе…"
       : result.status === "waiting_approval" ? "Ожидает подтверждения"
       : ["complete", "completed"].includes(result.status) ? "Завершено"
@@ -1354,7 +1425,8 @@ async function pollEvents() {
     if (result.status === "waiting_approval") taskPhase = "Ожидаю подтверждения";
     else if (taskPhase === "Ожидаю подтверждения") taskPhase = "";
     updateTyping();
-    if (!["running", "waiting_approval"].includes(result.status)) {
+    if (!["queued", "running", "waiting_approval"].includes(result.status) &&
+        (!Number.isInteger(result.sequence) || task.after >= result.sequence)) {
       hideTyping();
       showTaskDetails(activeTask);
       clearInterval(pollTimer); activeTask = null; $("send").disabled = false;
@@ -1530,6 +1602,52 @@ $("web-search-toggle").addEventListener("click", () => {
   const enabled = $("web-search-toggle").getAttribute("aria-pressed") !== "true";
   updateWebSearchButton(enabled);
 });
+function setPromptImage(url) {
+  imageSelection++;
+  readingImage = false;
+  promptImage = url;
+  const thumbnail = $("prompt-image-thumbnail");
+  if (url) thumbnail.src = url;
+  else thumbnail.removeAttribute("src");
+  $("prompt-image-preview").classList.toggle("hidden", !url);
+}
+
+$("prompt-image-open").addEventListener("click", () => $("prompt-image").click());
+$("prompt-image-remove").addEventListener("click", () => setPromptImage(null));
+$("prompt-image").addEventListener("change", async (event) => {
+  const input = event.target;
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  const selection = ++imageSelection;
+  readingImage = true;
+  const source = URL.createObjectURL(file);
+  try {
+    const photo = new Image();
+    photo.src = source;
+    await photo.decode();
+    const scale = Math.min(1, 1600 / Math.max(photo.naturalWidth, photo.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(photo.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(photo.naturalHeight * scale));
+    const context = canvas.getContext("2d", { alpha: false });
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(photo, 0, 0, canvas.width, canvas.height);
+    let url = canvas.toDataURL("image/jpeg", 0.88);
+    if (url.length > maxPhotoUrlLength) url = canvas.toDataURL("image/jpeg", 0.65);
+    if (!url.startsWith(jpegPrefix) || url.length > maxPhotoUrlLength) {
+      throw new Error("Слишком большое изображение.");
+    }
+    if (selection === imageSelection) setPromptImage(url);
+  } catch {
+    if (selection === imageSelection) addEvent("Фото", "Не удалось прикрепить это изображение.");
+  } finally {
+    URL.revokeObjectURL(source);
+    if (selection === imageSelection) readingImage = false;
+  }
+});
+
 $("prompt-file").addEventListener("change", async () => {
   const input = $("prompt-file");
   const file = input.files[0];
@@ -1700,6 +1818,22 @@ $("session-stats-bar").addEventListener("click", () => {
   bar.setAttribute("aria-expanded", String(expanded));
   bar.classList.toggle("expanded", expanded);
 });
+
+const viewport = window.visualViewport;
+if (viewport) {
+  const updateChatHeight = () => {
+    if (viewport.scale !== 1) return;
+    const chat = stream();
+    const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 24;
+    const style = document.documentElement.style;
+    style.setProperty("--visible-height", `${viewport.height}px`);
+    style.setProperty("--prompt-max-height", `${viewport.height * 0.28}px`);
+    if (atBottom) chat.scrollTop = chat.scrollHeight;
+    updateScrollToBottom();
+  };
+  viewport.addEventListener("resize", updateChatHeight);
+  updateChatHeight();
+}
 
 $("prompt").addEventListener("input", () => {
   const area = $("prompt");

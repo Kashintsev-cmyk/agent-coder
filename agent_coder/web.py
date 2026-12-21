@@ -5,7 +5,6 @@ import contextlib
 import json
 import logging
 import os
-import secrets
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -14,14 +13,14 @@ from typing import Any
 
 from aiohttp import web
 
-from agent_coder.agent.loop import LoopEvents, summarize_result
-from agent_coder.agent.runtime import AgentRuntime
+from agent_coder.agent.loop import LoopEvents
+from agent_coder.agent.runtime import AgentRuntime, AgentTask, agent_owner
 from agent_coder.agent.session import Session
 from agent_coder.codex.changes import inspect_git
 from agent_coder.codex.local_rpc import RpcError, call
 from agent_coder.config import WEB_HOST, WEB_PORT, config
+from agent_coder.image_attachment import MAX_IMAGE_REQUEST, ImageAttachment
 from agent_coder.llm.router import router
-from agent_coder.llm.types import ToolCall
 from agent_coder.log_safety import mask_secrets
 from agent_coder.model_catalog import catalog
 from agent_coder.models import (
@@ -34,9 +33,8 @@ from agent_coder.models import (
 )
 from agent_coder.scaffold import OPTIONS, ProjectProfile, scaffold_project
 from agent_coder.standard.paths import bots_dir
+from agent_coder.tasks.journal import TaskConflict, TaskJournal
 from agent_coder.telegram.handlers.shared import _list_projects
-from agent_coder.tools.registry import ToolStatus
-from agent_coder.ui.tool_activity import tool_detail, tool_phase
 from agent_coder.web_auth import (
     csrf_token,
     issue_session,
@@ -65,17 +63,13 @@ class PendingApproval:
 
 @dataclass
 class WebTask:
-    task_id: str
-    session_id: str
-    status: str = "running"
-    events: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=500))
+    record: AgentTask
     approvals: dict[str, PendingApproval] = field(default_factory=dict)
     task: asyncio.Task[None] | None = None
-    next_event_id: int = 1
 
-    def emit(self, kind: str, **payload: Any) -> None:
-        self.events.append({"id": self.next_event_id, "type": kind, **payload})
-        self.next_event_id += 1
+    @property
+    def task_id(self) -> str:
+        return self.record.id
 
 
 class WebState:
@@ -211,17 +205,23 @@ async def auth_middleware(request: web.Request, handler):
     return await handler(request)
 
 
-async def _body(request: web.Request) -> dict[str, Any]:
-    if request.content_length is not None and request.content_length > MAX_BODY:
+async def _body(request: web.Request, *, limit: int = MAX_BODY) -> dict[str, Any]:
+    if request.content_length is not None and request.content_length > limit:
         raise web.HTTPRequestEntityTooLarge(
-            max_size=MAX_BODY, actual_size=request.content_length
+            max_size=limit, actual_size=request.content_length
         )
+    if limit != MAX_BODY:
+        request = request.clone(client_max_size=limit)
     try:
         value = await request.json()
     except (json.JSONDecodeError, ValueError) as exc:
         raise web.HTTPBadRequest(text="Expected JSON body") from exc
     if not isinstance(value, dict):
         raise web.HTTPBadRequest(text="Expected JSON object")
+    if limit != MAX_BODY and value.get("image") is None:
+        size = len(await request.read())
+        if size > MAX_BODY:
+            raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY, actual_size=size)
     return value
 
 
@@ -234,7 +234,7 @@ async def index(_: web.Request) -> web.FileResponse:
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-eval' https://telegram.org; "
-        "style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+        "style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
         "frame-src https://oauth.telegram.org; base-uri 'self'; frame-ancestors 'none'"
     )
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -453,15 +453,33 @@ async def project_operation(request: web.Request) -> web.Response:
 
 
 async def cx_cancel(request: web.Request) -> web.Response:
-    return await _cx_response(request, "cancel", task_id=request.match_info["task_id"])
+    task_id = request.match_info["task_id"]
+    if task_id.startswith("cx:"):
+        return await _cx_response(request, "cancel", task_id=task_id)
+    snapshot = await TaskJournal().read(task_id, agent_owner(request[USER_ID]))
+    if not snapshot or snapshot["executor"] != "agent":
+        return _json_response({"error": "task not found"}, 404)
+    live = request.app[APP_STATE].tasks.get(task_id)
+    if not live or not live.task or live.task.done():
+        return _json_response(
+            {"error": "Task must be cancelled in the originating interface"}, 409
+        )
+    live.task.cancel()
+    return _json_response({"ok": True})
 
 
 async def list_sessions(request: web.Request) -> web.Response:
     sessions = Session.list_all(chat_id=request[USER_ID])
     projects = {item["path"] for item in _projects()}
-    items = [
-        _session_json(session) for session in sessions if session.workspace in projects
-    ]
+    items = []
+    journal = TaskJournal()
+    for session in sessions:
+        if session.workspace not in projects:
+            continue
+        item = _session_json(session)
+        active = await journal.agent_active(agent_owner(request[USER_ID]), session.id)
+        item["active_task_id"] = active["id"] if active else None
+        items.append(item)
     if request[USER_ID] == config.TELEGRAM_USER_ID:
         # The existing Agent UI stays usable if the bot is offline.
         with contextlib.suppress(RpcError):
@@ -481,9 +499,22 @@ async def rename_session(request: web.Request) -> web.Response:
     title = str(payload.get("name", "")).strip()
     if not title or len(title) > 80:
         return _json_response({"error": "name must be 1..80 characters"}, 400)
-    session.rename(title)
-    session.save()
-    return _json_response({"id": session.id, "title": session.title})
+    journal = TaskJournal()
+    identity = agent_owner(request[USER_ID])
+    try:
+        fd = journal.agent_session_lock(identity, session.id)
+    except TaskConflict:
+        return _json_response({"error": "session has an active task"}, 409)
+    try:
+        # Reload under the lease so a just-completed run cannot be overwritten.
+        session = _session_owned(session.id, request[USER_ID])
+        if session is None:
+            return _json_response({"error": "session not found"}, 404)
+        session.rename(title)
+        session.save()
+        return _json_response({"id": session.id, "title": session.title})
+    finally:
+        os.close(fd)
 
 
 async def delete_session(request: web.Request) -> web.Response:
@@ -493,25 +524,24 @@ async def delete_session(request: web.Request) -> web.Response:
 
     state: WebState = request.app[APP_STATE]
     async with state.lock:
-        if any(
-            task.session_id == session.id
-            and task.status in {"running", "waiting_approval"}
-            for task in state.tasks.values()
-        ):
+        journal = TaskJournal()
+        identity = agent_owner(request[USER_ID])
+        try:
+            fd = journal.agent_session_lock(identity, session.id)
+        except TaskConflict:
             return _json_response({"error": "session has an active task"}, 409)
-
-        owned_sessions = Session.list_all(chat_id=request[USER_ID])
-        project_paths = {item["path"] for item in _projects()}
-        visible_sessions = [
-            item for item in owned_sessions if item.workspace in project_paths
-        ]
-        if len(visible_sessions) <= 1:
-            return _json_response({"error": "cannot delete the last session"}, 409)
-
-        removed = session.delete()
-        for task_id, task in list(state.tasks.items()):
-            if task.session_id == session.id:
-                state.tasks.pop(task_id, None)
+        try:
+            await journal.interrupt_active(identity, "agent", session_id=session.id)
+            owned_sessions = Session.list_all(chat_id=request[USER_ID])
+            project_paths = {item["path"] for item in _projects()}
+            visible_sessions = [
+                item for item in owned_sessions if item.workspace in project_paths
+            ]
+            if len(visible_sessions) <= 1:
+                return _json_response({"error": "cannot delete the last session"}, 409)
+            removed = session.delete()
+        finally:
+            os.close(fd)
 
     return _json_response({"ok": True, "removed": removed})
 
@@ -599,8 +629,25 @@ async def session_detail(request: web.Request) -> web.Response:
     session = _session_owned(request.match_info["session_id"], request[USER_ID])
     if session is None:
         return _json_response({"error": "session not found"}, 404)
+    journal = TaskJournal()
+    identity = agent_owner(request[USER_ID])
+    active = await journal.agent_active(identity, session.id)
+    snapshot = await journal.read(active["id"], identity) if active else None
+    if snapshot and snapshot["status"] not in {"queued", "running", "waiting_approval"}:
+        snapshot = None
+    active_task = None
+    history = session.messages
+    if snapshot:
+        metadata = snapshot["metadata"]
+        history = history[: metadata.get("message_count", len(history))]
+        active_task = {
+            "id": snapshot["task_id"],
+            "request_id": snapshot["request_id"],
+            "prompt": metadata.get("prompt", ""),
+            "origin": metadata.get("origin"),
+        }
     messages = []
-    for item in session.messages:
+    for item in history:
         role = item.get("role")
         if role in {"user", "assistant"}:
             content = item.get("content", "")
@@ -612,8 +659,18 @@ async def session_detail(request: web.Request) -> web.Response:
                 )
             messages.append({"role": role, "content": str(content)[:20_000]})
     diff = await _git_diff(session.workspace)
+    item = _session_json(session)
+    item["active_task_id"] = active_task["id"] if active_task else None
     return _json_response(
-        {"session": _session_json(session), "messages": messages[-100:], "diff": diff}
+        {
+            "session": item,
+            "messages": messages[-100:],
+            "diff": diff,
+            "active_task": active_task,
+            "tasks": await journal.recent_for_session(
+                identity, session.id, executor="agent"
+            ),
+        }
     )
 
 
@@ -631,22 +688,29 @@ async def _git_diff(workspace: str) -> str:
 
 async def start_task(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
-    if session_id.startswith("cx:"):
-        payload = await _body(request)
+    codex = session_id.startswith("cx:")
+    session = None if codex else _session_owned(session_id, request[USER_ID])
+    if not codex and session is None:
+        return _json_response({"error": "session not found"}, 404)
+    if codex and request[USER_ID] != config.TELEGRAM_USER_ID:
+        return _json_response({"error": "Codex доступен только владельцу"}, 403)
+    try:
+        payload = await _body(request, limit=MAX_IMAGE_REQUEST)
+        image = ImageAttachment.from_payload(payload.get("image"))
+    except web.HTTPException as exc:
+        return _json_response({"error": exc.text}, exc.status)
+    except ValueError as exc:
+        return _json_response({"error": str(exc)}, 400)
+    if codex:
         return await _cx_response(
             request,
             "task",
             status=202,
             session_id=session_id,
             prompt=payload.get("prompt"),
+            **({"image": image.url} if image else {}),
         )
-    session = _session_owned(session_id, request[USER_ID])
-    if session is None:
-        return _json_response({"error": "session not found"}, 404)
-    try:
-        payload = await _body(request)
-    except web.HTTPException as exc:
-        return _json_response({"error": exc.text}, exc.status)
+    assert session is not None
     prompt = str(payload.get("prompt", "")).strip()
     if not prompt or len(prompt) > 12_000:
         return _json_response({"error": "prompt must be 1..12000 characters"}, 400)
@@ -702,42 +766,65 @@ async def start_task(request: web.Request) -> web.Response:
 
     state: WebState = request.app[APP_STATE]
     async with state.lock:
-        if any(
-            task.session_id == session_id
-            and task.status in {"running", "waiting_approval"}
-            for task in state.tasks.values()
-        ):
+        try:
+            record = await AgentTask.begin(
+                request[USER_ID],
+                session_id,
+                prompt,
+                origin="web",
+                message_count=len(getattr(session, "messages", [])),
+            )
+        except TaskConflict:
             return _json_response({"error": "session already has an active task"}, 409)
 
-        if selected_model is not None:
-            if selected_model:
-                session.set_model(selected_model)
-            else:
-                session.model_manual = False
-        if web_search is not None:
-            session.web_search = web_search
-        if effort is not None:
-            session.set_reasoning(
-                effort or default_reasoning_for(session.model),
-                user_selected=bool(effort),
-            )
-        if verbosity is not None:
-            session.set_verbosity(
-                verbosity or default_verbosity_for(session.model),
-                user_selected=bool(verbosity),
-            )
-        if tier is not None:
-            session.set_service_tier(tier)
-        session.save()
+        try:
+            if isinstance(session, Session):
+                fresh = _session_owned(session_id, request[USER_ID])
+                if fresh is None or fresh.updated_at != session.updated_at:
+                    await record.finish("cancelled")
+                    return _json_response(
+                        {"error": "session changed; reload and retry"}, 409
+                    )
+            if selected_model is not None:
+                if selected_model:
+                    session.set_model(selected_model)
+                else:
+                    session.model_manual = False
+            if web_search is not None:
+                session.web_search = web_search
+            if effort is not None:
+                session.set_reasoning(
+                    effort or default_reasoning_for(session.model),
+                    user_selected=bool(effort),
+                )
+            if verbosity is not None:
+                session.set_verbosity(
+                    verbosity or default_verbosity_for(session.model),
+                    user_selected=bool(verbosity),
+                )
+            if tier is not None:
+                session.set_service_tier(tier)
+            session.save()
 
-        task_state = WebTask(task_id=secrets.token_urlsafe(12), session_id=session_id)
-        state.tasks[task_state.task_id] = task_state
-        task_state.task = asyncio.create_task(
-            _run_task(request.app, task_state, session, prompt)
-        )
-    return _json_response(
-        {"task_id": task_state.task_id, "status": task_state.status}, 202
-    )
+            task_state = WebTask(record=record)
+            state.tasks[record.id] = task_state
+
+            async def run():
+                try:
+                    await _run_task(request.app, task_state, session, prompt, image)
+                finally:
+                    try:
+                        # Also covers an adapter failure before its own finalizer.
+                        await record.finish("interrupted")
+                    finally:
+                        state.tasks.pop(record.id, None)
+
+            task_state.task = asyncio.create_task(run())
+        except BaseException:
+            await record.finish("error")
+            state.tasks.pop(record.id, None)
+            raise
+    return _json_response({"task_id": record.id, "status": "running"}, 202)
 
 
 async def _run_task(
@@ -745,64 +832,38 @@ async def _run_task(
     web_task: WebTask,
     session: Session,
     prompt: str,
+    image: ImageAttachment | None = None,
 ) -> None:
-    def emit(kind: str, **data: Any) -> None:
-        web_task.emit(kind, **data)
+    record = web_task.record
 
     async def approval(tool_call) -> bool:
-        request_id = secrets.token_urlsafe(10)
+        request_id = record.approval_id
+        if request_id is None:
+            return False
         future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         pending = PendingApproval(
-            request_id=request_id,
-            tool_name=tool_call.name,
-            arguments=tool_call.arguments,
-            future=future,
+            request_id, tool_call.name, tool_call.arguments, future
         )
         web_task.approvals[request_id] = pending
-        web_task.status = "waiting_approval"
-        emit(
-            "approval_required",
-            request_id=request_id,
-            tool=pending.tool_name,
-            arguments=pending.arguments,
-            workspace=session.workspace,
-        )
         try:
             return await asyncio.wait_for(future, timeout=10 * 60)
         except TimeoutError:
-            emit("approval_expired", request_id=request_id)
+            await record.emit("approval_expired", request_id=request_id)
             return False
         finally:
             web_task.approvals.pop(request_id, None)
-            if web_task.status == "waiting_approval":
-                web_task.status = "running"
 
-    def tool_started(tc: ToolCall) -> None:
-        emit("tool_phase", text=tool_phase(tc))
-
-    def tool_finished(tc: ToolCall, status: ToolStatus, exit_code: int | None) -> None:
-        emit("tool_detail", text=tool_detail(tc, status, exit_code))
-
-    usage_model_info = catalog.get(session.model)
     events = LoopEvents(
-        on_assistant_text=lambda text: emit("assistant", text=text),
-        on_tool_call=tool_started,
+        on_assistant_text=lambda _text: None,
+        on_tool_call=lambda _tc: None,
         on_tool_result=lambda _tc, _result: None,
-        on_tool_status=tool_finished,
-        on_usage=lambda usage: emit(
-            "usage",
-            input_tokens=usage.input_tokens,
-            cache_read_tokens=usage.cache_read_tokens,
-            cache_write_tokens=usage.cache_write_tokens,
-            output_tokens=usage.output_tokens,
-            cost=usage.cost,
-            context_tokens=session.last_input_tokens or usage.input_tokens,
-            context_limit=usage_model_info.context if usage_model_info else 0,
-        ),
-        on_error=lambda text: emit("error", text=text),
+        on_usage=lambda _usage: None,
+        on_error=lambda _text: None,
         request_approval=approval,
-        on_reasoning=lambda text: emit("reasoning", text=text),
     )
+    status = "error"
+    result = None
+    error = ""
     try:
         session.add_message({"role": "user", "content": prompt})
         session.save()
@@ -811,34 +872,31 @@ async def _run_task(
             events=events,
             include_web_search=session.web_search,
             yolo=False,
+            journal_task=record,
         )
         await agent.start()
         try:
-            result = await agent.run(prompt)
+            result = await agent.run(prompt, images=[image] if image else None)
         finally:
             await agent.close()
-        session.save()
-        web_task.status = "complete" if result.completed else "stopped"
-        emit(
-            "complete",
-            summary=summarize_result(result) if result.completed else "",
-            completed=result.completed,
-            cost=result.task_cost,
-            changed_paths=list(result.changed_paths),
-            verification_required=result.verification_required,
-            verification_passed=result.verification_passed,
-        )
+        status = "complete" if result.completed else "stopped"
     except asyncio.CancelledError:
-        web_task.status = "cancelled"
-        emit("error", text="Task cancelled")
+        status = "cancelled"
+        result = None
+        session.end_task()
         raise
     except Exception as exc:
         logger.exception("Web task failed")
-        web_task.status = "error"
-        emit("error", text=str(exc))
+        status = "error"
+        result = None
+        error = str(exc)
+        session.end_task()
     finally:
-        with contextlib.suppress(Exception):
-            session.save()
+        try:
+            with contextlib.suppress(Exception):
+                session.save()
+        finally:
+            await record.finish(status, result, error=error)
 
 
 async def task_events(request: web.Request) -> web.Response:
@@ -849,21 +907,25 @@ async def task_events(request: web.Request) -> web.Response:
         except ValueError:
             after = 0
         return await _cx_response(request, "events", task_id=task_id, after=after)
-    task = request.app[APP_STATE].tasks.get(request.match_info["task_id"])
-    if task is None or task.session_id not in {
-        session.id for session in Session.list_all(chat_id=request[USER_ID])
-    }:
-        return _json_response({"error": "task not found"}, 404)
     try:
-        after = max(0, int(request.query.get("after", "0")))
+        after = int(request.query.get("after", "0"))
+        if after < 0:
+            raise ValueError
     except ValueError:
-        after = 0
-    return _json_response(
-        {
-            "status": task.status,
-            "events": [event for event in task.events if event["id"] > after],
-        }
-    )
+        return _json_response({"error": "invalid cursor"}, 400)
+    journal = TaskJournal()
+    identity = agent_owner(request[USER_ID])
+    snapshot = await journal.read(task_id, identity, after=after)
+    if not snapshot or snapshot["executor"] != "agent":
+        return _json_response({"error": "task not found"}, 404)
+    if snapshot["status"] in {"queued", "running", "waiting_approval"}:
+        await journal.agent_active(identity, snapshot["session_id"])
+        snapshot = await journal.read(task_id, identity, after=after)
+    live = request.app[APP_STATE].tasks.get(task_id)
+    if live and snapshot["status"] == "waiting_approval" and live.record.approval_id:
+        # The durable event can become visible just before the callback installs its Future.
+        snapshot["pending_approvals"] = [live.record.approval_id]
+    return _json_response(snapshot)
 
 
 async def answer_approval(request: web.Request) -> web.Response:
@@ -877,11 +939,12 @@ async def answer_approval(request: web.Request) -> web.Response:
             request_id=body.get("request_id"),
             approve=body.get("approve"),
         )
-    task = request.app[APP_STATE].tasks.get(request.match_info["task_id"])
-    if task is None or task.session_id not in {
-        session.id for session in Session.list_all(chat_id=request[USER_ID])
-    }:
-        return _json_response({"error": "task not found"}, 404)
+    snapshot = await TaskJournal().read(task_id, agent_owner(request[USER_ID]))
+    task = request.app[APP_STATE].tasks.get(task_id)
+    if not snapshot or snapshot["executor"] != "agent" or task is None:
+        return _json_response(
+            {"error": "task not found or approval belongs to another interface"}, 404
+        )
     try:
         payload = await _body(request)
     except web.HTTPException as exc:
@@ -889,13 +952,29 @@ async def answer_approval(request: web.Request) -> web.Response:
     pending = task.approvals.get(str(payload.get("request_id", "")))
     if pending is None or pending.future.done():
         return _json_response({"error": "approval request expired"}, 404)
-    pending.future.set_result(bool(payload.get("approve", False)))
+    if type(payload.get("approve")) is not bool:
+        return _json_response({"error": "invalid approval decision"}, 400)
+    pending.future.set_result(payload["approve"])
     return _json_response({"ok": True})
+
+
+async def _shutdown_tasks(app: web.Application) -> None:
+    live = list(app[APP_STATE].tasks.values())
+    for job in live:
+        if job.task and not job.task.done():
+            job.task.cancel()
+    await asyncio.gather(
+        *(job.task for job in live if job.task), return_exceptions=True
+    )
+    for job in live:
+        await job.record.finish("interrupted")
+    app[APP_STATE].tasks.clear()
 
 
 def create_app() -> web.Application:
     app = web.Application(middlewares=[auth_middleware], client_max_size=MAX_BODY)
     app[APP_STATE] = WebState()
+    app.on_shutdown.append(_shutdown_tasks)
     app.router.add_get("/", index)
     app.router.add_get("/icons/{name}", asset)
     app.router.add_get("/{name:app.js|style.css|manifest.webmanifest|sw.js}", asset)

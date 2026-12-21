@@ -74,7 +74,22 @@ async def test_telegram_provider_error_offers_resume_without_auto_run(monkeypatc
             pass
 
         def events(self):
-            return SimpleNamespace()
+            from agent_coder.agent.loop import LoopEvents
+
+            async def deny(_call):
+                return False
+
+            return LoopEvents(
+                on_assistant_text=lambda _: None,
+                on_tool_call=lambda _: None,
+                on_tool_result=lambda *_: None,
+                on_usage=lambda _: None,
+                on_error=lambda _: None,
+                request_approval=deny,
+            )
+
+        async def finish(self):
+            pass
 
         async def flush(self):
             pass
@@ -87,9 +102,9 @@ async def test_telegram_provider_error_offers_resume_without_auto_run(monkeypatc
 
         async def run(self, *args, **kwargs):
             calls.append((args, kwargs))
-            return SimpleNamespace(
-                watchdog_triggered=False, provider_error=True, tier_hint=True
-            )
+            from agent_coder.agent.loop import LoopResult
+
+            return LoopResult(provider_error=True, tier_hint=True)
 
     messages = []
 

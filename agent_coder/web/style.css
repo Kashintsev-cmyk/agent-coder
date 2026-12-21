@@ -115,6 +115,7 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
   display: flex;
   width: 100%;
   height: 100dvh;
+  height: var(--visible-height, 100dvh);
   overflow: hidden;
   background: var(--bg);
 }
@@ -766,7 +767,7 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
 .scroll-to-bottom:hover { background: var(--surface-4); }
 
 /* --- Composer ------------------------------------------------------------ */
-.composer-wrapper { flex: 0 0 auto; padding: 4px max(14px, calc((100% - var(--content-w)) / 2)) 0; }
+.composer-wrapper { flex: 0 0 auto; padding: 0 max(14px, calc((100% - var(--content-w)) / 2)) max(8px, env(safe-area-inset-bottom)); }
 .composer {
   position: relative;
   display: flex;
@@ -780,7 +781,7 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
 .composer textarea {
   width: 100%;
   min-height: 54px;
-  max-height: 240px;
+  max-height: clamp(44px, var(--prompt-max-height, 28dvh), 240px);
   padding: 3px 4px;
   overflow-y: auto;
   resize: none;
@@ -792,6 +793,8 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   line-height: 1.55;
 }
 .composer textarea::placeholder { color: #777; }
+.prompt-image-preview { display: flex; align-items: center; gap: 8px; }
+.prompt-image-preview img { width: 44px; height: 44px; object-fit: cover; border-radius: var(--radius-m); }
 .composer-toolbar { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .composer-spacer { flex: 1 1 0; min-width: 0; }
 
@@ -900,7 +903,7 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   justify-content: center;
   gap: 5px 14px;
   width: 100%;
-  padding: 8px 4px max(8px, env(safe-area-inset-bottom));
+  padding: 6px 4px;
   border: 0;
   background: transparent;
   color: var(--faint);
@@ -954,7 +957,7 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   .message.assistant { max-width: 100%; }
   .scroll-to-bottom { right: 14px; bottom: 12px; }
 
-  .composer-wrapper { padding: 4px 10px 0; }
+  .composer-wrapper { padding-inline: 10px; }
   .composer { padding: 10px; }
   .composer textarea { min-height: 44px; }
   .model-select { max-width: 96px; }
@@ -968,26 +971,10 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   .chat-main { transition: none; }
 }
 
-@media (pointer: coarse) and (max-height: 500px) {
-  .session-stats { display: none; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .sidebar,
   .sidebar-section summary::after,
   .message-actions { transition: none; }
   .status.running::before,
   .typing::before { animation: none; }
-}
-
-/* --- PWA (standalone): правила chat_bot ---------------------------------- */
-@media (display-mode: standalone) and (pointer: coarse) {
-  .sidebar { height: 100vh; }
-  .sidebar-overlay { bottom: auto; height: 100vh; }
-}
-@media (display-mode: standalone) and (pointer: coarse) and (orientation: portrait) {
-  html,
-  body,
-  .app { height: 100vh; }
-  .session-stats { padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px)); }
 }

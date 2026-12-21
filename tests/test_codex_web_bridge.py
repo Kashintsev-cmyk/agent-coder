@@ -161,49 +161,23 @@ async def test_confirmation_is_single_use(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_job_reasoning_is_separate_from_output():
-    job = codex_bridge.Job(
-        id="cx:reasoning",
-        session_id="session-a",
-        kind="task",
-    )
+async def test_job_reasoning_is_separate_from_output(tmp_path, monkeypatch):
+    from agent_coder.tasks.journal import TaskJournal
 
-    job.update_output("Initial answer")
-    await job.emit_reasoning("Public summary")
-    job.update_output("Final answer")
-
-    # Streaming snapshots intentionally withhold the last token.
-    assert job.output == "Final "
-
-    # Completed tasks publish the full sanitized answer.
-    job.output = codex_bridge.public_text("Final answer")
-    assert job.output == "Final answer"
-    assert job.sequence == 1
-    assert list(job.events) == [
-        {
-            "id": 1,
-            "type": "reasoning",
-            "text": "Public summary",
-        }
-    ]
-
-
-@pytest.mark.asyncio
-async def test_job_reasoning_masks_secret(monkeypatch):
     secret = "test-secret-value-123456789"
     monkeypatch.setenv("OPENAI_API_KEY", secret)
-
-    job = codex_bridge.Job(
-        id="cx:secret-test",
-        session_id="session-a",
-        kind="task",
+    journal = TaskJournal(tmp_path / "state.sqlite3")
+    owner = ("telegram", "1", "1")
+    await journal.create("task", owner, "codex", "session", "request")
+    await journal.update_output("task", owner, "Initial answer")
+    await journal.append(
+        "task", owner, "reasoning", {"text": "Public summary " + secret}
     )
-
-    await job.emit_reasoning("Secret: " + secret)
-
-    assert len(job.events) == 1
-    assert secret not in job.events[0]["text"]
-    assert job.output == ""
+    await journal.set_status("task", owner, "complete", output="Final answer")
+    row = await journal.read("task", owner)
+    assert row["output"] == "Final answer"
+    assert len([event for event in row["events"] if event["type"] == "reasoning"]) == 1
+    assert secret not in repr(row)
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,7 @@
 # Архитектура agent-coder
 
 **Срез исходников:** 2026-12-21
-**Проверенная база:** `34305a9` плюс незакоммиченные изменения из актуального архива.
+**Проверенная база:** `e56b4ac` плюс незакоммиченные изменения текущего рабочего дерева.
 **Назначение:** описание фактической архитектуры, не целевой схемы и не списка задач.
 
 Если код изменился, обновляй этот документ вместе с соответствующим решением в
@@ -47,15 +47,18 @@
 
 - `agent_coder/codex/manager.py` — процессы Codex, сессии, admission, отмена,
   workspace-политика и восстановление состояния Codex.
-- `agent_coder/telegram/codex_runtime.py` — текущий владелец экземпляра
-  `CodexSessionManager`, Telegram owner mapping, активные/admitting задачи,
-  публичные snapshots и фоновые уведомления.
+- `agent_coder/telegram/codex_runtime.py` — владелец экземпляра
+  `CodexSessionManager`, Telegram owner mapping, admission и управление
+  живыми процессами и фоновыми уведомлениями. Долговременное состояние
+  задач принадлежит `TaskJournal`; runtime snapshots являются проекциями.
 - `agent_coder/telegram/codex_bridge.py` — локальный Web RPC-адаптер к тому же
-  Codex Manager. Bridge не создаёт отдельный Codex Manager.
-- `agent_coder/codex/history.py` — ограниченная SQLite-история завершённых
-  публичных Codex turns.
-- `agent_coder/codex/task_state.py` — ограниченный in-memory `TaskRegistry` для
-  текущих/недавно завершённых публичных snapshots.
+  Codex Manager. Bridge не создаёт отдельный Codex Manager; его Job и approval
+  handles являются временными runtime-объектами.
+- `agent_coder/codex/history.py` — диалоговая SQLite-история завершённых
+  публичных Codex turns, не источник статусов выполнения.
+- `agent_coder/tasks/journal.py` — единственный долговременный источник
+  состояния задач обоих исполнителей: идентичности, статусов, результатов
+  и последовательности публичных событий.
 
 **Текущее ограничение размещения:** Codex Manager и Unix-socket bridge запускаются
 из `telegram.bot` через `codex_runtime.startup()`. Поэтому отдельный процесс
@@ -77,21 +80,31 @@
 
 ## Состояние задач и событий: текущая реальность
 
-Сейчас **нет единого SSOT для live task events**. Есть несколько ограниченных
-проекций, принадлежащих разным потокам выполнения:
+SQLite `TaskJournal` — источник истины для состояния model tasks обоих
+исполнителей (AgentLoop и Codex), независимо от Telegram/PWA. UI не ведут
+собственные очереди публичных событий.
 
-| Компонент | Где | Содержимое и срок жизни |
-|---|---|---|
-| `WebTask` | `web.py` / `WebState` | AgentLoop Web: статус, approvals, asyncio task и до 500 событий; память процесса Web |
-| `Bridge.Job` | `telegram/codex_bridge.py` | Web-операции Codex: статус, pending approvals, asyncio task и до 32 событий; память процесса bridge |
-| `TaskSnapshot` | `codex/task_state.py` | Telegram Codex: публичные assistant/reasoning events и output, до 32 событий; память Codex Runtime |
-| Codex `History` | `codex/history.py` | SQLite-история завершённых prompt/answer turns с ограничением хранения; переживает перезапуск |
-| Agent `Session` | `agent/session.py` | История AgentLoop и usage на диске; не является журналом всех Web transport events |
+| Компонент | Ответственность |
+|---|---|
+| `TaskJournal` | ID, owner/session/request, lifecycle, public output, последовательность событий |
+| `AgentTask` в `agent/runtime.py` | Один запуск, запись общих LoopEvents и transient lease сессии |
+| `WebTask`, `Bridge.Job` | Только временные asyncio task и approval handles; не владеют долговременными статусами, результатами и историей событий |
+| Codex `History`, Agent `Session` | Диалоговая история, настройки, usage и контекст для модели; не канонический статус выполнения |
 
-Эти структуры не следует механически объединять: они имеют разные владельцы,
-сценарии доступа и типы данных. Но у них повторяются понятия task ID, status,
-event sequence, public output и retention. Это подтверждённая область для
-проектирования общего контракта и правил восстановления.
+Старый `TaskRegistry` удалён. Автоматические волны AgentLoop выполняются в
+одной записи; ручное продолжение создаёт новый запуск, сохраняя
+`Session.task_state` как контекст продолжения, а не как live status.
+
+AgentLoop удерживает файловую блокировку по owner/session, общую между
+Telegram и Web. При чтении или новом запуске записи без живой блокировки
+помечаются `interrupted`; recovery не перезапускает модель, не восстанавливает
+опасные подтверждения и не вмешивается в чужую живую сессию. Codex делает
+аналогичное восстановление под эксклюзивным manager lock при startup.
+Параллельные разные сессии не блокируются Agent lease (существующие
+workspace locks и ограничения интерфейсов по-прежнему действуют).
+Отмена Agent-задачи и approvals выполняются в интерфейсе-источнике.
+Прежние диалоговые истории сохраняются; публичные события доступны через
+journal cursor, без потери уже записанных событий при рестарте.
 
 ### Публичные сообщения модели
 
@@ -131,7 +144,7 @@ event sequence, public output и retention. Это подтверждённая 
 | AgentLoop | `agent/loop.py`, `agent/runtime.py`, `agent/session.py` |
 | LLM | `llm/client.py`, `llm/router.py`, `llm/providers.py` |
 | Инструменты | `tools/registry.py`, `tools/` |
-| Codex | `codex/manager.py`, `codex/task_state.py`, `codex/history.py` |
+| Codex и журнал | `codex/manager.py`, `tasks/journal.py`, `codex/history.py` |
 | Telegram | `telegram/handlers/`, `telegram/codex_runtime.py`, `telegram/codex_bridge.py` |
 | Web/PWA | `web.py`, `web/` |
 | Общая безопасность | `workspace_lock.py`, `web_auth.py`, `log_safety.py` |

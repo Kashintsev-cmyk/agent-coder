@@ -10,7 +10,9 @@ import struct
 from contextlib import suppress
 from pathlib import Path
 
-MAX_REQUEST = 96 * 1024
+from agent_coder.image_attachment import MAX_IMAGE_REQUEST
+
+MAX_REQUEST = MAX_IMAGE_REQUEST + 32 * 1024
 MAX_RESPONSE = 512 * 1024
 
 

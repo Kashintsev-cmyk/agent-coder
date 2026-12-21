@@ -3,13 +3,13 @@
 import hashlib
 import json
 import os
-import re
 import sqlite3
 import stat
 from contextlib import closing
 from pathlib import Path
 
-from agent_coder.log_safety import mask_secrets
+from agent_coder.log_safety import PUBLIC_SECRET_ENV_NAMES
+from agent_coder.log_safety import public_text as public_text
 
 DISPLAY_TURNS = 8
 SESSION_TURNS = 30
@@ -17,52 +17,13 @@ TOTAL_TURNS = 1000
 MESSAGE_BYTES = 8000
 OUTPUT_BYTES = 48000
 
-_EXTRA = re.compile(
-    r"((?:WEB_SESSION_SECRET|GITHUB_TOKEN|GH_TOKEN|PASSWORD|CLIENT_SECRET)"
-    r"\s*[=:]\s*)\S+",
-    re.IGNORECASE,
-)
-_PEM = re.compile(
-    r"-----BEGIN [^-\r\n]*PRIVATE KEY-----.*?"
-    r"(?:-----END [^-\r\n]*PRIVATE KEY-----|\Z)",
-    re.DOTALL,
-)
-_TOKEN = re.compile(
-    r"\b(?:\d{6,16}:[A-Za-z0-9_-]{25,}|gh[pousr]_[A-Za-z0-9_]{16,}"
-    r"|github_pat_[A-Za-z0-9_]{16,})\b"
-)
-
-
-_ENV_NAMES = (
-    "WEB_SESSION_SECRET",
-    "TELEGRAM_TOKEN",
-    "OPENAI_API_KEY",
-    "ROUTERAI_API_KEY",
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-)
-
-
-def public_text(text: str, limit: int = OUTPUT_BYTES) -> str:
-    """Best-effort redaction before UTF-8 bounding or persistence."""
-    for name in _ENV_NAMES:
-        value = os.getenv(name, "")
-        if len(value) >= 8:
-            text = text.replace(value, "<hidden>")
-    text = _PEM.sub("<hidden>", text)
-    text = mask_secrets(text)
-    text = _EXTRA.sub(lambda match: match.group(1) + "<hidden>", text)
-    text = _TOKEN.sub("<hidden>", text)
-    text = "".join(ch for ch in text if ch >= " " or ch in "\n\r\t")
-    raw = text.encode("utf-8", errors="replace")
-    if len(raw) <= limit:
-        return raw.decode("utf-8")
-    return raw[:limit].decode("utf-8", errors="ignore") + "\n[Текст ограничен]"
-
 
 def stream_snapshot(text: str) -> str:
     """Never expose a partial, whitespace-delimited token from a delta."""
-    if any(any(ch.isspace() for ch in os.getenv(name, "")) for name in _ENV_NAMES):
+    if any(
+        any(ch.isspace() for ch in os.getenv(name, ""))
+        for name in PUBLIC_SECRET_ENV_NAMES
+    ):
         return ""
     end = len(text)
     while end and not text[end - 1].isspace():

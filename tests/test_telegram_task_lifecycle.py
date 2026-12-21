@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent_coder.agent.loop import LoopEvents, LoopResult
 from agent_coder.telegram.handlers import task as task_handlers
 
 
@@ -82,7 +83,17 @@ class _FakeRunner:
         pass
 
     def events(self):
-        return SimpleNamespace()
+        async def deny(_call):
+            return False
+
+        return LoopEvents(
+            on_assistant_text=lambda _: None,
+            on_tool_call=lambda _: None,
+            on_tool_result=lambda *_: None,
+            on_usage=lambda _: None,
+            on_error=lambda _: None,
+            request_approval=deny,
+        )
 
     async def flush(self) -> None:
         pass
@@ -108,7 +119,7 @@ async def test_auto_continue_runs_next_wave_then_shows_continue_button(
     monkeypatch.setattr(task_handlers.config, "MAX_AUTO_CONTINUE", 1)
     monkeypatch.setattr(task_handlers.executor_state, "codex_enabled", lambda: False)
     results = [
-        SimpleNamespace(
+        LoopResult(
             watchdog_triggered=False,
             provider_error=False,
             cost_limit_reached=False,
@@ -117,7 +128,7 @@ async def test_auto_continue_runs_next_wave_then_shows_continue_button(
             iterations_used=2,
             files_changed=True,
         ),
-        SimpleNamespace(
+        LoopResult(
             watchdog_triggered=False,
             provider_error=False,
             cost_limit_reached=False,
@@ -168,7 +179,7 @@ async def test_auto_continue_stops_when_wave_has_no_progress(monkeypatch) -> Non
 
         async def run(self, text, *, images, continuation):
             calls.append((text, continuation))
-            return SimpleNamespace(
+            return LoopResult(
                 watchdog_triggered=False,
                 provider_error=False,
                 cost_limit_reached=False,
@@ -213,7 +224,7 @@ async def test_completed_task_sends_explicit_summary_without_continue_button(
             pass
 
         async def run(self, text, *, images, continuation):
-            return SimpleNamespace(
+            return LoopResult(
                 watchdog_triggered=False,
                 provider_error=False,
                 cost_limit_reached=False,
@@ -294,6 +305,7 @@ async def test_cancellation_closes_task_and_cleans_running_state(monkeypatch) ->
     ended: list[bool] = []
     saved: list[bool] = []
     session = SimpleNamespace(
+        id="cancel-session",
         task_state={"id": "task-1"},
         yolo=False,
         end_task=lambda: ended.append(True),

@@ -15,9 +15,10 @@ from aiogram import Bot, F
 from aiogram.types import CallbackQuery, Message
 
 from agent_coder.agent.loop import summarize_result as loop_result_summary
-from agent_coder.agent.runtime import AgentRuntime
+from agent_coder.agent.runtime import AgentRuntime, AgentTask
 from agent_coder.agent.session import Session
 from agent_coder.config import config
+from agent_coder.tasks.journal import TaskConflict
 from agent_coder.telegram import codex_runtime, executor_state, keyboards
 from agent_coder.telegram.renderer import html_escape
 from agent_coder.tools import ToolRegistry, build_registry
@@ -675,6 +676,10 @@ async def _run_task(
     """
     agent: AgentRuntime | None = None
     runner: _TaskRunner | None = None
+    journal_task: AgentTask | None = None
+    result = None
+    status = "error"
+    error = ""
     try:
         from agent_coder.llm.providers import executor_for
 
@@ -683,6 +688,27 @@ async def _run_task(
         ):
             await bot.send_message(chat_id, "Эта задача требует Agent Coder.")
             return
+        try:
+            journal_task = await AgentTask.begin(
+                chat_id,
+                session.id,
+                task_text,
+                origin="telegram",
+                message_count=len(getattr(session, "messages", [])),
+            )
+        except TaskConflict:
+            await bot.send_message(chat_id, "⚠️ Эта сессия уже выполняет задачу.")
+            return
+        if isinstance(session, Session):
+            fresh = Session.load(session.id)
+            if (
+                fresh is None
+                or fresh.chat_id != chat_id
+                or fresh.updated_at != session.updated_at
+            ):
+                status = "cancelled"
+                await bot.send_message(chat_id, "Сессия изменилась. Повтори запрос.")
+                return
         status_msg = await bot.send_message(chat_id, "⏺ Начинаю...")
         runner = _TaskRunner(
             bot,
@@ -701,6 +727,7 @@ async def _run_task(
             registry=registry,
             events=runner.events(),
             yolo=session.yolo,
+            journal_task=journal_task,
         )
         await agent.start()
 
@@ -720,6 +747,7 @@ async def _run_task(
                 images=current_images,
                 continuation=is_continuation,
             )
+            status = "complete" if getattr(result, "completed", False) else "stopped"
             session.save()
             await runner.flush()
 
@@ -823,6 +851,8 @@ async def _run_task(
             return
 
     except asyncio.CancelledError:
+        status = "cancelled"
+        result = None
         session.end_task()
         with suppress(Exception):
             session.save()
@@ -831,6 +861,9 @@ async def _run_task(
                 await bot.send_message(chat_id, "⏹ Отменено")
         raise
     except Exception as e:
+        status = "error"
+        result = None
+        error = str(e)
         logger.exception("task failed")
         # Задача не должна оставаться «активной» после падения: иначе кнопка
         # «Продолжить» вводит в заблуждение и продолжает мёртвый task_state.
@@ -850,7 +883,13 @@ async def _run_task(
                 await agent.close()
             except Exception as e:
                 logger.warning("AgentRuntime.close() failed: %s", e)
-        _running.pop(chat_id, None)
+        try:
+            if journal_task is not None:
+                await journal_task.finish(status, result, error=error)
+        except Exception:
+            logger.exception("Agent task journal finalization failed")
+        finally:
+            _running.pop(chat_id, None)
 
 
 @router.callback_query(F.data.startswith("cxapprove:"))

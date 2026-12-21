@@ -7,14 +7,15 @@ from unittest.mock import AsyncMock
 import pytest
 
 from agent_coder.codex.history import History
-from agent_coder.codex.task_state import TaskRegistry
+from agent_coder.tasks.journal import TaskJournal
 from agent_coder.telegram import codex_bridge, codex_runtime
 
 
 @pytest.fixture
 def history_context(tmp_path, monkeypatch):
     store = History(tmp_path / "private" / "history.sqlite3")
-    registry = TaskRegistry()
+    monkeypatch.setattr(codex_runtime.config, "SESSIONS_DIR", tmp_path)
+    journal = TaskJournal()
     bridge = codex_bridge.Bridge()
 
     session = SimpleNamespace(
@@ -26,12 +27,11 @@ def history_context(tmp_path, monkeypatch):
 
     monkeypatch.setattr(codex_bridge.config, "TELEGRAM_USER_ID", 100)
     monkeypatch.setattr(codex_bridge, "history_store", lambda: store)
-    monkeypatch.setattr(codex_runtime, "task_registry", registry)
     monkeypatch.setattr(codex_runtime, "manager", lambda: manager)
     monkeypatch.setattr(bridge, "codex_session", AsyncMock(return_value=session))
     monkeypatch.setattr(bridge, "session_json", AsyncMock(return_value={}))
 
-    return bridge, store, registry
+    return bridge, store, journal
 
 
 async def detail(bridge):
@@ -65,12 +65,20 @@ async def test_detail_returns_history_revision(history_context):
 
 @pytest.mark.asyncio
 async def test_detail_excludes_active_request(history_context):
-    bridge, store, registry = history_context
+    bridge, store, journal = history_context
 
     store.record("100", "default", "session-a", "r1", "first", "answer")
     store.record("100", "default", "session-a", "r2", "active", "reply")
 
-    registry.start(100, "default", "session-a", "task-a", "r2", "active")
+    await journal.create(
+        "task-a",
+        ("telegram", "100", "100"),
+        "codex",
+        "session-a",
+        "r2",
+        executor_task_id="task-a",
+        metadata={"profile": "default", "prompt": "active"},
+    )
 
     result = await detail(bridge)
 
@@ -105,14 +113,23 @@ async def test_detail_history_unavailable(history_context, monkeypatch):
 async def test_detail_keeps_task_identity_during_completion(
     history_context, monkeypatch
 ):
-    bridge, store, registry = history_context
+    bridge, store, journal = history_context
 
-    snapshot = registry.start(100, "default", "session-a", "task-a", "r1", "prompt")
+    identity = ("telegram", "100", "100")
+    await journal.create(
+        "task-a",
+        identity,
+        "codex",
+        "session-a",
+        "r1",
+        executor_task_id="task-a",
+        metadata={"profile": "default", "prompt": "prompt"},
+    )
 
     original = store.read_with_revision
 
     async def complete_during_serialization(*args, **kwargs):
-        snapshot.finish("completed", "answer")
+        await journal.set_status("task-a", identity, "complete", output="answer")
         return {}
 
     monkeypatch.setattr(bridge, "session_json", complete_during_serialization)
@@ -121,7 +138,9 @@ async def test_detail_keeps_task_identity_during_completion(
 
     result = await detail(bridge)
 
-    assert snapshot.finished
+    persisted = await journal.read("task-a", identity)
+    assert persisted is not None
+    assert persisted["status"] == "complete"
     assert result["active_task"]["id"] == "cx:runtime:task-a"
     assert result["session"]["active_task_id"] == result["active_task"]["id"]
     assert result["messages"] == []

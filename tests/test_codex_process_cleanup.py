@@ -144,7 +144,7 @@ async def test_cancel_prefers_selected_and_respects_owner(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cancel_during_admission_cleans_manager_task(monkeypatch):
-    identity = object()
+    identity = rt.OwnerRef("telegram", "1", "1")
     started = asyncio.Event()
     release = asyncio.Event()
 

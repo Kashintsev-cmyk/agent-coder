@@ -28,9 +28,14 @@ This change does not alter the Codex sandbox, systemd, sudo or network policy.
 Tests run in bwrap, with new user, network, PID, IPC and UTS namespaces,
 a read-only selected workspace, /usr as read-only system runtime,
 private /tmp, no host HOME, /run, systemd socket or sibling projects.
-Git metadata and project work/cache directories are masked. Only a
-standalone clone is supported. Obvious sensitive paths and links are
-rejected; never put credentials or production data in a test clone.
+Git metadata and project work/cache directories are masked. Standalone
+clones reject obvious sensitive paths and links. Checks of the primary
+`agent-coder` repository use a temporary read-only snapshot of tracked
+and non-ignored working files, including uncommitted changes. Recognized
+sensitive paths are omitted, links are refused, and the local virtual
+environment is mounted separately read-only. Checkpoint permissions are
+independent of this snapshot. Never put credentials or production data in
+test source files.
 This is not a content scanner, nor a resource quota. Tests requiring
 writes to the source directory must use temporary fixtures instead.
 No host dependency install, arbitrary shell, network fallback, or sudo.

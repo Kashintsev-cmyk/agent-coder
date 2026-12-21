@@ -60,6 +60,7 @@ from agent_coder.agent.verification import (
 from agent_coder.agent.work_state import WorkStateHandle, make_read_digest
 from agent_coder.agent.workspace_rules import agents_md_signature
 from agent_coder.config import config
+from agent_coder.image_attachment import ImageAttachment
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.router import RouterState, router
 from agent_coder.llm.types import LLMError, ToolCall, Usage
@@ -1719,6 +1720,9 @@ def _build_user_content(task: str, images: list | None) -> str | list[dict[str, 
         return task
     blocks: list[dict[str, Any]] = [{"type": "text", "text": task}]
     for path in images:
+        if isinstance(path, ImageAttachment):
+            blocks.append({"type": "image_url", "image_url": {"url": path.url}})
+            continue
         try:
             raw = Path(path).read_bytes()
         except OSError as e:

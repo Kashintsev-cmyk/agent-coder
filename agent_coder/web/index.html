@@ -192,9 +192,17 @@
             <textarea id="prompt" maxlength="12000" rows="1"
               placeholder="Опишите задачу…" aria-label="Ваше сообщение"
               required></textarea>
+            <div id="prompt-image-preview" class="prompt-image-preview hidden">
+              <img id="prompt-image-thumbnail" alt="Прикреплённое фото">
+              <button id="prompt-image-remove" class="round-btn" type="button"
+                aria-label="Удалить фото" title="Удалить фото">×</button>
+            </div>
             <div class="composer-toolbar">
               <label class="round-btn" for="prompt-file" title="Прикрепить MD/TXT" aria-label="Прикрепить MD/TXT">＋</label>
               <input id="prompt-file" type="file" accept=".md,.txt,.markdown,text/plain,text/markdown" class="hidden">
+              <button id="prompt-image-open" type="button" class="round-btn"
+                aria-controls="prompt-image" aria-label="Прикрепить фото" title="Прикрепить фото">📷</button>
+              <input id="prompt-image" type="file" accept="image/*" class="hidden">
               <button id="settings-toggle" type="button" class="round-btn" aria-expanded="false"
                 aria-controls="settings-panel" aria-label="Параметры запуска" title="Параметры">⚙</button>
               <div id="setting-pills" class="setting-pills"></div>

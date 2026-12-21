@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 from aiogram import Bot, F
@@ -863,7 +864,21 @@ async def cb_delete_confirm(query: CallbackQuery) -> None:
         await query.answer()
         return
 
-    session.delete()
+    from agent_coder.agent.runtime import agent_owner
+    from agent_coder.tasks.journal import TaskConflict, TaskJournal
+
+    journal = TaskJournal()
+    identity = agent_owner(message.chat.id)
+    try:
+        fd = journal.agent_session_lock(identity, session.id)
+    except TaskConflict:
+        await query.answer("Сначала заверши задачу в этой сессии.", show_alert=True)
+        return
+    try:
+        await journal.interrupt_active(identity, "agent", session_id=session.id)
+        session.delete()
+    finally:
+        os.close(fd)
     active_id = tg_state.get_active_session(query.message.chat.id)
     if active_id == sid:
         tg_state.clear_active_session(query.message.chat.id)
@@ -944,6 +959,36 @@ async def _send_history_preview(source, session: Session) -> None:
             lines.append(f"🤖 {a}")
             lines.append("")
         text = "\n".join(lines)
+
+    # Dialog history remains separate from the journal of execution runs.
+    from agent_coder.agent.runtime import agent_owner
+    from agent_coder.tasks.journal import TaskJournal
+
+    if session.chat_id:
+        journal = TaskJournal()
+        identity = agent_owner(session.chat_id)
+        try:
+            await journal.agent_active(identity, session.id)
+            runs = await journal.recent_for_session(
+                identity, session.id, executor="agent", limit=3
+            )
+            if runs:
+                labels = {
+                    "queued": "в очереди",
+                    "running": "в работе",
+                    "waiting_approval": "ожидает подтверждения",
+                    "complete": "завершена",
+                    "error": "ошибка",
+                    "cancelled": "отменена",
+                    "stopped": "остановлена",
+                    "interrupted": "прервана",
+                }
+                text += "\n<b>Последние задачи</b>\n" + "\n".join(
+                    f"• {labels.get(run['status'], run['status'])}: {esc(run['prompt'][:100])}"
+                    for run in runs
+                )
+        except (OSError, RuntimeError):
+            logger.warning("Agent task history unavailable", exc_info=True)
 
     # Кнопки: экспорт + назад
     kb = InlineKeyboardMarkup(

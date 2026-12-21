@@ -10,6 +10,7 @@ journalctl / логи CI. Модуль даёт:
 from __future__ import annotations
 
 import logging
+import os
 import re
 
 # Каждый паттерн: (имя, regex с группой-префиксом). Префикс остаётся,
@@ -39,6 +40,49 @@ def mask_secrets(text: str) -> str:
     for _name, pat in _SECRET_PATTERNS:
         text = pat.sub(lambda m: m.group(1) + "<hidden>", text)
     return text
+
+
+_EXTRA = re.compile(
+    r"((?:WEB_SESSION_SECRET|GITHUB_TOKEN|GH_TOKEN|PASSWORD|CLIENT_SECRET)"
+    r"\s*[=:]\s*)\S+",
+    re.IGNORECASE,
+)
+_PEM = re.compile(
+    r"-----BEGIN [^-\r\n]*PRIVATE KEY-----.*?"
+    r"(?:-----END [^-\r\n]*PRIVATE KEY-----|\Z)",
+    re.DOTALL,
+)
+_TOKEN = re.compile(
+    r"\b(?:\d{6,16}:[A-Za-z0-9_-]{25,}|gh[pousr]_[A-Za-z0-9_]{16,}"
+    r"|github_pat_[A-Za-z0-9_]{16,})\b"
+)
+
+
+PUBLIC_SECRET_ENV_NAMES = (
+    "WEB_SESSION_SECRET",
+    "TELEGRAM_TOKEN",
+    "OPENAI_API_KEY",
+    "ROUTERAI_API_KEY",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+)
+
+
+def public_text(text: str, limit: int = 48000) -> str:
+    """Best-effort redaction before UTF-8 bounding or persistence."""
+    for name in PUBLIC_SECRET_ENV_NAMES:
+        value = os.getenv(name, "")
+        if len(value) >= 8:
+            text = text.replace(value, "<hidden>")
+    text = _PEM.sub("<hidden>", text)
+    text = mask_secrets(text)
+    text = _EXTRA.sub(lambda match: match.group(1) + "<hidden>", text)
+    text = _TOKEN.sub("<hidden>", text)
+    text = "".join(ch for ch in text if ch >= " " or ch in "\n\r\t")
+    raw = text.encode("utf-8", errors="replace")
+    if len(raw) <= limit:
+        return raw.decode("utf-8")
+    return raw[:limit].decode("utf-8", errors="ignore") + "\n[Текст ограничен]"
 
 
 # Разделитель в теге DSML: ASCII-пайп `|` (U+007C) или FULLWIDTH VERTICAL

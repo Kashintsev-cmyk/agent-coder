@@ -383,17 +383,18 @@ async def test_session_delete_rejects_active_task(
         delete=lambda: pytest.fail("active session must not be deleted"),
     )
     monkeypatch.setattr(web_module, "_session_owned", lambda *_: session)
-    state = client.server.app[web_module.APP_STATE]
-    state.tasks["active-task"] = web_module.WebTask(
-        task_id="active-task", session_id="owned-session"
+    record = await web_module.AgentTask.begin(
+        123, session.id, "live", origin="telegram"
     )
-
-    response = await client.post(
-        "/api/sessions/owned-session/delete",
-        json={},
-        headers=_authenticated_headers(client),
-    )
-    assert response.status == 409
+    try:
+        response = await client.post(
+            "/api/sessions/owned-session/delete",
+            json={},
+            headers=_authenticated_headers(client),
+        )
+        assert response.status == 409
+    finally:
+        await record.finish("cancelled")
 
 
 @pytest.mark.asyncio
@@ -618,3 +619,126 @@ async def test_pwa_install_icons(client):
         assert response.status == 200
         assert response.content_type == "image/png"
         assert (await response.read()).startswith(b"\x89PNG")
+
+
+@pytest.mark.asyncio
+async def test_codex_task_accepts_bounded_photo_after_authentication(
+    client, monkeypatch
+):
+    import base64
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 123)
+    rpc = AsyncMock(return_value={"task_id": "test"})
+    monkeypatch.setattr(web_module, "call", rpc)
+    path = "/api/sessions/cx:test/tasks"
+    headers = _authenticated_headers(client)
+    # JPEG envelope with a payload larger than the normal JSON body limit.
+    encoded = base64.b64encode(b"\xff\xd8\xff" + bytes(64 * 1024) + b"\xff\xd9")
+    image = f"data:image/jpeg;base64,{encoded.decode()}"
+    assert (
+        await client.post(path, json={"prompt": "test", "image": image})
+    ).status == 403
+    response = await client.post(
+        path, json={"prompt": "test", "image": image}, headers=headers
+    )
+    assert response.status == 202
+    assert rpc.await_args.args[1]["image"] == image
+
+    response = await client.post(
+        path, json={"prompt": "test", "image": "file:///etc/passwd"}, headers=headers
+    )
+    assert response.status == 400
+    assert rpc.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_agent_task_journal_web_lifecycle(client, monkeypatch, tmp_path, cancel):
+    import asyncio
+
+    from agent_coder.agent.loop import LoopResult
+    from agent_coder.llm.types import ToolCall
+    from agent_coder.tasks.journal import TaskJournal
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(
+        web_module, "_projects", lambda: [{"name": "workspace", "path": str(workspace)}]
+    )
+    session = web_module.Session.new(
+        str(workspace), web_module.catalog.default().id, chat_id=123
+    )
+    session.save()
+    approval_entered = asyncio.Event()
+
+    class FakeClient:
+        async def start(self):
+            pass
+
+        async def close(self):
+            pass
+
+    class FakeLoop:
+        def __init__(self, *, events, **_):
+            self.events = events
+
+        async def run(self, *_args, **_kwargs):
+            await self.events.on_assistant_text("public commentary")
+            await self.events.on_reasoning("public summary")
+            approval_entered.set()
+            allowed = await self.events.request_approval(
+                ToolCall("tool-id", "run_command", {"command": "echo ok"})
+            )
+            return LoopResult(completed=allowed, final_text="done")
+
+    monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", FakeClient)
+    monkeypatch.setattr("agent_coder.agent.runtime.AgentLoop", FakeLoop)
+
+    headers = _authenticated_headers(client)
+    response = await client.post(
+        f"/api/sessions/{session.id}/tasks", json={"prompt": "hello"}, headers=headers
+    )
+    assert response.status == 202
+    task_id = (await response.json())["task_id"]
+    app_state = client.server.app[web_module.APP_STATE]
+    live = app_state.tasks[task_id].task
+    await asyncio.wait_for(approval_entered.wait(), 5)
+    for _ in range(100):
+        response = await client.get(f"/api/tasks/{task_id}/events?after=0")
+        row = await response.json()
+        if row["status"] == "waiting_approval" and row["pending_approvals"]:
+            break
+        await asyncio.sleep(0.01)
+    assert row["status"] == "waiting_approval"
+    assert any(e.get("text") == "public commentary" for e in row["events"])
+    assert any(e.get("text") == "public summary" for e in row["events"])
+    request_id = row["pending_approvals"][0]
+    if cancel:
+        response = await client.post(
+            f"/api/tasks/{task_id}/cancel", json={}, headers=headers
+        )
+        assert response.status == 200
+    else:
+        response = await client.post(
+            f"/api/tasks/{task_id}/approval",
+            json={"request_id": request_id, "approve": "false"},
+            headers=headers,
+        )
+        assert response.status == 400
+        response = await client.post(
+            f"/api/tasks/{task_id}/approval",
+            json={"request_id": request_id, "approve": True},
+            headers=headers,
+        )
+        assert response.status == 200
+    await asyncio.wait_for(asyncio.gather(live, return_exceptions=True), 5)
+    assert task_id not in app_state.tasks
+    response = await client.get(f"/api/tasks/{task_id}/events")
+    row = await response.json()
+    assert row["status"] == ("cancelled" if cancel else "complete")
+    assert row["pending_approvals"] == []
+    assert await TaskJournal().read(task_id, web_module.agent_owner(124)) is None
+    assert (
+        await client.get(f"/api/tasks/{task_id}/events?after={row['sequence']}")
+    ).status == 200

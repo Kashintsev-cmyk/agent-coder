@@ -23,6 +23,7 @@ from agent_coder.codex.models import OwnerRef, TaskStatus
 from agent_coder.codex.protocol import policy, sandbox_policy
 from agent_coder.codex.store import _MIGRATIONS, SessionStore
 from agent_coder.codex.transport import CodexError
+from agent_coder.image_attachment import ImageAttachment
 
 OWNER = OwnerRef("test", "owner", "chat")
 OTHER = OwnerRef("test", "other", "chat")
@@ -229,13 +230,25 @@ class AsyncModelSettingsTests(unittest.IsolatedAsyncioTestCase):
                 "_call",
                 AsyncMock(side_effect=[response, {"turn": {"id": "turn"}}]),
             ) as rpc:
-                events = [event async for event in client.stream("test", resume=resume)]
+                image = (
+                    ImageAttachment("data:image/jpeg;base64,/9j//9k=")
+                    if resume
+                    else None
+                )
+                events = [
+                    event
+                    async for event in client.stream("test", resume=resume, image=image)
+                ]
                 self.assertEqual(len(events), 1)
                 method, thread = rpc.await_args_list[0].args
                 self.assertEqual(method, "thread/resume" if resume else "thread/start")
                 self.assertEqual(thread["config"], {"model_reasoning_effort": "high"})
                 self.assertEqual(thread["sandbox"], "read-only")
                 _, turn = rpc.await_args_list[1].args
+                inputs = [{"type": "text", "text": "test"}]
+                if image:
+                    inputs.append({"type": "image", "url": image.url})
+                self.assertEqual(turn["input"], inputs)
                 self.assertEqual(turn["model"], "model-a")
                 self.assertEqual(turn["effort"], "high")
                 self.assertEqual(turn["sandboxPolicy"], sandbox_policy(False))

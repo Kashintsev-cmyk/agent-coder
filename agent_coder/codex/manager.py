@@ -11,6 +11,7 @@ from time import monotonic
 from typing import Self
 from uuid import uuid4
 
+from agent_coder.image_attachment import ImageAttachment
 from agent_coder.workspace_lock import (
     WorkspaceLease,
     acquire,
@@ -536,6 +537,7 @@ class CodexSessionManager:
         *,
         request_id: str,
         admission_cancel: asyncio.Event | None = None,
+        image: ImageAttachment | None = None,
         on_quota=None,
     ) -> TaskHandle:
         check_id(request_id)
@@ -604,7 +606,7 @@ class CodexSessionManager:
                     check_cancel()
                     return await _join(
                         asyncio.create_task(
-                            self._admit(session, request_id, prompt, settings)
+                            self._admit(session, request_id, prompt, settings, image)
                         )
                     )
 
@@ -690,6 +692,7 @@ class CodexSessionManager:
         request_id: str,
         prompt: str,
         settings: ModelSettings,
+        image: ImageAttachment | None = None,
     ) -> TaskHandle:
         lease = await acquire(session.workspace)
         try:
@@ -707,7 +710,7 @@ class CodexSessionManager:
             handle = TaskHandle(task)
             self._active[task.id] = handle
             worker = asyncio.create_task(
-                self._run(session, task, prompt, lease, handle)
+                self._run(session, task, prompt, lease, handle, image)
             )
             self._workers.add(worker)
             worker.add_done_callback(self._workers.discard)
@@ -731,6 +734,7 @@ class CodexSessionManager:
         prompt: str,
         lease: WorkspaceLease,
         handle: TaskHandle,
+        image: ImageAttachment | None = None,
     ) -> None:
         owner = session.owner
 
@@ -800,7 +804,11 @@ class CodexSessionManager:
                 on_turn_started=turn_started,
             )
             async with client:
-                async for event in client.stream(prompt, resume=session.thread_id):
+                async for event in client.stream(
+                    prompt,
+                    resume=session.thread_id,
+                    **({"image": image} if image else {}),
+                ):
                     if event.get("method") == "account/rateLimits/updated":
                         data = event.get("params")
                         if isinstance(data, dict):

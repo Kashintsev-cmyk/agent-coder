@@ -23,9 +23,20 @@ def test_dev_project_allowed(home: Path) -> None:
     assert it._development_project(home / "bots" / "dev")
 
 
-def test_any_main_folder_allowed_copies_follow_grants(home: Path) -> None:
-    assert it._development_project(home / "bots" / "prod")
+def test_service_project_rejected_and_copy_requires_grant(home: Path) -> None:
+    assert not it._development_project(home / "bots" / "prod")
     assert not it._development_project(home / "bots" / "dev--copy")
+
+
+def test_missing_services_map_fails_closed(home: Path) -> None:
+    (home / ".local" / "bin" / "botproject").unlink()
+    assert not it._development_project(home / "bots" / "dev")
+
+
+def test_malformed_services_map_fails_closed(home: Path) -> None:
+    script = home / ".local" / "bin" / "botproject"
+    script.write_text("SERVICES={'dev': 'not-a-list'}\\n")
+    assert not it._development_project(home / "bots" / "dev")
 
 
 def test_outside_roots_and_worktrees_not_allowed(home: Path) -> None:

@@ -4,26 +4,40 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 
-from agent_coder.codex.task_state import TaskRegistry
+from agent_coder.tasks.journal import TaskJournal
 from agent_coder.telegram import codex_bridge, codex_runtime
 
 
-@pytest.fixture
-def shared(monkeypatch):
-    registry = TaskRegistry()
-    snapshot = registry.start(
-        100, "default", "session-a", "task-a", "request-a", "Test prompt"
-    )
+@pytest_asyncio.fixture
+async def shared(monkeypatch, tmp_path):
+    monkeypatch.setattr(codex_runtime.config, "SESSIONS_DIR", tmp_path)
 
-    snapshot.update_output("Partial answer ")
-    snapshot.reasoning("Public summary")
+    journal = TaskJournal()
+    identity = ("telegram", "100", "100")
+
+    await journal.create(
+        "task-a",
+        identity,
+        "codex",
+        "session-a",
+        "request-a",
+        executor_task_id="task-a",
+        metadata={"profile": "default", "prompt": "Test prompt"},
+    )
+    await journal.update_output("task-a", identity, "Partial answer ")
+    await journal.append(
+        "task-a",
+        identity,
+        "reasoning",
+        {"text": "Public summary"},
+    )
 
     mgr = SimpleNamespace(profile="default")
     session = SimpleNamespace(id="session-a", profile_id="default")
 
     monkeypatch.setattr(codex_runtime.config, "TELEGRAM_USER_ID", 100)
-    monkeypatch.setattr(codex_runtime, "task_registry", registry)
     monkeypatch.setattr(codex_runtime, "manager", lambda: mgr)
     monkeypatch.setattr(codex_runtime, "cancel", AsyncMock(return_value=True))
 
@@ -32,8 +46,8 @@ def shared(monkeypatch):
 
     return SimpleNamespace(
         bridge=bridge,
-        registry=registry,
-        snapshot=snapshot,
+        journal=journal,
+        identity=identity,
         manager=mgr,
         session=session,
         task_id="cx:runtime:task-a",
@@ -59,22 +73,32 @@ async def test_shared_events(shared):
     assert result["events"] == [
         {
             "id": 1,
+            "type": "created",
+            "executor": "codex",
+            "profile": "default",
+            "prompt": "Test prompt",
+        },
+        {
+            "id": 2,
             "type": "reasoning",
             "text": "Public summary",
-        }
+        },
     ]
 
     assert await action(shared, "events", after=0) == result
-    assert (await action(shared, "events", after=1))["events"] == []
+    assert (await action(shared, "events", after=1))["events"] == [result["events"][1]]
+    assert (await action(shared, "events", after=2))["events"] == []
 
 
 @pytest.mark.asyncio
 async def test_shared_completed_snapshot(shared):
-    shared.snapshot.finish("completed", "Final answer")
+    await shared.journal.set_status(
+        "task-a", shared.identity, "complete", output="Final answer"
+    )
 
     result = await action(shared, "events")
 
-    assert result["status"] == "completed"
+    assert result["status"] == "complete"
     assert result["output"] == "Final answer"
 
 
@@ -87,7 +111,9 @@ async def test_shared_cancel(shared):
 
 @pytest.mark.asyncio
 async def test_shared_cancel_finished_rejected(shared):
-    shared.snapshot.finish("completed", "Done")
+    await shared.journal.set_status(
+        "task-a", shared.identity, "complete", output="Done"
+    )
 
     with pytest.raises(codex_bridge.RpcError):
         await action(shared, "cancel")
@@ -156,27 +182,41 @@ async def test_shared_missing_task(shared):
         await action(shared, "events")
 
 
-def test_shared_active_discovery(shared):
-    assert shared.bridge.runtime_snapshot(shared.session) is shared.snapshot
+@pytest.mark.asyncio
+async def test_shared_active_discovery(shared):
+    snapshot = await shared.bridge.runtime_snapshot(shared.session)
+    assert snapshot is not None
+    assert snapshot["task_id"] == "task-a"
+    assert snapshot["request_id"] == "request-a"
+    assert snapshot["status"] == "running"
 
-    shared.snapshot.finish("completed", "Done")
+    await shared.journal.set_status(
+        "task-a", shared.identity, "complete", output="Done"
+    )
 
-    assert shared.bridge.runtime_snapshot(shared.session) is None
+    assert await shared.bridge.runtime_snapshot(shared.session) is None
 
 
-def test_shared_active_discovery_wrong_profile(shared):
+@pytest.mark.asyncio
+async def test_shared_active_discovery_wrong_profile(shared):
     shared.session.profile_id = "other"
 
-    assert shared.bridge.runtime_snapshot(shared.session) is None
+    assert await shared.bridge.runtime_snapshot(shared.session) is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("op", ["events", "cancel", "approval"])
-async def test_shared_registry_owner_isolation(shared, op):
-    foreign = shared.registry.start(
-        200, "default", "session-a", "foreign-task", "foreign-request", "Foreign prompt"
+async def test_shared_journal_owner_isolation(shared, op):
+    await shared.journal.create(
+        "foreign-task",
+        ("telegram", "200", "200"),
+        "codex",
+        "session-a",
+        "foreign-request",
+        executor_task_id="foreign-task",
+        metadata={"profile": "default", "prompt": "Foreign prompt"},
     )
-    shared.task_id = "cx:runtime:" + foreign.task_id
+    shared.task_id = "cx:runtime:foreign-task"
 
     with pytest.raises(codex_bridge.RpcError):
         await action(shared, op, user=100)

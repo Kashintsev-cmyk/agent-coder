@@ -110,3 +110,16 @@ def test_composer_toolbar_and_stats():
     assert "loadModels" in js
     assert "toggleWebSearch" in js
     assert "if (!text || !String(text).trim()) return;" in js
+
+
+def test_composer_preserves_stats_and_exposes_photo_picker():
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    css = (WEB / "style.css").read_text(encoding="utf-8")
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+
+    assert html.index('id="prompt-form"') < html.index('id="session-stats-bar"')
+    assert 'id="prompt-image" type="file" accept="image/*"' in html
+    assert 'id="prompt-file" type="file" accept=".md,.txt,.markdown' in html
+    assert "height: var(--visible-height, 100dvh)" in css
+    assert "height: 100vh" not in css
+    assert "window.visualViewport" in js
