@@ -274,6 +274,8 @@ async def execute(
             raise
         _active[key] = handle.id
         if journal_task_id:
+            if journal is None:
+                raise RuntimeError("Task journal unavailable")
             await journal.bind_executor_task(
                 journal_task_id, journal_identity, handle.id
             )
@@ -303,6 +305,8 @@ async def execute(
                     journal_id = handle.id
                 raise
             journal_id = handle.id
+        if journal is None or journal_id is None:
+            raise RuntimeError("Task journal unavailable")
         for warning in quota_events:
             await journal.append(
                 journal_id, journal_identity, "status", {"text": warning}

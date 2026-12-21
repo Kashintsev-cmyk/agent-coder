@@ -43,7 +43,7 @@ class QuotaDecision:
 
 
 def parse_windows(data: dict) -> tuple[QuotaWindow, ...]:
-    result = {}
+    result: dict[tuple[str, str], QuotaWindow] = {}
     extra = data.get("rateLimitsByLimitId")
     snapshots = [
         ("codex", data.get("rateLimits")),
@@ -204,7 +204,7 @@ def decide(
 
 
 def windows(data: Message) -> dict[str, tuple[int, str]]:
-    result = {}
+    result: dict[str, tuple[int, str]] = {}
 
     for window in parse_windows(data):
         length = window.duration_minutes

@@ -156,7 +156,7 @@ class ProviderClient:
     """Provider-specific HTTP requests; credentials never sent to another provider."""
 
     def __init__(self) -> None:
-        self.token = ""
+        self.token: str | None = None
         self.expires = 0.0
         self.lock = asyncio.Lock()
 
@@ -182,10 +182,11 @@ class ProviderClient:
             )
             response.raise_for_status()
             data = response.json()
-            self.token = data["access_token"]
+            token: str = data["access_token"]
+            self.token = token
             expiry = float(data["expires_at"])
             self.expires = expiry / 1000 if expiry > 1e12 else expiry
-            return self.token
+            return token
 
     async def chat(
         self,
