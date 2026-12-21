@@ -8,7 +8,7 @@ import subprocess
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from time import monotonic
-from typing import Self
+from typing import Literal, Self
 from uuid import uuid4
 
 from agent_coder.image_attachment import ImageAttachment
@@ -618,7 +618,7 @@ class CodexSessionManager:
                 "Разрешить запуск одного запроса Codex?"
             )
 
-            approval_task = asyncio.create_task(
+            approval_task = asyncio.ensure_future(
                 self._approve(session, request_id, operation)
             )
             cancel_task = (
@@ -626,7 +626,9 @@ class CodexSessionManager:
                 if admission_cancel is not None
                 else None
             )
-            waiting = {approval_task}
+            waiting: set[asyncio.Future[bool] | asyncio.Future[Literal[True]]] = {
+                approval_task
+            }
             if cancel_task is not None:
                 waiting.add(cancel_task)
 

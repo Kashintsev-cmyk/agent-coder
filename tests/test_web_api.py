@@ -742,3 +742,32 @@ async def test_agent_task_journal_web_lifecycle(client, monkeypatch, tmp_path, c
     assert (
         await client.get(f"/api/tasks/{task_id}/events?after={row['sequence']}")
     ).status == 200
+
+
+@pytest.mark.asyncio
+async def test_task_events_missing_after_recovery(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    read = AsyncMock(
+        side_effect=[
+            {
+                "executor": "agent",
+                "status": "running",
+                "session_id": "test-session",
+            },
+            None,
+        ]
+    )
+
+    monkeypatch.setattr(web_module.TaskJournal, "read", read)
+    monkeypatch.setattr(
+        web_module.TaskJournal, "agent_active", AsyncMock(return_value=None)
+    )
+
+    response = await client.get(
+        "/api/tasks/test-task/events",
+        headers=_authenticated_headers(client),
+    )
+
+    assert response.status == 404
+    assert read.await_count == 2

@@ -464,3 +464,27 @@ async def test_quota_exhausted_after_confirmation(
         assert exc.value.decision.action == QuotaAction.BLOCK
         saved = await manager.get_session(OWNER, session.id)
         assert saved.last_task_id is None
+
+
+async def test_quota_approval_accepts_future(tmp_path, binary, monkeypatch):
+    from agent_coder.codex.limits import QuotaAction, QuotaDecision
+
+    root = project(tmp_path, "ok")
+
+    def approve(*args):
+        future = asyncio.get_running_loop().create_future()
+        future.set_result(True)
+        return future
+
+    async def quota():
+        return QuotaDecision(QuotaAction.CONFIRM, 10, "test")
+
+    async with CodexSessionManager(
+        tmp_path / "db", binary, [root], approve=approve
+    ) as manager:
+        monkeypatch.setattr(manager, "_quota_decision_locked", quota)
+        session = await manager.create_session(OWNER, root)
+        handle = await manager.submit(
+            OWNER, session.id, "hello", request_id="quota-future"
+        )
+        assert (await handle.wait()).status == T.COMPLETED

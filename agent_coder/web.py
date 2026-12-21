@@ -710,7 +710,8 @@ async def start_task(request: web.Request) -> web.Response:
             prompt=payload.get("prompt"),
             **({"image": image.url} if image else {}),
         )
-    assert session is not None
+    if session is None:
+        return _json_response({"error": "session not found"}, 404)
     prompt = str(payload.get("prompt", "")).strip()
     if not prompt or len(prompt) > 12_000:
         return _json_response({"error": "prompt must be 1..12000 characters"}, 400)
@@ -921,6 +922,8 @@ async def task_events(request: web.Request) -> web.Response:
     if snapshot["status"] in {"queued", "running", "waiting_approval"}:
         await journal.agent_active(identity, snapshot["session_id"])
         snapshot = await journal.read(task_id, identity, after=after)
+        if not snapshot or snapshot["executor"] != "agent":
+            return _json_response({"error": "task not found"}, 404)
     live = request.app[APP_STATE].tasks.get(task_id)
     if live and snapshot["status"] == "waiting_approval" and live.record.approval_id:
         # The durable event can become visible just before the callback installs its Future.
