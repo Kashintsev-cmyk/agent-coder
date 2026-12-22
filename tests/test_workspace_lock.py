@@ -3,6 +3,7 @@
 import asyncio
 import os
 import shlex
+import signal
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -163,15 +164,24 @@ async def test_crashed_codex_owner_with_live_child(tmp_path, binary):
     root = tmp_path / "child"
     root.mkdir()
     script = """
-import asyncio, os, sys
+import asyncio, os, signal, sys
 from pathlib import Path
 from agent_coder.codex import CodexClient
+
+def parent(pid):
+    stat=Path(f"/proc/{pid}/stat").read_text()
+    return int(stat.rpartition(")")[2].split()[1])
 
 async def main():
     root=Path(sys.argv[1])
     async with CodexClient(root,Path(sys.argv[2])):
         while not (root/"child.pid").exists() or not (root/"child.pid").read_text():
             await asyncio.sleep(0.01)
+        # child -> app-server -> supervisor, which owns the inherited lease.
+        # Freeze it so cleanup cannot outrun the assertions in the test.
+        supervisor=parent(parent(int((root/"child.pid").read_text())))
+        (root/"supervisor.pid").write_text(str(supervisor))
+        os.kill(supervisor,signal.SIGSTOP)
         os._exit(47)
 asyncio.run(main())
 """
@@ -180,15 +190,21 @@ asyncio.run(main())
     )
     assert await asyncio.wait_for(proc.wait(), 10) == 47
     child = int((root / "child.pid").read_text())
+    supervisor = int((root / "supervisor.pid").read_text())
     try:
-        await asyncio.sleep(0.15)
         os.kill(child, 0)
         work = AsyncMock()
         assert "занята" in (await loop_for(root, work).run("busy")).error_message
         work.assert_not_awaited()
     finally:
-        os.kill(child, 9)
-    (await acquire(root, timeout=3)).release()
+        os.kill(supervisor, signal.SIGCONT)
+    # The child ignores SIGTERM: the lease is released only once it is reaped.
+    lease = await acquire(root, timeout=10)
+    try:
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
+    finally:
+        lease.release()
 
 
 @pytest.mark.parametrize("cancel", [False, True])
