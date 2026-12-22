@@ -17,7 +17,7 @@ from aiogram.types import CallbackQuery, Message
 from agent_coder.config import config
 from agent_coder.scaffold import prepare_initial_commit
 from agent_coder.shell_runner import run_shell
-from agent_coder.telegram import codex_menu, keyboards
+from agent_coder.telegram import keyboards, panels
 from agent_coder.telegram.renderer import html_escape
 
 from .project_utils import (
@@ -140,7 +140,7 @@ async def cmd_ghnew(message: Message) -> None:
         )
         return
 
-    await codex_menu.open_panel(
+    await panels.open_panel(
         message,
         f"🐙 Создать <b>{html_escape(parts[1])}</b>, выполнить uv lock, первый commit и push?\n\nВыбери приватность репозитория:",
         reply_markup=keyboards.gh_private_keyboard(callback),
@@ -172,7 +172,7 @@ async def cb_ghnew_create(query: CallbackQuery) -> None:
 
     target = (_PROJECTS_DEFAULT_DIR / name).resolve()
     if target.exists():
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"❌ <code>{html_escape(str(target))}</code> уже существует.",
             replace=True,
@@ -180,7 +180,7 @@ async def cb_ghnew_create(query: CallbackQuery) -> None:
         await query.answer()
         return
 
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"⏺ Создаю {label} репо <b>{html_escape(name)}</b>…",
         replace=True,
@@ -194,14 +194,14 @@ async def cb_ghnew_create(query: CallbackQuery) -> None:
         html_url = await _gh_create_and_push(name, private=private, path=path)
     except Exception as e:
         logger.exception("ghnew failed")
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"❌ Не удалось:\n<code>{html_escape(str(e))}</code>",
             replace=True,
         )
         return
 
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"✅ Готово\n\n"
         f"📁 Локально: <code>{html_escape(str(path))}</code>\n"
@@ -213,7 +213,7 @@ async def cb_ghnew_create(query: CallbackQuery) -> None:
 
 @panel_callbacks(F.data == "gh:skip")
 async def cb_ghnew_skip(query: CallbackQuery) -> None:
-    await codex_menu.edit_panel(query.message, "⏭ Пропущено.", replace=True)
+    await panels.edit_panel(query.message, "⏭ Пропущено.", replace=True)
     await query.answer()
 
 
@@ -328,7 +328,7 @@ async def cmd_clone(message: Message) -> None:
 @panel_callbacks(F.data == "ghnew_hint")
 async def cb_ghnew_hint(query: CallbackQuery) -> None:
     if not config.GITHUB_TOKEN:
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             "🌐 <b>Создать репо на GitHub</b>\n\n"
             "❌ <code>GITHUB_TOKEN</code> не задан в <code>.env</code>.\n"
@@ -337,7 +337,7 @@ async def cb_ghnew_hint(query: CallbackQuery) -> None:
         )
         await query.answer()
         return
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         "🌐 <b>Создать репо на GitHub</b>\n\n"
         "Отправь: <code>/ghnew my-project</code>\n\n"
@@ -351,7 +351,7 @@ async def cb_ghnew_hint(query: CallbackQuery) -> None:
 
 @panel_callbacks(F.data == "clone_hint")
 async def cb_clone_hint(query: CallbackQuery) -> None:
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         "🐙 <b>Клонировать репозиторий</b>\n\n"
         "Отправь: <code>/clone user/repo</code>\n\n"
@@ -383,7 +383,7 @@ async def cb_gh_offer_create(query: CallbackQuery) -> None:
         await query.answer("Проект не найден", show_alert=True)
         return
 
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"⏺ Создаю {label} репо <b>{html_escape(name)}</b> на GitHub…",
         replace=True,
@@ -394,7 +394,7 @@ async def cb_gh_offer_create(query: CallbackQuery) -> None:
         html_url = await _gh_create_and_push(name, private=private, path=path)
     except Exception as e:
         logger.exception("gh offer create failed")
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"⚠️ Локально проект есть, но на GitHub не удалось:\n"
             f"<code>{html_escape(str(e))}</code>\n\n"
@@ -403,7 +403,7 @@ async def cb_gh_offer_create(query: CallbackQuery) -> None:
         )
         return
 
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"✅ Готово\n\n"
         f"📁 <code>{html_escape(str(path))}</code>\n"
@@ -421,7 +421,7 @@ async def cb_gh_offer_skip(query: CallbackQuery) -> None:
     if _validate_project_name(name) or path.is_symlink() or not path.is_dir():
         await query.answer("Проект не найден", show_alert=True)
         return
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"✅ Проект создан: <code>{html_escape(str(path))}</code>\n"
         f"<i>Без GitHub-репозитория.</i>",

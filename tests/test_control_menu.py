@@ -5,7 +5,7 @@ import pytest
 
 from agent_coder.codex.errors import NotFound
 from agent_coder.codex.model_settings import Catalog, ModelSettings
-from agent_coder.telegram import codex_menu
+from agent_coder.telegram import codex_menu, panels
 from agent_coder.telegram import control_menu as menu
 from agent_coder.telegram import executor_state as state
 from agent_coder.telegram import state as tg_state
@@ -109,15 +109,15 @@ async def test_menu_edits_one_message_and_rejects_stale_callbacks(env):
         bot=AsyncMock(),
     )
     text, keyboard = await menu.screen(CHAT, "home")
-    await codex_menu.show(msg, text, keyboard)
+    await panels.show(msg, text, keyboard)
     token = keyboard.inline_keyboard[0][0].callback_data
-    assert not codex_menu.consume(CHAT, 8, token)
-    assert codex_menu.consume(CHAT, 7, token) == "projects"
-    await codex_menu.show(msg, *await menu.screen(CHAT, "projects"))
-    assert not codex_menu.consume(CHAT, 7, token)
+    assert not panels.consume(CHAT, 8, token)
+    assert panels.consume(CHAT, 7, token) == "projects"
+    await panels.show(msg, *await menu.screen(CHAT, "projects"))
+    assert not panels.consume(CHAT, 7, token)
     msg.answer.assert_awaited_once()
     msg.bot.edit_message_text.assert_awaited_once()
-    assert all(len(k.encode()) <= 64 for k in codex_menu.actions)
+    assert all(len(k.encode()) <= 64 for k in panels.actions)
 
 
 @pytest.mark.asyncio
@@ -172,9 +172,9 @@ async def test_callback_selects_project_in_same_menu(env):
         answer=AsyncMock(return_value=SimpleNamespace(message_id=7)),
         bot=AsyncMock(),
     )
-    await codex_menu.show(msg, text, markup)
+    await panels.show(msg, text, markup)
     token = next(
-        key for key, action in codex_menu.actions.items() if action == f"project:{a}"
+        key for key, action in panels.actions.items() if action == f"project:{a}"
     )
     real_message = Message(
         message_id=7, date=datetime.now(UTC), chat=Chat(id=CHAT, type="private")
@@ -190,7 +190,7 @@ async def test_callback_selects_project_in_same_menu(env):
     from pytest import MonkeyPatch
 
     with MonkeyPatch.context() as mp:
-        mp.setattr(commands.codex_menu, "show", show)
+        mp.setattr(commands.panels, "show", show)
         await commands.cb_dashboard(query)
         assert state.get_project(CHAT) == a
         show.assert_awaited_once()
@@ -268,11 +268,11 @@ async def test_commands_replace_panel(env, command):
 async def test_failed_action_preserves_navigation(env):
     msg = panel_message()
     state.set_project(CHAT, env[0])
-    await codex_menu.show(msg, *await menu.screen(CHAT, "sessions"))
-    tokens = dict(zip(codex_menu.actions.values(), codex_menu.actions, strict=True))
-    assert codex_menu.consume(CHAT, 7, tokens["new_session"])
-    assert not codex_menu.consume(CHAT, 7, tokens["new_session"])
-    assert codex_menu.consume(CHAT, 7, tokens["home"]) == "home"
+    await panels.show(msg, *await menu.screen(CHAT, "sessions"))
+    tokens = dict(zip(panels.actions.values(), panels.actions, strict=True))
+    assert panels.consume(CHAT, 7, tokens["new_session"])
+    assert not panels.consume(CHAT, 7, tokens["new_session"])
+    assert panels.consume(CHAT, 7, tokens["home"]) == "home"
 
 
 @pytest.mark.asyncio
@@ -292,7 +292,7 @@ async def test_codex_does_not_use_agent_commands(env, command):
 
 
 def token_for(action):
-    return next(key for key, value in codex_menu.actions.items() if value == action)
+    return next(key for key, value in panels.actions.items() if value == action)
 
 
 @pytest.fixture
@@ -339,7 +339,7 @@ async def test_back_restores_list_page_and_selection(env, executor, click, monke
     assert state.get_project(CHAT) == env[1]
     await click(msg, token_for("home"))
     assert state.get_executor(CHAT) == executor
-    assert len(codex_menu.actions) == 9
+    assert len(panels.actions) == 9
     msg.answer.assert_awaited_once()
 
 
@@ -375,7 +375,7 @@ async def test_session_page_back(env, executor, click, monkeypatch):
     await commands.cmd_sessions(msg)
     await click(msg, token_for("sessions:1"))
     sid = next(
-        action for action in codex_menu.actions.values() if action.startswith("open_")
+        action for action in panels.actions.values() if action.startswith("open_")
     )
     await click(msg, token_for(sid))
     assert "Текущая сессия" in msg.bot.edit_message_text.await_args.args[0]

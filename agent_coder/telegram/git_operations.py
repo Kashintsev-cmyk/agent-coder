@@ -17,7 +17,7 @@ from agent_coder.config import config
 from agent_coder.git.operations import operation, stage_digest
 from agent_coder.isolated_tests import run_suite, validate_workspace
 from agent_coder.scaffold import bootstrap_project
-from agent_coder.telegram import codex_menu, control_menu
+from agent_coder.telegram import codex_menu, control_menu, panels
 from agent_coder.telegram import codex_runtime as rt
 from agent_coder.telegram import executor_state as state
 from agent_coder.telegram.codex_monitor import redact
@@ -210,7 +210,7 @@ async def prompt_operation(message, kind):
             ensure_ascii=False,
         )
 
-        await codex_menu.open_panel(
+        await panels.open_panel(
             message,
             f"Подтвердить операцию?\n"
             f"📂 <code>{escape(str(session.workspace))}</code>\n\n"

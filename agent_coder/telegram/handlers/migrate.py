@@ -24,7 +24,7 @@ from agent_coder.standard import (
     render_markdown,
     summarize,
 )
-from agent_coder.telegram import codex_menu, keyboards
+from agent_coder.telegram import keyboards, panels
 from agent_coder.telegram.renderer import html_escape
 
 from .project_utils import _validate_project_name
@@ -104,7 +104,7 @@ async def cmd_migrate(message: Message) -> None:
                 "❌ Нет проектов с pyproject.toml в bots/", parse_mode="HTML"
             )
             return
-        await codex_menu.open_panel(
+        await panels.open_panel(
             message,
             "🔧 <b>Миграция</b>\nВыбери проект:",
             reply_markup=keyboards.migrate_projects_keyboard(names),
@@ -122,7 +122,7 @@ async def cmd_migrate(message: Message) -> None:
             f"❌ Нет проекта: <code>{html_escape(name)}</code>", parse_mode="HTML"
         )
         return
-    await codex_menu.open_panel(
+    await panels.open_panel(
         message,
         _dry_run_report(name),
         reply_markup=keyboards.migrate_confirm_keyboard(name),
@@ -137,7 +137,7 @@ async def cb_migrate_dry(query: CallbackQuery) -> None:
     if err:
         await query.answer("Некорректное имя", show_alert=True)
         return
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         _dry_run_report(name),
         reply_markup=keyboards.migrate_confirm_keyboard(name),
@@ -155,14 +155,14 @@ async def cb_migrate_apply(query: CallbackQuery) -> None:
     await query.answer("Применяю...")
     r = migrate_one(name, write=True)
     if "error" in r:
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             _error_text(name, r),
             parse_mode="HTML",
         )
         return
     changed = "changed" if r["md_changed"] else "unchanged"
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"✅ <b>{html_escape(name)}</b>\n\n"
         f"Score: <b>{r['score']}</b> "
@@ -177,7 +177,7 @@ async def cb_migrate_apply(query: CallbackQuery) -> None:
 
 @panel_callbacks(F.data.startswith("mig:no"))
 async def cb_migrate_no(query: CallbackQuery) -> None:
-    await codex_menu.edit_panel(query.message, "❌ Отменено", replace=True)
+    await panels.edit_panel(query.message, "❌ Отменено", replace=True)
     await query.answer()
 
 
@@ -214,7 +214,7 @@ async def cb_migrate_revert(query: CallbackQuery) -> None:
     await query.answer("Откатываю...")
     r = await run_shell(f"git checkout -- {name}.md", cwd=notes_dir(), timeout=15)
     if r.ok and not r.stderr.strip():
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"↩️ <b>Откат {html_escape(name)}.md</b>\n"
             f"<code>{html_escape(r.stdout.strip() or 'ok')}</code>",
@@ -224,7 +224,7 @@ async def cb_migrate_revert(query: CallbackQuery) -> None:
         )
     else:
         err_text = (r.stderr or r.output or r.error or "?")[:300]
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"❌ Откат не удался: <code>{html_escape(err_text)}</code>",
             parse_mode="HTML",

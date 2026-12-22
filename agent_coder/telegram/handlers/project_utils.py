@@ -17,7 +17,7 @@ from agent_coder.agent.session import Session
 from agent_coder.config import config
 from agent_coder.scaffold import OPTIONS, ProjectProfile, scaffold_project
 from agent_coder.standard import bots_dir
-from agent_coder.telegram import codex_menu, executor_state, keyboards
+from agent_coder.telegram import executor_state, keyboards, panels
 from agent_coder.telegram import state as tg_state
 
 logger = logging.getLogger(__name__)
@@ -156,8 +156,8 @@ async def _create_session(
         if edit:
             await control_menu.navigate(message, "home")
         else:
-            async with codex_menu.lock:
-                await codex_menu.show(
+            async with panels.lock:
+                await panels.show(
                     message,
                     *await control_menu.screen(chat_id, "home"),
                     reopen=True,
@@ -175,8 +175,8 @@ async def _create_session(
         if edit:
             await control_menu.navigate(message, "home")
         else:
-            async with codex_menu.lock:
-                await codex_menu.show(
+            async with panels.lock:
+                await panels.show(
                     message,
                     *await control_menu.screen(chat_id, "home"),
                     reopen=True,

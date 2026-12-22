@@ -30,6 +30,7 @@ from agent_coder.telegram import (
     control_menu,
     executor_state,
     keyboards,
+    panels,
 )
 from agent_coder.telegram import state as tg_state
 from agent_coder.telegram.commands_registry import render_help_text
@@ -87,8 +88,8 @@ def _private_control(message: Message) -> bool:
 async def _open_control(message: Message, action: str) -> bool:
     if not _private_control(message):
         return False
-    async with codex_menu.lock:
-        await codex_menu.show(
+    async with panels.lock:
+        await panels.show(
             message,
             *await control_menu.screen(message.chat.id, action),
             reopen=True,
@@ -147,15 +148,15 @@ async def cb_dashboard(query: CallbackQuery) -> None:
     ):
         await query.answer("Открой личный чат с ботом", show_alert=True)
         return
-    async with codex_menu.lock:
+    async with panels.lock:
         chat = message.chat.id
         raw = query.data or ""
-        action = codex_menu.consume(chat, message.message_id, raw)
+        action = panels.consume(chat, message.message_id, raw)
         if not action:
             await query.answer("Меню устарело · /start")
             return
         original = action
-        frame = codex_menu.trail[-1]
+        frame = panels.trail[-1]
         try:
             if action.startswith("panel:"):
                 data = action.removeprefix("panel:")
@@ -168,8 +169,8 @@ async def cb_dashboard(query: CallbackQuery) -> None:
                 await panel_callbacks.trigger(
                     query.model_copy(update={"data": data}), bot=message.bot
                 )
-                if codex_menu.trail[-1] is frame and codex_menu.retryable(action):
-                    codex_menu.actions[raw] = action
+                if panels.trail[-1] is frame and panels.retryable(action):
+                    panels.actions[raw] = action
                 return
             if action.startswith("gitop:"):
                 from agent_coder.telegram.git_operations import confirm_operation
@@ -219,8 +220,8 @@ async def cb_dashboard(query: CallbackQuery) -> None:
         except Exception:
             logger.warning("Dashboard action failed")
             # Leave sibling navigation active even if Telegram cannot redraw.
-            if codex_menu.trail[-1] is frame and codex_menu.retryable(original):
-                codex_menu.actions[raw] = original
+            if panels.trail[-1] is frame and panels.retryable(original):
+                panels.actions[raw] = original
             await query.answer(
                 "Недоступно или состояние изменилось · /start", show_alert=True
             )
@@ -378,7 +379,7 @@ async def cmd_new(message: Message) -> None:
         await _create_session(message.chat.id, message, str(target))
         return
 
-    await codex_menu.open_panel(
+    await panels.open_panel(
         message,
         f"📁 Проекта <b>{html_escape(parts[1])}</b> ещё нет.\n"
         f"Создать <code>{html_escape(str(target))}</code>?\n\n"
@@ -515,7 +516,7 @@ async def cmd_yolo(message: Message) -> None:
     session.save()
 
     if session.yolo:
-        await codex_menu.open_panel(
+        await panels.open_panel(
             message,
             "⚡ <b>YOLO включён</b>\n\n"
             "Опасные операции (run_command с rm/kill/sudo/...) больше не "
@@ -525,7 +526,7 @@ async def cmd_yolo(message: Message) -> None:
             parse_mode="HTML",
         )
     else:
-        await codex_menu.open_panel(
+        await panels.open_panel(
             message,
             "🔒 <b>YOLO выключен</b>\n\n"
             "Опасные операции снова запрашивают подтверждение.",
@@ -590,7 +591,7 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
         await query.answer(f"Некорректное имя: {err}", show_alert=True)
         return
 
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"⏺ Создаю <b>{html_escape(name)}</b>…",
         replace=True,
@@ -599,7 +600,7 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
         path = await _create_project_on_disk(name, profile)
     except Exception as e:
         logger.exception("create project failed")
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"❌ Не удалось создать: <code>{html_escape(str(e))}</code>",
             replace=True,
@@ -614,7 +615,7 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
 
     # Если GITHUB_TOKEN настроен — предложить создать репо на GitHub
     if config.GITHUB_TOKEN:
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"✅ Проект создан: <code>{html_escape(str(path))}</code>\n"
             f"<i>git init · для установки см. README (uv lock и uv sync)</i>\n\n"
@@ -625,7 +626,7 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
         await query.answer("Проект создан")
         return
 
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"✅ Проект создан: <code>{html_escape(str(path))}</code>\n"
         f"<i>git init · для установки см. README (uv lock и uv sync)</i>",
@@ -650,7 +651,7 @@ async def cb_yolo_toggle(query: CallbackQuery) -> None:
 
 @panel_callbacks(F.data == "pc:no")
 async def cb_project_create_no(query: CallbackQuery) -> None:
-    await codex_menu.edit_panel(query.message, "❌ Создание отменено.", replace=True)
+    await panels.edit_panel(query.message, "❌ Создание отменено.", replace=True)
     await query.answer()
 
 
@@ -705,7 +706,7 @@ async def cmd_reasoning(message: Message) -> None:
     )
     text = f"💭 <b>Reasoning</b>\n\nТекущий: <b>{session.reasoning_effort}</b>{note}"
     markup = keyboards.reasoning_keyboard(session.reasoning_effort, levels=levels)
-    await codex_menu.open_panel(message, text, reply_markup=markup)
+    await panels.open_panel(message, text, reply_markup=markup)
 
 
 @router.message(Command("balance"))
@@ -799,7 +800,7 @@ async def cmd_delete(message: Message) -> None:
         )
         return
 
-    await codex_menu.open_panel(
+    await panels.open_panel(
         message,
         f"🗑 <b>Удалить сессию?</b>\n\n"
         f"ID: <code>{session.id}</code>\n"
@@ -830,7 +831,7 @@ async def cb_delete_confirm(query: CallbackQuery) -> None:
         or session.chat_id != message.chat.id
         or not executor_state.matches_project(message.chat.id, session.workspace)
     ):
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             message, "Сессия уже удалена или не найдена.", replace=True
         )
         await query.answer()
@@ -981,10 +982,10 @@ async def _send_history_preview(source, session: Session) -> None:
     )
 
     if hasattr(source, "message"):  # callback
-        await codex_menu.edit_panel(source.message, text, reply_markup=kb)
+        await panels.edit_panel(source.message, text, reply_markup=kb)
         await source.answer()
     else:  # message
-        await codex_menu.open_panel(source, text, reply_markup=kb)
+        await panels.open_panel(source, text, reply_markup=kb)
 
 
 @panel_callbacks(F.data.startswith("hist_md:"))
@@ -1067,4 +1068,4 @@ async def cmd_model(message: Message) -> None:
         f"<code>{session.model}</code>"
     )
     markup = keyboards.models_keyboard(session.model)
-    await codex_menu.open_panel(message, text, reply_markup=markup)
+    await panels.open_panel(message, text, reply_markup=markup)

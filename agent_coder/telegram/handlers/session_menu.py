@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery
 
 from agent_coder.model_catalog import catalog
 from agent_coder.models import feature_badges, get_model_name
-from agent_coder.telegram import codex_menu, keyboards
+from agent_coder.telegram import keyboards, panels
 from agent_coder.telegram.renderer import html_escape
 
 from .shared import (
@@ -32,7 +32,7 @@ async def cb_menu_model(query: CallbackQuery) -> None:
     if not session:
         await query.answer("Нет активной сессии", show_alert=True)
         return
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         "🧠 <b>Выбор модели</b>\n\n"
         "Бейджи: 👁 vision · 🌐 web search · 🧠 reasoning · ⚙ reasoning levels · 🔧 tools\n\n"
@@ -82,7 +82,7 @@ async def cb_model_info(query: CallbackQuery) -> None:
         lines.append("")
         lines.append("✅ <b>Это текущая модель</b>")
 
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         "\n".join(lines),
         reply_markup=keyboards.model_card_keyboard(model_id, is_current),
@@ -115,7 +115,7 @@ async def cb_setmodel(query: CallbackQuery) -> None:
     session.tool_result_meta.clear()
     session.reset_context_calibration()
     session.save()
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"✅ Модель: <b>{get_model_name(model_id)}</b>\n"
         f"<code>{model_id}</code>\n\n"
@@ -151,7 +151,7 @@ async def cb_menu_reasoning(query: CallbackQuery) -> None:
         note = "\n\n<i>Модель не принимает «none» (400). Минимальный уровень — low.</i>"
     else:
         note = ""
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"💭 <b>Уровень reasoning</b>\n\nТекущий: "
         f"<b>{session.reasoning_effort or 'по умолчанию'}</b>"
@@ -180,7 +180,7 @@ async def cb_setreason(query: CallbackQuery) -> None:
         return
     session.set_reasoning(level)
     session.save()
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"✅ Reasoning: <b>{session.reasoning_effort or 'по умолчанию'}</b>",
         reply_markup=keyboards.session_menu_keyboard(session),
@@ -208,7 +208,7 @@ async def cb_menu_verbosity(query: CallbackQuery) -> None:
         await query.answer("Модель не поддерживает verbosity", show_alert=True)
         return
     cur = session.verbosity or ""
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"📏 <b>Verbosity</b>\n\nТекущий: <b>{session.verbosity or 'по умолчанию'}</b>",
         reply_markup=keyboards.verbosity_keyboard(cur, levels=levels),
@@ -239,7 +239,7 @@ async def cb_setverbosity(query: CallbackQuery) -> None:
         return
     session.set_verbosity(level)
     session.save()
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"✅ Verbosity: <b>{session.verbosity or 'по умолчанию'}</b>",
         reply_markup=keyboards.session_menu_keyboard(session),

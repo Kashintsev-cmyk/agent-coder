@@ -13,7 +13,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from agent_coder.shell_runner import run_shell
-from agent_coder.telegram import codex_menu, keyboards
+from agent_coder.telegram import keyboards, panels
 from agent_coder.telegram.renderer import html_escape
 
 from .shared import panel_callbacks, router
@@ -24,7 +24,7 @@ from .shared import panel_callbacks, router
 @router.message(Command("server"))
 async def cmd_server(message: Message) -> None:
     """Открывает меню серверной диагностики."""
-    await codex_menu.open_panel(
+    await panels.open_panel(
         message,
         "🖥 <b>Сервер</b>\n\n"
         "Быстрая диагностика. Команды выполняются мгновенно, "
@@ -43,7 +43,7 @@ async def cb_server_group(query: CallbackQuery) -> None:
     if not ops_in_group(group):
         await query.answer("Пустая группа", show_alert=True)
         return
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         "🖥 <b>Сервер</b>",
         reply_markup=keyboards.server_group_keyboard(group),
@@ -67,7 +67,7 @@ async def cb_server_op(query: CallbackQuery) -> None:
     # Выполняем напрямую, минуя LLM
     result = await run_shell(op.cmd, cwd=tempfile.gettempdir(), timeout=30)
     if result.timed_out:
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"🖥 <b>{op.label}</b>\n\n⏱ {result.error}",
             reply_markup=op_kb,
@@ -75,7 +75,7 @@ async def cb_server_op(query: CallbackQuery) -> None:
         )
         return
     if result.error:
-        await codex_menu.edit_panel(
+        await panels.edit_panel(
             query.message,
             f"🖥 <b>{op.label}</b>\n\n❌ Ошибка: <code>{html_escape(result.error)}</code>",
             reply_markup=op_kb,
@@ -87,7 +87,7 @@ async def cb_server_op(query: CallbackQuery) -> None:
     if len(output) > 3500:
         output = output[:3500] + "\n... (обрезано)"
 
-    await codex_menu.edit_panel(
+    await panels.edit_panel(
         query.message,
         f"🖥 <b>{op.label}</b> — {op.description}\n\n<pre>{html_escape(output)}</pre>",
         reply_markup=op_kb,

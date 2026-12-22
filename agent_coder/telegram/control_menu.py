@@ -9,7 +9,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agent_coder.agent.session import Session, format_stats
 from agent_coder.llm.providers import LABELS, executor_for
-from agent_coder.telegram import codex_menu, keyboards
+from agent_coder.telegram import codex_menu, keyboards, panels
 from agent_coder.telegram import codex_runtime as rt
 from agent_coder.telegram import executor_state as state
 from agent_coder.telegram import state as tg_state
@@ -411,16 +411,16 @@ async def navigate(message, action: str, *, replace: bool = False, reset: bool =
     chat = message.chat.id
     back = action == "back"
     if back:
-        if len(codex_menu.trail) < 2:
+        if len(panels.trail) < 2:
             action = "home"
         else:
-            previous = codex_menu.trail[-2]
-            if not previous.route and previous.context != codex_menu.selection(chat):
+            previous = panels.trail[-2]
+            if not previous.route and previous.context != panels.selection(chat):
                 # Never reissue a session-specific keyboard for another selection.
                 await navigate(message, "current", reset=True)
                 return
             if not previous.route:
-                await codex_menu.show(
+                await panels.show(
                     message,
                     previous.text,
                     previous.markup.model_copy(deep=True),
@@ -445,6 +445,6 @@ async def navigate(message, action: str, *, replace: bool = False, reset: bool =
         "review": "settings",
     }.get(name, action)
     result = await screen(chat, action)
-    await codex_menu.show(
+    await panels.show(
         message, *result, route=target, back=back, replace=replace, reset=reset
     )
