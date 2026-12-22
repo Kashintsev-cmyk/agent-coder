@@ -125,25 +125,11 @@ async def cmd_commit(message: Message) -> None:
     await prompt_operation(message, "commit")
 
 
-@router.message(Command("isolate"))
-async def cmd_isolate(message: Message) -> None:
-    from agent_coder.telegram.git_operations import prompt_operation
-
-    await prompt_operation(message, "isolate")
-
-
 @router.message(Command("integrate"))
 async def cmd_integrate(message: Message) -> None:
     from agent_coder.telegram.git_operations import prompt_operation
 
     await prompt_operation(message, "integrate")
-
-
-@router.message(Command("autonomy"))
-async def cmd_autonomy(message: Message) -> None:
-    from agent_coder.telegram.git_operations import autonomy_status
-
-    await autonomy_status(message)
 
 
 @router.message(Command("test"))

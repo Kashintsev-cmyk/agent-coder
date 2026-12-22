@@ -333,7 +333,7 @@ async def me(request: web.Request) -> web.Response:
 async def list_models(_: web.Request) -> web.Response:
     from agent_coder.llm.providers import executor_for, provider_models
 
-    return _json_response(
+    response = _json_response(
         [
             {
                 "id": model.id,
@@ -354,6 +354,8 @@ async def list_models(_: web.Request) -> web.Response:
             for model in [*catalog.all(), *provider_models()]
         ]
     )
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 async def project_options(_: web.Request) -> web.Response:

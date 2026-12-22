@@ -380,10 +380,9 @@ async def screen(chat: int, action: str):
                 "\n\n/worktree имя ветка"
                 "\n/stage файл1 файл2"
                 "\n/commit сообщение"
+                "\n/push"
                 "\n/bootstrap"
-                "\n/isolate имя ветка"
                 "\n/test preflight|pytest|ruff"
-                "\n/autonomy [off]"
                 "\n/integrate копия имя-review"
                 if agent
                 else ""

@@ -523,20 +523,19 @@ $("key-login").addEventListener("submit", async (event) => {
 });
 
 async function loadModels() {
-  const sel = $("model-select");
-  if (!sel) return;
   try {
-    const models = await api("/models");
-    if (Array.isArray(models) && models.length) {
-      availableModels = models;
-      sel.replaceChildren(
-        new Option("Авто", ""),
-        ...models.map((m) => new Option(m.name || m.id, m.id)),
-      );
-      return;
-    }
+    const models = await api("/models", { cache: "no-store" });
+    if (Array.isArray(models)) availableModels = models;
   } catch (e) { console.warn("models load failed", e); }
-  if (sel.options.length === 0) sel.append(new Option("Авто", ""));
+}
+
+function renderModelOptions(selected) {
+  const select = $("model-select");
+  const models = availableModels.filter(model => (model.executor || "agent") === currentExecutor);
+  const options = models.map(model => new Option(model.name || model.id, model.id));
+  if (currentExecutor === "agent") options.unshift(new Option("Авто", ""));
+  select.replaceChildren(...options);
+  if (options.some(option => option.value === selected)) select.value = selected;
 }
 
 function updateReasoningOptions(modelId, selected = "") {
@@ -1259,13 +1258,8 @@ async function loadSession(id) {
     );
     $("reasoning-select").disabled = true;
   } else if (modelSelect && session.model) {
-    modelSelect.replaceChildren(...(currentExecutor === "agent" ? [new Option("Авто", "")] : []),
-      ...availableModels.filter(m => (m.executor || "agent") === currentExecutor).map(m => new Option(m.name || m.id, m.id)));
+    renderModelOptions(session.model_manual ? session.model : "");
     modelSelect.dataset.sessionModel = session.model;
-    modelSelect.value = session.model_manual &&
-      availableModels.some((item) => item.id === session.model)
-      ? session.model
-      : "";
   }
   if (currentExecutor !== "codex") updateModelSettings(modelSelect?.value || session.model || "", session);
   updateWebSearchButton(Boolean(session.web_search));
@@ -1833,6 +1827,14 @@ for (const [button, panel] of POPOVERS) {
     closePopovers(panel);
     $(panel).classList.toggle("hidden", !opening);
     $(button).setAttribute("aria-expanded", String(opening));
+    if (opening && panel === "settings-panel" && currentExecutor !== "codex") {
+      const version = loadVersion;
+      void loadModels().then(() => {
+        if (version !== loadVersion || $(panel).classList.contains("hidden")) return;
+        renderModelOptions($("model-select").value);
+        renderSettingPills();
+      });
+    }
   });
   $(panel).addEventListener("click", (event) => event.stopPropagation());
 }

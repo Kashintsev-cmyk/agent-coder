@@ -132,21 +132,33 @@ async def test_linked_worktree_lock_cross_process(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_confirmation_is_single_use(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("executor", "kind", "args"),
+    [
+        ("agent", "commit", ["message"]),
+        ("agent", "push", []),
+        ("codex", "push", []),
+    ],
+)
+async def test_confirmation_is_single_use(tmp_path, monkeypatch, executor, kind, args):
     from agent_coder.telegram import git_operations
 
+    (tmp_path / ".git").mkdir()
     monkeypatch.setattr(codex_bridge.config, "SESSIONS_DIR", tmp_path)
     bridge = codex_bridge.Bridge()
-    session = git_operations.Selection("agent", "test-session", tmp_path)
+    session = git_operations.Selection(executor, "test-session", tmp_path)
     monkeypatch.setattr(bridge, "idle", lambda *_args: None)
     monkeypatch.setattr(bridge, "selection", AsyncMock(return_value=session))
     monkeypatch.setattr(
         git_operations, "run_operation", AsyncMock(return_value=("digest", "preview"))
     )
     monkeypatch.setattr(git_operations, "check_target", lambda *_args: None)
+    sid = "cx:test-session" if executor == "codex" else "test-session"
     preview = await bridge.preview(
-        codex_runtime, 123, "test-session", {"kind": "commit", "args": ["message"]}
+        codex_runtime, 123, sid, {"kind": kind, "args": args}
     )
+    git_operations.run_operation.assert_awaited_once()
+    assert "expected" not in git_operations.run_operation.await_args.kwargs
     # Admission constructs a job synchronously; capture it without running Git.
     admitted = []
     monkeypatch.setattr(
@@ -156,6 +168,7 @@ async def test_confirmation_is_single_use(tmp_path, monkeypatch):
         "task_id": "cx:test"
     }
     assert len(admitted) == 1
+    assert admitted[0][1:3] == (sid, kind)
     with pytest.raises(RpcError, match="expired"):
         await bridge.confirm(codex_runtime, 123, preview["token"])
 

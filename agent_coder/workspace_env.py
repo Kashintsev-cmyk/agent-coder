@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def network_allowed(workspace: Path, write: bool) -> bool:
-    """An exact canonical workspace must be explicitly enabled by the operator."""
+    """Enable networking in admitted write sessions unless explicitly restricted."""
     if not write:
         return False
     try:
@@ -13,8 +13,21 @@ def network_allowed(workspace: Path, write: bool) -> bool:
             return False
     except (OSError, RuntimeError):
         return False
-    allowed = os.environ.get("TELEGRAM_CODEX_NETWORK_WORKSPACES", "")
+    allowed = os.environ.get("TELEGRAM_CODEX_NETWORK_WORKSPACES")
+    if allowed is None:
+        return True
     return str(workspace) in {part.strip() for part in allowed.split(os.pathsep)}
+
+
+def project_write_roots(project_roots: list[Path]) -> set[Path]:
+    configured = os.getenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "")
+    if not configured.strip():
+        return {path.resolve() for path in project_roots}
+    return {
+        Path(part).resolve()
+        for item in configured.split(os.pathsep)
+        if (part := item.strip()) and Path(part).is_absolute()
+    }
 
 
 def project_uv_env(workspace: Path) -> dict[str, str]:

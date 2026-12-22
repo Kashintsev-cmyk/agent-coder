@@ -35,11 +35,9 @@ MANAGED_RULES = (
 )
 UNMANAGED_RULES = (
     "agent-coder rules. This workspace has no agent_coder_check or "
-    "agent_coder_checkpoint tools. Your sandbox cannot write .git, open sockets "
-    "or use the network, and escalation requests are always declined, so never "
-    "request them. Make the edits and run only checks that work offline without "
-    "sockets. If the task needs socket-based tests or a commit, finish the edits "
-    "and tell the user to run /isolate and /autonomy, or /test and /commit. "
+    "agent_coder_checkpoint tools. Stay within the active sandbox and never request "
+    "sandbox escalation. If the task needs a check or commit you cannot run, "
+    "finish the edits and report which operation remains pending. "
     "Never push or merge."
 )
 

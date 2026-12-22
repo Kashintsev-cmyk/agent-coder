@@ -19,7 +19,7 @@ def admitted(ctx: ToolContext) -> tuple[Path, WorkspaceLease]:
     path = Path(ctx.workspace).resolve(strict=True)
     lease = current_lease()
     if lease is None or lease.workspace != path or not check_allowed(path, True):
-        raise ValueError("Автономные операции доступны только разрешённой копии")
+        raise ValueError("Автономные операции требуют активной задачи в проекте")
     lease.checked_cwd(path)
     return path, lease
 
@@ -35,7 +35,7 @@ async def _check(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResult:
         path, lease = admitted(ctx)
         ok, output = await run_suite(path, lease, args["check"])
     except (OSError, RuntimeError, ValueError):
-        return _error("Проверка недоступна: проверь копию, разрешение, .venv и bwrap")
+        return _error("Проверка недоступна: проверь рабочий каталог, .venv и bwrap")
     return ToolExecutionResult(
         output,
         ToolStatus.SUCCESS_NO_CHANGE if ok else ToolStatus.ERROR,
@@ -58,7 +58,7 @@ async def _checkpoint(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionRe
 agent_coder_check_tool = Tool(
     name="agent_coder_check",
     description=(
-        "Автономная проверка разрешённой независимой копии через bwrap: "
+        "Автономная проверка текущего рабочего каталога через bwrap: "
         "preflight, pytest или ruff. Без внешней сети, произвольных команд "
         "и записи в исходники. Если недоступно, не обходи изоляцию."
     ),
@@ -77,9 +77,8 @@ agent_coder_check_tool = Tool(
 agent_coder_checkpoint_tool = Tool(
     name="agent_coder_checkpoint",
     description=(
-        "Локальный commit явного списка файлов в разрешённой независимой "
-        "копии с пустым индексом. Не публикует и не интегрирует изменения. "
-        "Вне разрешённой копии недоступен."
+        "Локальный коммит явного списка файлов в текущей ветке проекта "
+        "с пустым индексом."
     ),
     parameters={
         "type": "object",

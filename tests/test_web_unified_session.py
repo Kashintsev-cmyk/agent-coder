@@ -6,6 +6,22 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from agent_coder import web as web_mod
+from agent_coder.telegram.keyboards import models_keyboard
+
+
+async def test_web_and_telegram_offer_kimi_from_shared_catalog():
+    model_id = "moonshotai/kimi-k3.1-pro"
+    response = await web_mod.list_models(None)
+    models = {item["id"]: item for item in json.loads(response.text)}
+
+    assert response.headers["Cache-Control"] == "no-store"
+    assert models[model_id]["executor"] == "agent"
+    keyboard = models_keyboard(web_mod.config.DEFAULT_MODEL_ID)
+    assert any(
+        button.callback_data == f"info:{model_id}"
+        for row in keyboard.inline_keyboard
+        for button in row
+    )
 
 
 @pytest.mark.parametrize(

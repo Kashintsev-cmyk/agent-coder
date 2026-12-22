@@ -3,16 +3,18 @@
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, call
 
 import pytest
 
 from agent_coder import isolated_tests
 from agent_coder.codex import client as client_module
+from agent_coder.codex import git_operations
 from agent_coder.codex.client import CodexClient
-from agent_coder.codex.git_operations import local_checkpoint, operation, secret_path
+from agent_coder.codex.git_operations import local_checkpoint, secret_path
 from agent_coder.workspace_env import project_temp_env
-from agent_coder.workspace_lock import acquire, git_layout
+from agent_coder.workspace_lock import acquire
 
 
 def git(path, *args):
@@ -45,72 +47,6 @@ def repository(path):
         "base",
     )
     return git(path, "rev-parse", "HEAD")
-
-
-@pytest.mark.asyncio
-async def test_independent_clone(tmp_path):
-    source = tmp_path / "source"
-    head = repository(source)
-    (source / "app.py").write_text("dirty\n")
-    (source / ".env").write_text("untracked-secret")
-    git(source, "config", "filter.probe.clean", "touch marker && cat")
-    lease = await acquire(source)
-    try:
-        args = ["clone", "feature/refactor"]
-        token, _ = await operation(source, lease, "isolate", args)
-        assert not (tmp_path / "clone").exists()
-        await operation(source, lease, "isolate", args, expected=token)
-    finally:
-        lease.release()
-    clone = tmp_path / "clone"
-    assert git_layout(clone) == (clone / ".git", clone / ".git")
-    assert git(clone, "rev-parse", "HEAD") == head
-    assert git(clone, "branch", "--show-current") == "feature/refactor"
-    assert (clone / "app.py").read_text() == "baseline\n"
-    assert (source / "app.py").read_text() == "dirty\n"
-    assert not (clone / ".env").exists()
-    assert not (clone / ".git/objects/info/alternates").exists()
-    assert "filter.probe" not in (clone / ".git/config").read_text()
-    assert git(clone, "remote") == ""
-    lease = await acquire(clone)
-    other = await acquire(source)
-    try:
-        (clone / "app.py").write_text("new\n")
-        token, _ = await operation(clone, lease, "stage", ["app.py"])
-        await operation(clone, lease, "stage", ["app.py"], expected=token)
-        token, _ = await operation(clone, lease, "commit", ["change"])
-        await operation(clone, lease, "commit", ["change"], expected=token)
-        assert git(source, "rev-parse", "HEAD") == head
-        assert git(clone, "rev-parse", "HEAD") != head
-    finally:
-        other.release()
-        lease.release()
-
-
-@pytest.mark.asyncio
-async def test_clone_rejects_tracked_secret(tmp_path):
-    source = tmp_path / "source"
-    repository(source)
-    (source / ".env").write_text("private")
-    git(source, "add", ".env")
-    git(
-        source,
-        "-c",
-        "user.name=Test",
-        "-c",
-        "user.email=t@example.org",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-qm",
-        "secret",
-    )
-    lease = await acquire(source)
-    try:
-        with pytest.raises(ValueError):
-            await operation(source, lease, "isolate", ["clone", "test"])
-    finally:
-        lease.release()
 
 
 def test_private_temp(tmp_path):
@@ -217,25 +153,60 @@ async def test_preflight_failure_stops_tests(tmp_path, monkeypatch):
         lease.release()
 
 
-def test_test_tool_requires_exact_write_workspace(tmp_path, monkeypatch):
-    monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", str(tmp_path))
+def test_test_tool_requires_exact_write_workspace(tmp_path):
+    (tmp_path / ".git").mkdir()
     assert isolated_tests.check_allowed(tmp_path, True)
     assert not isolated_tests.check_allowed(tmp_path, False)
     assert not isolated_tests.check_allowed(tmp_path / "child", True)
 
 
 @pytest.mark.asyncio
-async def test_local_checkpoint_optin(tmp_path, monkeypatch):
+async def test_checkpoint_uses_current_main_with_selected_files(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    (source / ".git").mkdir(parents=True)
+    (source / "app.py").write_text("new\n")
+    monkeypatch.setattr(
+        git_operations,
+        "asyncio",
+        SimpleNamespace(to_thread=AsyncMock(return_value=True)),
+    )
+    monkeypatch.setattr(
+        git_operations,
+        "run_git",
+        AsyncMock(side_effect=[b"refs/heads/main\n", b""]),
+    )
+    run = AsyncMock(
+        side_effect=[
+            ("stage-token", ""),
+            ("stage-token", ""),
+            ("commit-token", ""),
+            ("commit-token", "committed"),
+        ]
+    )
+    monkeypatch.setattr(git_operations, "operation", run)
+    lease = await acquire(source)
+    try:
+        assert (
+            await local_checkpoint(source, lease, ["app.py"], "change") == "committed"
+        )
+        assert run.await_args_list == [
+            call(source, lease, "stage", ["app.py"]),
+            call(source, lease, "stage", ["app.py"], expected="stage-token"),
+            call(source, lease, "commit", ["change"]),
+            call(source, lease, "commit", ["change"], expected="commit-token"),
+        ]
+    finally:
+        lease.release()
+
+
+@pytest.mark.asyncio
+async def test_local_checkpoint_in_primary_checkout(tmp_path):
     source = tmp_path / "source"
     head = repository(source)
-    git(source, "switch", "-c", "feature/test")
+    git(source, "branch", "-M", "main")
     (source / "app.py").write_text("new\n")
     lease = await acquire(source)
     try:
-        monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", "")
-        with pytest.raises(ValueError):
-            await local_checkpoint(source, lease, ["app.py"], "change")
-        monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", str(source))
         git(source, "add", "app.py")
         with pytest.raises(ValueError):
             await local_checkpoint(source, lease, ["app.py"], "change")
@@ -249,7 +220,7 @@ async def test_local_checkpoint_optin(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_dynamic_check_bound_to_turn(tmp_path, monkeypatch):
-    monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", str(tmp_path))
+    (tmp_path / ".git").mkdir()
     lease = await acquire(tmp_path)
     try:
         client = CodexClient(tmp_path, Path(sys.executable), write=True, lease=lease)
@@ -279,7 +250,7 @@ async def test_dynamic_check_bound_to_turn(tmp_path, monkeypatch):
         await client._managed_check(message)
         run.assert_awaited_once_with(tmp_path, lease, "preflight")
         assert send.call_args.args[0]["result"]["success"] is True
-        monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", "")
+        (tmp_path / ".git").rmdir()
         await client._managed_check(message)
         assert send.call_args.args[0]["result"]["success"] is False
         run.assert_awaited_once()

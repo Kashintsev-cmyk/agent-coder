@@ -11,18 +11,18 @@ from pathlib import Path
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from agent_coder.autonomy_grants import grant_new_clone, revoke
 from agent_coder.codex.git_operations import operation, stage_digest
 from agent_coder.codex.integration import integrate, sibling
 from agent_coder.codex.profiles import homes
 from agent_coder.config import config
-from agent_coder.isolated_tests import check_allowed, run_suite, validate_workspace
+from agent_coder.isolated_tests import run_suite, validate_workspace
 from agent_coder.scaffold import bootstrap_project
 from agent_coder.telegram import codex_menu, control_menu
 from agent_coder.telegram import codex_runtime as rt
 from agent_coder.telegram import executor_state as state
 from agent_coder.telegram.codex_monitor import redact
-from agent_coder.workspace_lock import acquire, directory_key
+from agent_coder.workspace_env import project_write_roots
+from agent_coder.workspace_lock import acquire
 
 
 @dataclass(frozen=True)
@@ -34,11 +34,7 @@ class Selection:
 
 def write_allowed(path: Path) -> bool:
     roots = {p.resolve() for p in config.TELEGRAM_PROJECTS_DIRS}
-    writable = {
-        Path(p).resolve()
-        for p in os.getenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "").split(os.pathsep)
-        if p and Path(p).is_absolute()
-    }
+    writable = project_write_roots(config.TELEGRAM_PROJECTS_DIRS)
     protected = {
         config.SESSIONS_DIR.resolve(),
         *homes(os.getenv("TELEGRAM_CODEX_PROFILES", "{}")).values(),
@@ -94,7 +90,7 @@ def check_target(session, kind, args):
             raise ValueError("Копия вне разрешённых проектов")
         if rt.available() and not rt.manager().can_write(clone):
             raise ValueError("Копия защищена политикой записи")
-    if kind in {"worktree", "isolate"}:
+    if kind == "worktree":
         if len(args) != 2:
             raise ValueError(f"Формат: /{kind} <имя> <ветка>")
         target = session.workspace.parent / args[0]
@@ -234,65 +230,6 @@ async def prompt_operation(message, kind):
         await message.answer(redact(str(exc))[:3000], parse_mode=None)
 
 
-async def autonomy_status(message):
-    try:
-        session = await selected(message)
-        arg = (message.text or "").partition(" ")[2].strip()
-        if arg not in {"", "off"}:
-            raise ValueError("Формат: /autonomy или /autonomy off")
-        lease = await acquire(session.workspace)
-        try:
-            if await selected(message) != session:
-                raise ValueError("Проект или исполнитель изменился")
-            if arg == "off":
-                revoke(session.workspace)
-            enabled = check_allowed(session.workspace, True)
-        finally:
-            lease.release()
-        text = "Автономные операции: " + ("разрешены" if enabled else "выключены")
-        if arg == "off" and enabled:
-            text += "\nПуть явно разрешён оператором в окружении службы."
-        await message.answer(text, parse_mode=None)
-    except (OSError, RuntimeError, ValueError) as exc:
-        await message.answer(redact(str(exc))[:3000], parse_mode=None)
-
-
-async def activate_clone(
-    message, requested: Selection, target: Path, identity: tuple[str, str]
-) -> str:
-    """Select a NEW session, without reusing the source thread or history."""
-    if await selected(message) != requested or not write_allowed(target):
-        raise ValueError("Выбор изменился")
-    chat = message.chat.id
-    lease = await acquire(target)
-    try:
-        lease.checked_cwd(target)
-        if (directory_key(target), directory_key(target / ".git")) != identity:
-            raise ValueError("Новая копия изменилась")
-        if requested.executor == "codex":
-            manager = rt.manager()
-            if target not in manager.workspaces or not manager.can_write(target):
-                raise ValueError("Копия не разрешена Codex")
-            session = await manager.create_session(rt.owner(chat), target)
-            if await selected(message) != requested:
-                raise ValueError("Выбор изменился при создании сессии")
-            lease.checked_cwd(target)
-            if (directory_key(target), directory_key(target / ".git")) != identity:
-                raise ValueError("Новая копия изменилась")
-            # Grant only the verified NEW clone; no network/write policy changes.
-            grant_new_clone(target)
-            state.set_project(chat, target)
-            state.set_codex_session(chat, session.id)
-        else:
-            grant_new_clone(target)
-            from agent_coder.telegram.handlers.project_utils import _new_agent_session
-
-            _new_agent_session(chat, target)
-    finally:
-        lease.release()
-    return "home"
-
-
 async def confirm_operation(message, action):
     executor, sid, workspace, kind, args, fingerprint = json.loads(
         action.removeprefix("gitop:")
@@ -313,22 +250,8 @@ async def confirm_operation(message, action):
         _, result = await run_operation(
             session, lease, kind, args, expected=fingerprint
         )
-        route = "git"
-        if kind == "isolate":
-            target = session.workspace.parent / args[0]
-            try:
-                identity = (directory_key(target), directory_key(target / ".git"))
-                route = await activate_clone(message, requested, target, identity)
-                result += (
-                    "\n\n✅ Новая сессия выбрана. Далее /bootstrap и /test preflight."
-                )
-            except (OSError, RuntimeError, ValueError):
-                result += (
-                    "\n\nКопия создана, но переключение/выдача разрешения не завершено. "
-                    "Выбери копию в /projects; проверь /autonomy."
-                )
     finally:
         lease.release()
 
     await message.answer(redact(result)[:3000], parse_mode=None)
-    return route
+    return "git"

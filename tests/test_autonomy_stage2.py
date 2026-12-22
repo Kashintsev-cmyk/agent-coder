@@ -1,15 +1,11 @@
-"""Regression tests for owner-granted autonomy, shared tools, and review import."""
+"""Regression tests for workspace-bound tools and review import."""
 
 import subprocess
 from unittest.mock import AsyncMock
 
 import pytest
 
-from agent_coder.autonomy_grants import grant_new_clone, granted, revoke
-from agent_coder.codex.git_operations import operation
 from agent_coder.codex.integration import integrate
-from agent_coder.config import config
-from agent_coder.isolated_tests import check_allowed
 from agent_coder.tools import autonomous, run_checks
 from agent_coder.tools import git as git_tools
 from agent_coder.tools.registry import ToolContext, ToolStatus
@@ -55,11 +51,9 @@ def repo(path):
 async def copies(tmp_path):
     source = tmp_path / "source"
     base = repo(source)
-    async with hold(source) as lease:
-        args = ["clone", "feature/refactor"]
-        token, _ = await operation(source, lease, "isolate", args)
-        await operation(source, lease, "isolate", args, expected=token)
     clone = tmp_path / "clone"
+    git(source, "clone", "--no-local", str(source), str(clone))
+    git(clone, "switch", "-c", "feature/refactor")
     (clone / "app.py").write_text("TIP\n")
     git(clone, "add", "app.py")
     tip = commit(clone, "change")
@@ -143,30 +137,9 @@ async def test_review_rejects_diverged_source(tmp_path):
             await integrate(source, lease, ["clone", "ready"])
 
 
-def test_grant_is_revocable_and_identity_bound(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "state")
-    monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", "")
-    path = tmp_path / "clone"
-    repo(path)
-    assert not check_allowed(path, True)
-    grant_new_clone(path)
-    assert granted(path)
-    assert check_allowed(path, True)
-    assert not check_allowed(path, False)
-    revoke(path)
-    assert not granted(path)
-    grant_new_clone(path)
-    path.rename(tmp_path / "old")
-    repo(path)
-    assert not granted(path)
-
-
 @pytest.mark.asyncio
 async def test_agent_tools_require_matching_lease(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "state")
-    monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", "")
     source, clone, _, _ = await copies(tmp_path)
-    grant_new_clone(clone)
     context = ToolContext(workspace=str(clone))
     run = AsyncMock(return_value=(True, "green"))
     monkeypatch.setattr(autonomous, "run_suite", run)
@@ -197,18 +170,11 @@ async def test_agent_tools_require_matching_lease(tmp_path, monkeypatch):
             await git_tools._commit_result({"message": "no"}, context)
         ).status == ToolStatus.ERROR
         assert (await git_tools._push_result({}, context)).status == ToolStatus.ERROR
-        revoke(clone)
-        assert (
-            await autonomous._check({"check": "pytest"}, context)
-        ).status == ToolStatus.ERROR
 
 
 @pytest.mark.asyncio
 async def test_broad_checks_do_not_fallback(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "state")
-    monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", "")
     _, clone, _, _ = await copies(tmp_path)
-    grant_new_clone(clone)
     ctx = ToolContext(workspace=str(clone))
     shell = AsyncMock(side_effect=RuntimeError("host shell not allowed"))
     run = AsyncMock(return_value=(False, "preflight blocked"))
@@ -224,10 +190,7 @@ async def test_broad_checks_do_not_fallback(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_agent_diff_refuses_secret_and_ignores_git_config(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "state")
-    monkeypatch.setenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", "")
     _, clone, _, _ = await copies(tmp_path)
-    grant_new_clone(clone)
     ctx = ToolContext(workspace=str(clone))
     marker = tmp_path / "executed"
     # A malicious repository's custom diff must not run.
@@ -243,69 +206,3 @@ async def test_agent_diff_refuses_secret_and_ignores_git_config(tmp_path, monkey
         out = await git_tools._diff_result({"staged": True}, ctx)
         assert out.status == ToolStatus.ERROR
         assert "credential" not in out.output
-
-
-@pytest.mark.asyncio
-async def test_codex_activation_new_session(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-
-    from agent_coder.telegram import git_operations as tg
-    from agent_coder.workspace_lock import directory_key
-
-    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "state")
-    source, clone, _, _ = await copies(tmp_path)
-    requested = tg.Selection("codex", "source-session", source)
-    selected = AsyncMock(return_value=requested)
-    manager = SimpleNamespace(
-        workspaces=[clone],
-        can_write=lambda path: path == clone,
-        create_session=AsyncMock(return_value=SimpleNamespace(id="new-session")),
-    )
-    monkeypatch.setattr(tg, "selected", selected)
-    monkeypatch.setattr(tg, "write_allowed", lambda path: path == clone)
-    monkeypatch.setattr(tg.rt, "manager", lambda: manager)
-    monkeypatch.setattr(tg.rt, "owner", lambda chat: chat)
-    set_project, set_session = Mock(), Mock()
-    monkeypatch.setattr(tg.state, "set_project", set_project)
-    monkeypatch.setattr(tg.state, "set_codex_session", set_session)
-    msg = SimpleNamespace(chat=SimpleNamespace(id=1))
-    identity = (directory_key(clone), directory_key(clone / ".git"))
-    assert await tg.activate_clone(msg, requested, clone, identity) == "home"
-    manager.create_session.assert_awaited_once_with(1, clone)
-    set_project.assert_called_once_with(1, clone)
-    set_session.assert_called_once_with(1, "new-session")
-    assert granted(clone)
-
-
-@pytest.mark.asyncio
-async def test_activation_changed_selection_does_not_grant(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import Mock
-
-    from agent_coder.telegram import git_operations as tg
-    from agent_coder.workspace_lock import directory_key
-
-    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "state")
-    source, clone, _, _ = await copies(tmp_path)
-    requested = tg.Selection("codex", "source-session", source)
-    selected = AsyncMock(
-        side_effect=[requested, tg.Selection("agent", "other", source)]
-    )
-    manager = SimpleNamespace(
-        workspaces=[clone],
-        can_write=lambda path: path == clone,
-        create_session=AsyncMock(return_value=SimpleNamespace(id="new-session")),
-    )
-    monkeypatch.setattr(tg, "selected", selected)
-    monkeypatch.setattr(tg, "write_allowed", lambda path: path == clone)
-    monkeypatch.setattr(tg.rt, "manager", lambda: manager)
-    monkeypatch.setattr(tg.rt, "owner", lambda chat: chat)
-    set_project = Mock()
-    monkeypatch.setattr(tg.state, "set_project", set_project)
-    msg = SimpleNamespace(chat=SimpleNamespace(id=1))
-    identity = (directory_key(clone), directory_key(clone / ".git"))
-    with pytest.raises(ValueError):
-        await tg.activate_clone(msg, requested, clone, identity)
-    set_project.assert_not_called()
-    assert not granted(clone)

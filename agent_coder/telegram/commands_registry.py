@@ -144,20 +144,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
         module="commands.py",
     ),
     CommandSpec(
-        "autonomy",
-        "settings",
-        "показать или отозвать разрешение",
-        "/autonomy [off]",
-        module="commands.py",
-    ),
-    CommandSpec(
-        "isolate",
-        "github",
-        "независимая копия проекта из HEAD",
-        "/isolate <имя> <ветка>",
-        module="commands.py",
-    ),
-    CommandSpec(
         "test",
         "inspect",
         "проверка в изолированном окружении",

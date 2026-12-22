@@ -18,6 +18,10 @@ def test_bots_projects_are_discovered_and_outside_symlinks_are_excluded(
     peer.mkdir()
     agent_coder_project = tmp_path / "agent-coder"
     agent_coder_project.mkdir()
+    dotted_project = tmp_path / "futures_3.0"
+    dotted_project.mkdir()
+    shared = tmp_path / "_shared-dev"
+    shared.mkdir()
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("not exposed", encoding="utf-8")
@@ -28,6 +32,8 @@ def test_bots_projects_are_discovered_and_outside_symlinks_are_excluded(
 
     assert projects["new-project"] == str(peer.resolve())
     assert projects["agent-coder"] == str(agent_coder_project.resolve())
+    assert projects["futures_3.0"] == str(dotted_project.resolve())
+    assert projects["_shared-dev"] == str(shared.resolve())
     assert "manual" not in projects
     assert "outside-link" not in projects
 

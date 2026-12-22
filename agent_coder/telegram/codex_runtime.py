@@ -21,6 +21,7 @@ from agent_coder.image_attachment import ImageAttachment
 from agent_coder.log_safety import mask_secrets
 from agent_coder.tasks.journal import TaskJournal
 from agent_coder.telegram import executor_state
+from agent_coder.workspace_env import project_write_roots
 
 _manager: CodexSessionManager | None = None
 _active: dict[tuple[int, str], str] = {}
@@ -92,11 +93,7 @@ async def startup(bot=None) -> None:
         Path(binary),
         [],
         approve=approve_request,
-        writable={
-            Path(p).resolve()
-            for p in os.getenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "").split(os.pathsep)
-            if p and Path(p).is_absolute()
-        },
+        writable=project_write_roots(config.TELEGRAM_PROJECTS_DIRS),
         workspace_provider=_list_projects,
         default_write=True,
         protected_paths={

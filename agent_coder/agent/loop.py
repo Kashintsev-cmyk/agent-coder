@@ -75,7 +75,7 @@ from agent_coder.tools.registry import (
 
 logger = logging.getLogger(__name__)
 
-_PROJECT_ALIAS_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}")
+_PROJECT_ALIAS_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 
 
 # Кеш списка read-only проектов: iterdir()+resolve() на каждый tool call дорого,

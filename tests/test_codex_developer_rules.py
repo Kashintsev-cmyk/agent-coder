@@ -15,11 +15,11 @@ def test_managed_rules_route_tests_and_commits_through_tools() -> None:
     assert "Never push or merge" in text
 
 
-def test_unmanaged_rules_explain_isolation_instead_of_escalation() -> None:
+def test_unmanaged_rules_report_blocked_operations() -> None:
     text = developer_rules(False)
     assert "no agent_coder_check" in text
-    assert "never request them" in text
-    assert "/isolate" in text and "/autonomy" in text
+    assert "never request sandbox escalation" in text
+    assert "operation remains pending" in text
     assert "Never push or merge" in text
 
 

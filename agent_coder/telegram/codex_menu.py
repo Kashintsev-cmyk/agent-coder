@@ -352,9 +352,10 @@ async def screen(chat: int, action: str):
             add("Git diff", "diff:" + sid)
             if mgr.writing(sid):
                 text += (
-                    "\n\n/worktree имя ветка\n/stage файл1 файл2\n/commit сообщение\n/bootstrap"
-                    "\n/isolate имя ветка\n/test preflight|pytest|ruff"
-                    "\n/autonomy [off]\n/integrate копия имя-review"
+                    "\n\n/worktree имя ветка\n/stage файл1 файл2\n/commit сообщение"
+                    "\n/push\n/bootstrap"
+                    "\n/test preflight|pytest|ruff"
+                    "\n/integrate копия имя-review"
                 )
         else:
             text += "\nСначала выбери сессию."

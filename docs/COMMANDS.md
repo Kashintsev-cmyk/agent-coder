@@ -27,7 +27,6 @@
 | `/reasoning` | уровень рассуждений | — | `commands.py` |
 | `/mode` | показать/сменить режим | — | `commands.py` |
 | `/yolo [on|off]` | без подтверждений (осторожно) | — | `commands.py` |
-| `/autonomy [off]` | показать или отозвать разрешение | — | `commands.py` |
 
 ## 💰 Информация
 
@@ -45,7 +44,6 @@
 | `/clone user/repo` | клонировать репозиторий | — | `github.py` |
 | `/ghnew <name>` | создать репозиторий на GitHub + push | — | `github.py` |
 | `/integrate <копия> <имя-review>` | перенести коммиты в новую review-ветку | — | `commands.py` |
-| `/isolate <имя> <ветка>` | независимая копия проекта из HEAD | — | `commands.py` |
 
 ## 🔀 Git
 

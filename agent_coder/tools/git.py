@@ -606,7 +606,10 @@ git_show_tool = Tool(
 
 async def _push_result(args: dict[str, Any], ctx: ToolContext) -> ToolExecutionResult:
     if check_allowed(Path(ctx.workspace).resolve(), True):
-        return _error("Push — только подтверждённая команда /push.")
+        return _error(
+            "Для публикации используй /push в Telegram или Git → Push в Web "
+            "и подтверди действие."
+        )
     code, out, err = await _run_git(ctx, "status", "--porcelain=v1")
     if code != 0:
         return _error(f"git status упал (код {code}): {err.strip()}")

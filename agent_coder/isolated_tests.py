@@ -43,7 +43,7 @@ SERVICE_WORKSPACE = Path("/home/botuser/bots/agent-coder")
 
 
 def check_allowed(workspace: Path, write: bool) -> bool:
-    """Both executors: exact operator paths or owner-confirmed clone identity."""
+    """Require write access and a canonical, standalone Git project."""
     if not write:
         return False
     try:
@@ -51,66 +51,10 @@ def check_allowed(workspace: Path, write: bool) -> bool:
             return False
     except (OSError, RuntimeError):
         return False
-    allowed = os.getenv("TELEGRAM_CODEX_AUTONOMOUS_WORKSPACES", "")
-    if str(workspace) in {
-        item.strip() for item in allowed.split(os.pathsep) if item.strip()
-    }:
-        return True
-    if _development_project(workspace):
-        return True
-    from agent_coder.autonomy_grants import granted
-
-    return granted(workspace)
-
-
-DEV_AUTONOMY_ENV = "AGENT_CODER_DEV_AUTONOMY"
-
-
-def _services_map() -> dict[str, list[str]] | None:
-    """Карта «проект → службы» из botproject; None, если прочитать нельзя."""
-    import ast
-    import re
-
     try:
-        text = (Path.home() / ".local" / "bin" / "botproject").read_text(
-            encoding="utf-8"
-        )
-        match = re.search(r"^SERVICES=(\{.*\})\s*$", text, re.M)
-        data = ast.literal_eval(match.group(1)) if match else None
-    except (OSError, ValueError, SyntaxError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    if any(
-        not isinstance(name, str)
-        or not name
-        or not isinstance(services, list)
-        or any(not isinstance(service, str) or not service for service in services)
-        for name, services in data.items()
-    ):
-        return None
-    return data
-
-
-def _development_project(workspace: Path) -> bool:
-    """Основная папка проекта без службы: проверки и локальные коммиты разрешены.
-
-    Боевые проекты (есть служба) и копии идут только через разрешения; если
-    карту служб прочитать нельзя, проект считается боевым.
-    """
-    if os.getenv(DEV_AUTONOMY_ENV, "1") == "0" or "--" in workspace.name:
+        return git_layout(workspace) == (workspace / ".git", workspace / ".git")
+    except (OSError, RuntimeError):
         return False
-    roots = {Path.home() / "bots", Path.home() / "projects"}
-    if workspace.parent not in roots:
-        return False
-
-    services = _services_map()
-    if services is None or workspace.name in services:
-        return False
-
-    git = workspace / ".git"
-    # Только основная рабочая копия проекта без зарегистрированной службы.
-    return not git.is_symlink() and git.is_dir()
 
 
 def check_project_files(workspace: Path) -> None:
@@ -212,7 +156,9 @@ def validate_workspace(workspace: Path) -> None:
     if workspace.resolve(strict=True) != workspace or not workspace.is_dir():
         raise ValueError("Noncanonical workspace")
     if git_layout(workspace) != (workspace / ".git", workspace / ".git"):
-        raise ValueError("Для изолированных тестов нужен отдельный clone")
+        raise ValueError(
+            "Для проверок нужен корень проекта с собственным каталогом .git"
+        )
     if not BWRAP.is_file() or BWRAP.stat().st_mode & stat.S_ISUID:
         raise ValueError("Нужен обычный /usr/bin/bwrap без setuid")
     venv = workspace / ".venv"

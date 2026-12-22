@@ -57,3 +57,9 @@ def test_categories_valid():
         assert spec.category in CATEGORIES, (
             f"/{spec.name}: неизвестная категория {spec.category!r}"
         )
+
+
+def test_removed_clone_commands_are_not_registered():
+    retired = {"isolate", "autonomy"}
+    assert retired.isdisjoint(spec.name for spec in COMMANDS)
+    assert retired.isdisjoint(_handler_commands())

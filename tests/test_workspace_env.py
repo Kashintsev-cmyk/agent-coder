@@ -11,7 +11,11 @@ from agent_coder.codex.client import CodexClient
 from agent_coder.codex.protocol import check_thread, policy, sandbox_policy
 from agent_coder.codex.transport import CodexError, Transport
 from agent_coder.shell_runner import clean_env, run_shell
-from agent_coder.workspace_env import network_allowed, project_uv_env
+from agent_coder.workspace_env import (
+    network_allowed,
+    project_uv_env,
+    project_write_roots,
+)
 from agent_coder.workspace_lock import hold
 
 
@@ -24,7 +28,9 @@ def test_network_exact_workspace(tmp_path, monkeypatch):
     alias = tmp_path / "alias"
     alias.symlink_to(a, target_is_directory=True)
     monkeypatch.delenv("TELEGRAM_CODEX_NETWORK_WORKSPACES", raising=False)
-    assert not network_allowed(a, True)
+    assert network_allowed(a, True)
+    assert not network_allowed(a, False)
+    assert not network_allowed(alias, True)
     monkeypatch.setenv("TELEGRAM_CODEX_NETWORK_WORKSPACES", str(tmp_path))
     assert not network_allowed(a, True)
     monkeypatch.setenv(
@@ -37,6 +43,15 @@ def test_network_exact_workspace(tmp_path, monkeypatch):
     assert not network_allowed(alias, True)
     monkeypatch.setenv("TELEGRAM_CODEX_NETWORK_WORKSPACES", str(alias))
     assert not network_allowed(a, True)
+
+
+def test_write_roots_default_to_project_roots(tmp_path, monkeypatch):
+    projects = tmp_path / "projects"
+    selected = projects / "selected"
+    monkeypatch.setenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "")
+    assert project_write_roots([projects]) == {projects}
+    monkeypatch.setenv("TELEGRAM_CODEX_WRITE_WORKSPACES", str(selected))
+    assert project_write_roots([projects]) == {selected}
 
 
 def test_uv_cache_is_local(tmp_path):

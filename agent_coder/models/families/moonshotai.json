@@ -1,0 +1,19 @@
+{
+  "family": "moonshotai",
+  "models": {
+    "moonshotai/kimi-k3.1-pro": {
+      "info": {
+        "name": "Kimi K3.1 Pro",
+        "context": 1048576,
+        "reasoning": true,
+        "vision": true,
+        "tools": true,
+        "input_price": 209.4,
+        "output_price": 1047.0,
+        "cache_read_price": 20.0
+      },
+      "profile": {},
+      "mode_fit": ["code", "debug"]
+    }
+  }
+}

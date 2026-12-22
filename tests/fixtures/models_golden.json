@@ -17,7 +17,8 @@
       "anthropic/claude-sonnet-5.5",
       "anthropic/claude-opus-5.5",
       "google/gemini-4-neon",
-      "google/gemini-4-hydrogen"
+      "google/gemini-4-hydrogen",
+      "moonshotai/kimi-k3.1-pro"
     ],
     "DEFAULT_REASONING": "none",
     "DEFAULT_VERBOSITY": "medium",
@@ -50,6 +51,7 @@
       "deepseek/deepseek-v4.1-flash-1017",
       "google/gemini-4-hydrogen",
       "google/gemini-4-neon",
+      "moonshotai/kimi-k3.1-pro",
       "openai/gpt-6-luna",
       "openai/gpt-6.2-sol"
     ],
@@ -90,6 +92,7 @@
     "google/gemini-4-neon",
     "mistralai/mistral-nemo",
     "moonshotai/kimi-k2.7-code",
+    "moonshotai/kimi-k3.1-pro",
     "openai/gpt-6-luna",
     "openai/gpt-6-luna-pro",
     "openai/gpt-6.1-terra-pro",
@@ -1358,6 +1361,95 @@
       },
       "feature_badges": "",
       "profile": null,
+      "reasoning_levels": {
+        "False": [],
+        "True": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "service_tiers": [
+        "default",
+        "flex",
+        "priority"
+      ],
+      "verbosity_levels": {
+        "False": [],
+        "True": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    "moonshotai/kimi-k3.1-pro": {
+      "catalog": {
+        "cache_min_tokens": 0,
+        "cache_read_price": 20.0,
+        "cache_write_price": 0.0,
+        "context": 1048576,
+        "data_retention": "",
+        "description": "",
+        "effort_levels": [],
+        "endpoint_context_length": 0,
+        "id": "moonshotai/kimi-k3.1-pro",
+        "input_price": 209.4,
+        "max_completion_tokens": 0,
+        "max_output": 0,
+        "max_output_tokens": 0,
+        "max_prompt_tokens": 0,
+        "name": "Kimi K3.1 Pro",
+        "native_default_effort": "",
+        "output_price": 1047.0,
+        "price_currency": "",
+        "price_unit": "",
+        "price_usd_per_mtok": {},
+        "provider_prices": {},
+        "reasoning": true,
+        "reasoning_effort": false,
+        "reasoning_levels": [],
+        "supported_parameters": [],
+        "tag": "",
+        "thinking": {},
+        "tier_cache_read_factor": 1.0,
+        "tier_input_factor": 1.0,
+        "tier_output_factor": 1.0,
+        "tier_threshold": null,
+        "tod_windows": [],
+        "tool_choice_forced": null,
+        "tools": true,
+        "verbosity": false,
+        "verbosity_maps_to": "",
+        "vision": true,
+        "web_search_builtin": false
+      },
+      "default_reasoning": "none",
+      "default_verbosity": "",
+      "effective_tier": {
+        "bogus|default": "default",
+        "bogus|flex": "flex",
+        "bogus|priority": "priority",
+        "default|default": "default",
+        "default|flex": "default",
+        "default|priority": "default",
+        "flex|default": "flex",
+        "flex|flex": "flex",
+        "flex|priority": "flex",
+        "priority|default": "priority",
+        "priority|flex": "priority",
+        "priority|priority": "priority",
+        "|default": "default",
+        "|flex": "flex",
+        "|priority": "priority"
+      },
+      "feature_badges": "👁🧠🔧",
+      "profile": {},
       "reasoning_levels": {
         "False": [],
         "True": [

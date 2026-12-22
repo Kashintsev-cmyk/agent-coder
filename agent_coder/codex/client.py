@@ -1,6 +1,7 @@
 """One thread and one streamed turn per connection."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Self
 
 from agent_coder.image_attachment import ImageAttachment
 from agent_coder.isolated_tests import check_allowed, run_suite
+from agent_coder.standard.paths import bots_dir
 from agent_coder.workspace_lock import WorkspaceLease
 
 from .approvals import describe
@@ -196,7 +198,7 @@ class CodexClient:
                 }
         except (OSError, RuntimeError, ValueError, AttributeError, KeyError, TypeError):
             response["result"]["contentItems"][0]["text"] = (
-                "Operation unavailable: verify clone, allowed files, index, local venv and bwrap."
+                "Operation unavailable: verify project, selected files, index, .venv and bwrap."
             )
         if not self._closing and not self._finished.is_set():
             with suppress(Exception):
@@ -353,13 +355,20 @@ class CodexClient:
         params["developerInstructions"] = developer_rules(
             self._managed_tests, dynamic_tools=resume is None
         )
+        bots_root = json.dumps(str(bots_dir().resolve()), ensure_ascii=False)
+        params["developerInstructions"] += (
+            f" Other projects under {bots_root} may be inspected as read-only "
+            "references. Keep edits, tests and local commits in the selected workspace. "
+            "For a requested push, direct the user to the confirmed project action "
+            "in Web or /push in Telegram."
+        )
         if self._managed_tests and resume is None:
             params["dynamicTools"] = [
                 {
                     "type": "function",
                     "name": "agent_coder_check",
                     "description": (
-                        "Run an offline isolated check in the selected clone "
+                        "Run an offline isolated check in the selected project "
                         "using bwrap. No arbitrary commands or network. "
                         "Select preflight, pytest or ruff."
                     ),
@@ -379,7 +388,7 @@ class CodexClient:
                     "type": "function",
                     "name": "agent_coder_checkpoint",
                     "description": (
-                        "Create a local commit in the opted-in independent clone. "
+                        "Create a local commit on the selected project's current branch. "
                         "Index must be initially empty; list explicit files and message. "
                         "Never pushes or merges."
                     ),
