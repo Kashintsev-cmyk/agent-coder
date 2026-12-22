@@ -29,10 +29,15 @@ _USAGE_KEYS = (
 )
 
 
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
 class ClaudeAdapter:
     name = "claude"
 
     def command(self, request: RunRequest) -> Command:
+        if request.effort and request.effort not in EFFORTS:
+            raise ValueError("Недопустимый уровень усилия")
         state_dir = Path.home().resolve() / ".agent-coder" / "claude"
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         argv = [
@@ -51,6 +56,7 @@ class ClaudeAdapter:
         for flag, value in (
             ("--resume", request.resume_id),
             ("--model", request.model),
+            ("--effort", request.effort),
         ):
             if value:
                 if value.startswith("-"):

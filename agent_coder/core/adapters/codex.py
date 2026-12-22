@@ -18,6 +18,8 @@ _PHASES = {
     "mcp_tool_call": "working",
 }
 _USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens")
+EFFORTS = ("low", "medium", "high", "xhigh")
+VERBOSITY = ("low", "medium", "high")
 
 
 class CodexAdapter:
@@ -33,6 +35,14 @@ class CodexAdapter:
             if request.model.startswith("-"):
                 raise ValueError("Недопустимое значение для --model")
             argv += ["--model", request.model]
+        if request.effort:
+            if request.effort not in EFFORTS:
+                raise ValueError("Недопустимый уровень усилия")
+            argv += ["-c", f"model_reasoning_effort={request.effort}"]
+        if request.verbosity:
+            if request.verbosity not in VERBOSITY:
+                raise ValueError("Недопустимая подробность")
+            argv += ["-c", f"model_verbosity={request.verbosity}"]
         if request.resume_id:
             if request.resume_id.startswith("-"):
                 raise ValueError("Недопустимое значение для resume")

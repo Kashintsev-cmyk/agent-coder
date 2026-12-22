@@ -170,6 +170,8 @@ class TaskService:
         *,
         resume_id: str | None = None,
         model: str | None = None,
+        effort: str | None = None,
+        verbosity: str | None = None,
         emit: Emit | None = None,
     ) -> Outcome:
         adapter = self.adapters[agent]
@@ -178,7 +180,9 @@ class TaskService:
             base, _ = await git_changes.take_snapshot(workspace, lease, f"{key}-base")
             prompt, session, attempt = message, resume_id, 0
             while True:
-                request = RunRequest(workspace, prompt, session, model)
+                request = RunRequest(
+                    workspace, prompt, session, model, effort, verbosity
+                )
                 session, reply, error = await self._runner(
                     adapter, request, lease, emit, self.policy.timeout_s
                 )

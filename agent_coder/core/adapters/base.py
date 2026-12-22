@@ -24,6 +24,8 @@ class RunRequest:
     prompt: str
     resume_id: str | None = None
     model: str | None = None
+    effort: str | None = None  # reasoning effort, adapter-specific values
+    verbosity: str | None = None  # answer detail; only some agents support it
 
 
 @dataclass(frozen=True, slots=True)

@@ -89,3 +89,16 @@ def test_command_is_clean(home, monkeypatch):
 def test_option_like_resume_id_refused(home):
     with pytest.raises(ValueError):
         ClaudeAdapter().command(RunRequest(home, "x", resume_id="--help"))
+
+
+def test_effort_flag_and_validation():
+    import pytest
+
+    from agent_coder.core.adapters.base import RunRequest
+    from agent_coder.core.adapters.claude import ClaudeAdapter
+
+    ws = Path("/home/botuser/bots/autonomy-sandbox")
+    argv = ClaudeAdapter().command(RunRequest(ws, "x", effort="high")).argv
+    assert argv[argv.index("--effort") + 1] == "high"
+    with pytest.raises(ValueError):
+        ClaudeAdapter().command(RunRequest(ws, "x", effort="huge"))

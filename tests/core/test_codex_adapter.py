@@ -78,3 +78,17 @@ def test_failed_and_truncated():
         read_events(CodexAdapter(), lines({"type": "thread.started", "thread_id": "t"}))
     )
     assert cut[-1].kind == "error"
+
+
+def test_effort_and_verbosity_flags():
+    import pytest
+
+    argv = (
+        CodexAdapter()
+        .command(RunRequest(WS, "x", resume_id="th_1", effort="xhigh", verbosity="low"))
+        .argv
+    )
+    assert "model_reasoning_effort=xhigh" in argv and "model_verbosity=low" in argv
+    assert argv.index("model_verbosity=low") < argv.index("resume")
+    with pytest.raises(ValueError):
+        CodexAdapter().command(RunRequest(WS, "x", verbosity="max"))
