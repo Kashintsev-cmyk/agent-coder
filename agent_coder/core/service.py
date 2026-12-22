@@ -1,0 +1,189 @@
+"""Task service: user message -> agent -> changes -> checks -> auto-fix -> commit.
+
+Interfaces call `send()` for every chat message. The agent session continues
+through `resume_id`, so the work feels like one conversation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from agent_coder import isolated_tests
+from agent_coder.core import changes as git_changes
+from agent_coder.core.adapters.base import AgentAdapter, RunRequest
+from agent_coder.core.events import Event
+from agent_coder.core.sandbox import sandbox_argv
+from agent_coder.workspace_lock import WorkspaceLease, hold, kill, spawn
+
+CheckStatus = Literal["passed", "failed", "not_run"]
+Emit = Callable[[Event], Awaitable[None]]
+AgentResult = tuple[str | None, str, str | None]  # session, reply, error
+Runner = Callable[
+    [AgentAdapter, RunRequest, WorkspaceLease, Emit | None, float],
+    Awaitable[AgentResult],
+]
+Checks = Callable[[Path, WorkspaceLease], Awaitable[tuple[CheckStatus, str]]]
+
+_LINE_LIMIT = 16 * 1024 * 1024
+_FIX_PROMPT = (
+    "Проверки (pytest) не прошли. Исправь код, чтобы они проходили. "
+    "Тесты меняй, только если ошибка в самом тесте. Вывод проверок:\n"
+    "```\n{output}\n```"
+)
+
+
+@dataclass(frozen=True)
+class Policy:
+    """The only place with task rules. Same for every agent."""
+
+    max_fix_attempts: int = 2
+    timeout_s: float = 1800
+    auto_commit: bool = True
+
+
+@dataclass
+class Outcome:
+    session_id: str | None
+    reply: str
+    files: list[str] = field(default_factory=list)
+    checks: CheckStatus = "not_run"
+    checks_output: str = ""
+    commit: str | None = None
+    error: str | None = None
+    dirty_before: list[str] = field(default_factory=list)
+
+
+async def run_agent(
+    adapter: AgentAdapter,
+    request: RunRequest,
+    lease: WorkspaceLease,
+    emit: Emit | None,
+    timeout_s: float,
+) -> AgentResult:
+    """Run one agent turn inside the sandbox and stream its events."""
+    command = adapter.command(request)
+    argv = sandbox_argv(request.workspace, command.state_dir, command.argv)
+    proc = await spawn(
+        *argv,
+        lease=lease,
+        env=command.env,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        limit=_LINE_LIMIT,
+    )
+    assert proc.stdin and proc.stdout and proc.stderr  # nosec B101
+    stderr = asyncio.create_task(proc.stderr.read())
+    session, reply, error, finished = request.resume_id, "", None, False
+    try:
+        async with asyncio.timeout(timeout_s):
+            proc.stdin.write(command.stdin.encode())
+            await proc.stdin.drain()
+            proc.stdin.close()
+            async for raw in proc.stdout:
+                for event in adapter.parse(raw.decode("utf-8", "replace")):
+                    if event.data.get("session_id"):
+                        session = str(event.data["session_id"])
+                    if event.kind == "done":
+                        finished, reply = True, event.text
+                    elif event.kind == "error":
+                        finished, error = True, event.text
+                    if emit is not None:
+                        await emit(event)
+            await proc.wait()
+    except TimeoutError:
+        error = "Превышено время задачи"
+    finally:
+        if proc.returncode is None:
+            kill(proc)
+            await proc.wait()
+    details = (await stderr).decode("utf-8", "replace").strip()
+    if not finished and error is None:
+        error = "Агент завершился без результата"
+        if details:
+            error += ": " + details[-500:]
+    return session, reply, error
+
+
+async def default_checks(
+    workspace: Path, lease: WorkspaceLease
+) -> tuple[CheckStatus, str]:
+    try:
+        isolated_tests.validate_workspace(workspace)
+    except (ValueError, OSError, RuntimeError) as exc:
+        return "not_run", str(exc)
+    if not (workspace / "tests").is_dir():
+        return "not_run", "В проекте нет папки tests"
+    ok, output = await isolated_tests.run_suite(workspace, lease, "pytest")
+    return ("passed" if ok else "failed"), output[-4000:]
+
+
+def _commit_message(agent: str, message: str) -> str:
+    first = " ".join(message.split())[:72] or "задача"
+    return f"agent({agent}): {first}"
+
+
+class TaskService:
+    def __init__(
+        self,
+        adapters: Mapping[str, AgentAdapter],
+        policy: Policy | None = None,
+        *,
+        runner: Runner = run_agent,
+        checks: Checks = default_checks,
+    ):
+        self.adapters = adapters
+        self.policy = policy or Policy()
+        self._runner = runner
+        self._checks = checks
+
+    async def send(
+        self,
+        workspace: Path,
+        agent: str,
+        message: str,
+        *,
+        resume_id: str | None = None,
+        model: str | None = None,
+        emit: Emit | None = None,
+    ) -> Outcome:
+        adapter = self.adapters[agent]
+        key = uuid.uuid4().hex
+        async with hold(workspace) as lease:
+            base, _ = await git_changes.take_snapshot(workspace, lease, f"{key}-base")
+            prompt, session, attempt = message, resume_id, 0
+            while True:
+                request = RunRequest(workspace, prompt, session, model)
+                session, reply, error = await self._runner(
+                    adapter, request, lease, emit, self.policy.timeout_s
+                )
+                after, skipped = await git_changes.take_snapshot(
+                    workspace, lease, f"{key}-after{attempt}", base=base
+                )
+                diff = await git_changes.describe(
+                    workspace, lease, base, after, skipped
+                )
+                outcome = Outcome(
+                    session, reply, diff.files, error=error,
+                    dirty_before=diff.dirty_before,
+                )  # fmt: skip
+                if error or not diff.files:
+                    return outcome
+                status, output = await self._checks(workspace, lease)
+                outcome.checks, outcome.checks_output = status, output
+                if status == "failed" and attempt < self.policy.max_fix_attempts:
+                    attempt += 1
+                    prompt = _FIX_PROMPT.format(output=output)
+                    if emit is not None:
+                        await emit(Event("activity", "fixing", {"attempt": attempt}))
+                    continue
+                if status != "failed" and self.policy.auto_commit:
+                    outcome.commit = await git_changes.commit(
+                        workspace, lease, base, after, _commit_message(agent, message)
+                    )
+                return outcome
