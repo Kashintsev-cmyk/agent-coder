@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agent_coder.core.adapters.base import Command, RunRequest
+from agent_coder.core.adapters.base import AGENT_RULES, Command, RunRequest
 from agent_coder.core.events import Event
 from agent_coder.core.sandbox import agent_env
 
@@ -42,6 +42,8 @@ class ClaudeAdapter:
             "stream-json",
             "--verbose",
             "--strict-mcp-config",
+            "--append-system-prompt",
+            AGENT_RULES,
             # Nobody can answer prompts; the outer bwrap sandbox is the boundary.
             "--permission-mode",
             "bypassPermissions",

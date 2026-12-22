@@ -9,6 +9,14 @@ from typing import Protocol
 
 from agent_coder.core.events import Event
 
+# Rules the core gives every agent. Same text for all adapters.
+AGENT_RULES = (
+    "Ты работаешь внутри системы agent-coder. Коммит и push делает система "
+    "после твоей работы и проверок: не запускай git commit, git push и не "
+    "пытайся обойти ограничения окружения. Просто сделай правки и кратко "
+    "опиши, что изменил. Отвечай по-русски."
+)
+
 
 @dataclass(frozen=True, slots=True)
 class RunRequest:
