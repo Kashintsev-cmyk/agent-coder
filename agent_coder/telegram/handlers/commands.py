@@ -111,20 +111,6 @@ async def cmd_worktree(message: Message) -> None:
     await prompt_operation(message, "worktree")
 
 
-@router.message(Command("stage"))
-async def cmd_stage(message: Message) -> None:
-    from agent_coder.telegram.git_operations import prompt_operation
-
-    await prompt_operation(message, "stage")
-
-
-@router.message(Command("commit"))
-async def cmd_commit(message: Message) -> None:
-    from agent_coder.telegram.git_operations import prompt_operation
-
-    await prompt_operation(message, "commit")
-
-
 @router.message(Command("integrate"))
 async def cmd_integrate(message: Message) -> None:
     from agent_coder.telegram.git_operations import prompt_operation

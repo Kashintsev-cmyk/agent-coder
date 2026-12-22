@@ -561,8 +561,6 @@ class Bridge:
             not in {
                 "status",
                 "diff",
-                "stage",
-                "commit",
                 "push",
                 "worktree",
                 "bootstrap",

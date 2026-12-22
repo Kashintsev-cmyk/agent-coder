@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "agent-coder-shell-";
-const CACHE = CACHE_PREFIX + "v20";
+const CACHE = CACHE_PREFIX + "v23";
 const SHELL = [
   "/", "/app.js", "/style.css", "/manifest.webmanifest",
   "/icons/icon.svg", "/icons/icon-192.png", "/icons/icon-512.png",

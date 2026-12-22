@@ -82,6 +82,8 @@ async def selected(message) -> Selection:
 
 
 def check_target(session, kind, args):
+    if kind not in {"integrate", "worktree", "test", "bootstrap", "push"}:
+        raise ValueError("Операция недоступна в интерфейсе")
     if kind == "integrate":
         if len(args) != 2:
             raise ValueError("Формат: /integrate <имя-копии> <имя-review>")
@@ -183,7 +185,7 @@ async def prompt_operation(message, kind):
     try:
         session = await selected(message)
         text = (message.text or "").partition(" ")[2].strip()
-        args = [text] if kind == "commit" else shlex.split(text)
+        args = shlex.split(text)
         check_target(session, kind, args)
 
         lease = await acquire(session.workspace)

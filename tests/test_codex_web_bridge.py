@@ -135,7 +135,7 @@ async def test_linked_worktree_lock_cross_process(tmp_path):
 @pytest.mark.parametrize(
     ("executor", "kind", "args"),
     [
-        ("agent", "commit", ["message"]),
+        ("agent", "worktree", ["review-copy", "feature/review"]),
         ("agent", "push", []),
         ("codex", "push", []),
     ],
@@ -171,6 +171,21 @@ async def test_confirmation_is_single_use(tmp_path, monkeypatch, executor, kind,
     assert admitted[0][1:3] == (sid, kind)
     with pytest.raises(RpcError, match="expired"):
         await bridge.confirm(codex_runtime, 123, preview["token"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["stage", "commit"])
+async def test_manual_git_mutations_are_rejected(tmp_path, monkeypatch, kind):
+    from agent_coder.telegram.git_operations import check_target
+
+    monkeypatch.setattr(codex_bridge.config, "SESSIONS_DIR", tmp_path)
+    bridge = codex_bridge.Bridge()
+    with pytest.raises(RpcError, match="Invalid project operation"):
+        await bridge.preview(
+            codex_runtime, 123, "test-session", {"kind": kind, "args": []}
+        )
+    with pytest.raises(ValueError, match="Операция недоступна"):
+        check_target(None, kind, [])
 
 
 @pytest.mark.asyncio

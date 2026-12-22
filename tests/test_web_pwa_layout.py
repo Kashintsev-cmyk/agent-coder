@@ -34,7 +34,13 @@ def test_full_height_chat_layout():
 def test_mobile_sidebar_layout():
     css = (WEB / "style.css").read_text(encoding="utf-8")
     assert "@media (max-width: 760px)" in css
-    assert re.search(r"\.sidebar\s*\{[^}]*width:\s*100%", css)
+    assert (
+        "@media (max-width: 760px), (display-mode: standalone) and (pointer: coarse)"
+        in css
+    )
+    assert re.search(
+        r"\.sidebar\s*\{[^}]*position:\s*absolute;[^}]*display:\s*none;", css
+    )
 
 
 def test_message_copy_and_scroll_down():
@@ -91,7 +97,9 @@ def test_sidebar_drawer():
     assert ".sidebar.collapsed" in css
     assert ".sidebar.open" in css
     assert ".sidebar-overlay" in css
-    assert "translateX(-100%)" in css
+    assert re.search(r"\.sidebar\.open\s*\{\s*display:\s*flex;", css)
+    assert "translateX(-100%)" not in css
+    assert "translateX(var(--sidebar-w))" not in css
     js = (WEB / "app.js").read_text(encoding="utf-8")
     assert "sidebar-toggle" in js
     assert "sidebar-overlay" in js
@@ -123,8 +131,19 @@ def test_composer_preserves_stats_and_exposes_one_attachment_picker():
     assert 'aria-controls="prompt-attachment"' in composer
     assert 'accept="image/*,.md,.txt,.markdown' in composer
     assert "height: var(--visible-height, 100dvh)" in css
-    assert "height: 100vh" not in css
     assert "window.visualViewport" in js
+
+
+def test_standalone_portrait_uses_full_height_even_with_text_input_focused():
+    css = (WEB / "style.css").read_text(encoding="utf-8")
+    _, touch = css.split("@media (display-mode: standalone) and (pointer: coarse) {", 1)
+    assert re.search(r"\.app\s*\{[^}]*position:\s*static;[^}]*height:\s*100dvh;", touch)
+    _, standalone = css.split(
+        "@media (display-mode: standalone) and (pointer: coarse) and (orientation: portrait)",
+        1,
+    )
+    assert re.search(r"html,\s*body,\s*\.app\s*\{\s*height:\s*100vh;", standalone)
+    assert ":focus" not in standalone
 
 
 def test_composer_groups_attachments_and_keeps_settings_in_one_panel():

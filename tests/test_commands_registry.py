@@ -59,7 +59,7 @@ def test_categories_valid():
         )
 
 
-def test_removed_clone_commands_are_not_registered():
-    retired = {"isolate", "autonomy"}
+def test_removed_manual_commands_are_not_registered():
+    retired = {"isolate", "autonomy", "stage", "commit"}
     assert retired.isdisjoint(spec.name for spec in COMMANDS)
     assert retired.isdisjoint(_handler_commands())

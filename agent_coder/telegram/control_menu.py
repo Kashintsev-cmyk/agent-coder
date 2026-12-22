@@ -378,8 +378,6 @@ async def screen(chat: int, action: str):
             + (f"📂 {escape(project.name)}" if project else "Сначала выбери проект.")
             + (
                 "\n\n/worktree имя ветка"
-                "\n/stage файл1 файл2"
-                "\n/commit сообщение"
                 "\n/push"
                 "\n/bootstrap"
                 "\n/test preflight|pytest|ruff"

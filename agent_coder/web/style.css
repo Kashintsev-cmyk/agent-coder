@@ -50,10 +50,10 @@
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --sidebar-w: 300px;
-  --content-w: 900px;
+  --content-w: 1020px;
   --control-size: 32px;
   --pill-gap: 3px;
-  --radius-mobile-sheet: 38px;
+  --toolbar-inline-inset: max(18px, env(safe-area-inset-left));
   --z-float: 40;
   --z-popover: 45;
   --z-backdrop: 50;
@@ -424,7 +424,8 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
 #project-result { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 
 .sidebar-overlay {
-  position: fixed;
+  display: none;
+  position: absolute;
   z-index: var(--z-backdrop);
   inset: 0;
   background: rgb(0 0 0 / 48%);
@@ -446,7 +447,10 @@ input:not([type="file"]):not([type="search"]):focus { border-color: var(--accent
 
 /* Шапка: «пилюля» кнопок, заголовок сессии, статус и меню */
 .chat-heading { flex: 0 0 auto; padding: max(8px, env(safe-area-inset-top)) 14px 6px; }
-.topbar { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.topbar { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.topbar-brand { display: none; flex: 0 0 auto; }
+.sidebar.collapsed ~ .chat-main .topbar-brand { display: block; }
+.topbar-brand img { display: block; width: 28px; height: 28px; }
 .topbar-actions {
   display: flex;
   flex: 0 0 auto;
@@ -730,7 +734,7 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
   align-self: flex-start;
   align-items: center;
   gap: 8px;
-  padding: 6px 4px;
+  padding: 9px 4px 0;
   color: var(--muted);
   font-size: var(--fs-md);
 }
@@ -928,61 +932,89 @@ mark.chat-search-hit.current { background: rgb(255 214 10 / 80%); color: #111; }
 .context-usage { color: #b9b1df; }
 .context-usage b { color: #e3dcff; font-weight: 600; }
 
-/* --- Мобильный экран (≤760px): шторка под беседой, как в chat_bot ------- */
 @media (max-width: 760px) {
-  :root { --sidebar-w: min(320px, 84vw); }
-
   .app {
     position: fixed;
     inset: var(--visible-top, 0px) 0 auto;
   }
+}
+
+/* --- Сайдбар поверх беседы, как в chat_bot ------------------------------- */
+@media (max-width: 760px), (display-mode: standalone) and (pointer: coarse) {
+  :root { --sidebar-w: min(380px, 92vw); }
 
   .sidebar {
     position: absolute;
-    z-index: 1;
+    z-index: var(--z-sidebar);
     inset: 0 auto 0 0;
-    width: 100%;
-    max-width: var(--sidebar-w);
+    display: none;
     height: 100%;
-    transform: translateX(-100%);
-    transition: transform .26s cubic-bezier(.2, .8, .2, 1);
+    border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
+    box-shadow: 8px 0 32px #0009;
   }
   .sidebar.collapsed { margin-left: 0; }
-  .sidebar.open { transform: translateX(0); }
-  .chat-main {
-    transition: transform .26s cubic-bezier(.2, .8, .2, 1), border-radius .26s cubic-bezier(.2, .8, .2, 1);
+  .sidebar.open { display: flex; }
+  .sidebar-overlay { display: block; }
+  .sidebar-top {
+    min-height: 48px;
+    padding-left: max(6px, calc(var(--toolbar-inline-inset) - 12px));
   }
-  .sidebar.open ~ .chat-main {
-    transform: translateX(var(--sidebar-w));
-    border-radius: var(--radius-mobile-sheet);
-    box-shadow: -12px 0 36px rgb(0 0 0 / 55%);
-  }
-  .sidebar-overlay { position: absolute; z-index: 3; left: var(--sidebar-w); background: transparent; }
+  .sidebar.open ~ .chat-main .topbar-actions { display: none; }
+  .sidebar.open ~ .chat-main .topbar-brand { visibility: hidden; }
+}
 
-  .chat-heading { padding: max(6px, env(safe-area-inset-top)) 10px 4px; }
-  .topbar { gap: 8px; }
+@media (max-width: 760px) {
+  .chat-heading { padding: env(safe-area-inset-top) 14px 8px var(--toolbar-inline-inset); }
+  .topbar { gap: 8px; min-height: 48px; }
+  .chat-main .topbar-brand { display: block; }
+  .chat-main .topbar.search-open .topbar-brand { display: none; }
   .conversation-title h1 { font-size: var(--fs-xl); }
   #current-session-scope { display: none; }
   .status { font-size: 0; gap: 0; padding: 7px; }
   .status::before { width: 8px; height: 8px; }
   .status.reconnecting { font-size: var(--fs-xs); gap: 5px; padding: 4px 8px; }
 
-  .stream { gap: 14px; padding: 8px 12px 20px; }
-  .message { max-width: 96%; }
-  .message.assistant { max-width: 100%; }
+  .stream { padding: 0 22px 20px; }
   .scroll-to-bottom { right: 14px; bottom: 12px; }
 
-  .composer-wrapper { padding-inline: 10px; }
+  .composer-wrapper { padding-inline: 14px; }
   .composer { padding: 10px; }
-  .composer textarea { min-height: 44px; }
+  .composer textarea { font-size: 16px; }
   .setting-pills { display: none; }
   .popover { right: -6px; }
   .settings-panel { width: 100%; }
 
-  .session-stats { gap: 3px 9px; font-size: var(--fs-2xs); }
+  .session-stats { gap: 5px 10px; font-size: var(--fs-2xs); }
 }
-@media (max-width: 760px) and (prefers-reduced-motion: reduce) {
-  .chat-main { transition: none; }
+
+@media (max-width: 360px) {
+  .chat-main .topbar-brand,
+  .sidebar.collapsed ~ .chat-main .topbar-brand { display: none; }
+}
+
+/* В установленном PWA высотой управляет браузер, как в chat_bot. */
+@media (display-mode: standalone) and (pointer: coarse) {
+  .app {
+    position: static;
+    height: 100dvh;
+  }
+  .composer textarea { max-height: 240px; }
+  .sidebar,
+  .sidebar-overlay {
+    position: fixed;
+    bottom: auto;
+    height: 100vh;
+  }
+}
+
+@media (display-mode: standalone) and (pointer: coarse) and (orientation: portrait) {
+  html,
+  body,
+  .app { height: 100vh; }
+  .composer-wrapper { padding-bottom: 0; }
+  .session-stats {
+    padding-bottom: max(6px, calc(env(safe-area-inset-bottom) - 14px));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

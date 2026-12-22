@@ -91,6 +91,9 @@
       <section class="chat-main">
         <header class="chat-heading">
           <div class="topbar">
+            <a class="topbar-brand" href="/" aria-label="agent-coder">
+              <img src="/icons/icon.svg" alt="">
+            </a>
             <div class="topbar-actions">
               <button id="sidebar-toggle" type="button" class="icon-btn"
                 aria-label="Открыть или скрыть меню" title="Меню">☰</button>
@@ -122,8 +125,6 @@
                     <select id="project-operation">
                       <option value="status">Git status</option>
                       <option value="diff">Git diff</option>
-                      <option value="stage">Git add файлов</option>
-                      <option value="commit">Локальный commit</option>
                       <option value="push">Отправить на GitHub (push)</option>
                       <option value="worktree">Создать worktree</option>
                       <option value="bootstrap">Подготовить окружение (uv)</option>
@@ -210,11 +211,11 @@
             <div class="composer-toolbar">
               <button id="prompt-attachment-open" class="round-btn" type="button"
                 aria-controls="prompt-attachment" aria-label="Прикрепить фото или MD/TXT"
-                title="Прикрепить фото или MD/TXT до 48 КиБ">📎</button>
+                title="Прикрепить фото или MD/TXT до 48 КиБ">＋</button>
               <input id="prompt-attachment" type="file"
                 accept="image/*,.md,.txt,.markdown,text/plain,text/markdown" class="hidden">
               <button id="settings-toggle" type="button" class="round-btn" aria-expanded="false"
-                aria-controls="settings-panel" aria-label="Параметры запуска" title="Параметры">⚙</button>
+                aria-controls="settings-panel" aria-label="Параметры запуска" title="Параметры">⚙︎</button>
               <div id="setting-pills" class="setting-pills"></div>
               <span id="composer-summary" class="composer-summary"></span>
               <button id="codex-cancel" type="button" class="send-btn stop hidden"

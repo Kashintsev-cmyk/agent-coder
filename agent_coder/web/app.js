@@ -1594,7 +1594,9 @@ document.addEventListener("keydown", (event) => {
 });
 
 // --- drawer-сайдбар ---
-const sidebarIsMobile = () => window.matchMedia("(max-width: 760px)").matches;
+const sidebarIsMobile = () => window.matchMedia(
+  "(max-width: 760px), (display-mode: standalone) and (pointer: coarse)",
+).matches;
 function closeSidebarMobile() {
   if (!sidebarIsMobile()) return;
   $("sessions-sidebar").classList.remove("open");
@@ -1603,8 +1605,8 @@ function closeSidebarMobile() {
 $("sidebar-toggle").addEventListener("click", () => {
   const sb = $("sessions-sidebar");
   if (sidebarIsMobile()) {
-    if (sb.classList.toggle("open")) $("sidebar-overlay").classList.remove("hidden");
-    else $("sidebar-overlay").classList.add("hidden");
+    sb.classList.add("open");
+    $("sidebar-overlay").classList.remove("hidden");
   } else {
     sb.classList.toggle("collapsed");
     try {
@@ -1765,15 +1767,7 @@ $("project-operation-run").addEventListener("click", async () => {
   const sid = currentSessionId;
   const kind = $("project-operation").value;
   let args = [];
-  if (kind === "stage") {
-    const value = window.prompt("Имена отдельных файлов, через запятую:");
-    if (value === null) return;
-    args = value.split(",").map(s => s.trim()).filter(Boolean);
-  } else if (kind === "commit") {
-    const value = window.prompt("Сообщение коммита:");
-    if (value === null) return;
-    args = [value.trim()];
-  } else if (kind === "worktree") {
+  if (kind === "worktree") {
     const name = window.prompt("Имя нового каталога:");
     if (name === null) return;
     const branch = window.prompt("Имя новой ветки:");
@@ -1909,7 +1903,8 @@ $("session-stats-bar").addEventListener("click", () => {
   bar.classList.toggle("expanded", expanded);
 });
 
-const viewport = window.visualViewport;
+const standaloneTouch = window.matchMedia("(display-mode: standalone) and (pointer: coarse)");
+const viewport = standaloneTouch.matches ? null : window.visualViewport;
 if (viewport) {
   const style = document.documentElement.style;
   const updateChatOffset = () => {

@@ -11,23 +11,35 @@ function readWeb(name) {
 test("service worker keeps other caches and never substitutes HTML for a missing asset", async () => {
   const handlers = {};
   const deleted = [];
-  const cache = { match: async (name) => name === "/" ? "cached shell" : undefined };
+  let installedCache;
+  const cache = {
+    addAll: async () => {},
+    match: async (name) => name === "/" ? "cached shell" : undefined,
+  };
   const origin = "https://example.test";
   vm.runInNewContext(readWeb("sw.js"), {
     self: { location: { origin }, addEventListener: (name, handler) => { handlers[name] = handler; } },
     caches: {
-      keys: async () => ["another-app", "agent-coder-shell-v19", "agent-coder-shell-v20"],
+      keys: async () => ["another-app", "agent-coder-shell-obsolete", installedCache],
       delete: async (name) => deleted.push(name),
-      open: async () => cache,
+      open: async (name) => {
+        installedCache = name;
+        return cache;
+      },
     },
     fetch: async () => { throw new Error("Offline"); },
     URL,
     Response,
   });
+  let installation;
+  handlers.install({ waitUntil: (promise) => { installation = promise; } });
+  await installation;
+  assert.match(installedCache, /^agent-coder-shell-v[0-9]+$/);
+
   let activation;
   handlers.activate({ waitUntil: (promise) => { activation = promise; } });
   await activation;
-  assert.deepEqual(deleted, ["agent-coder-shell-v19"]);
+  assert.deepEqual(deleted, ["agent-coder-shell-obsolete"]);
 
   function request(url, mode = "same-origin") {
     let result;
@@ -182,8 +194,8 @@ test("keyboard resize and viewport panning keep the PWA within the visible area"
   };
   const chat = { scrollHeight: 600, scrollTop: 200, clientHeight: 400 };
   let resizes = 0;
-  vm.runInNewContext(app.slice(app.indexOf("const viewport = window.visualViewport"), app.indexOf("function resizePrompt()")), {
-    window: { visualViewport: viewport },
+  vm.runInNewContext(app.slice(app.indexOf("const standaloneTouch"), app.indexOf("function resizePrompt()")), {
+    window: { visualViewport: viewport, matchMedia: () => ({ matches: false }) },
     document: { documentElement: { style: { setProperty: (name, value) => properties.set(name, value) } } },
     stream: () => chat,
     resizePrompt: () => { resizes++; },
@@ -203,4 +215,13 @@ test("keyboard resize and viewport panning keep the PWA within the visible area"
   handlers.resize();
   assert.equal(properties.get("--visible-height"), "800px");
   assert.equal(properties.get("--visible-top"), "0px");
+});
+
+test("standalone touch layout leaves viewport sizing to CSS", () => {
+  vm.runInNewContext(app.slice(app.indexOf("const standaloneTouch"), app.indexOf("function resizePrompt()")), {
+    window: {
+      matchMedia: () => ({ matches: true }),
+      get visualViewport() { assert.fail("standalone layout must use CSS viewport sizing"); },
+    },
+  });
 });

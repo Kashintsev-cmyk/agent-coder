@@ -47,7 +47,7 @@ RESUMED_MANAGED_RULES = (
     "not accept dynamic tool declarations. Do not assume agent_coder_check "
     "or agent_coder_checkpoint is available. Never run pytest or ruff in "
     "shell, never request sandbox escalation, never run git add or git commit. "
-    "Finish edits and tell the user to run /test and /commit. Never push or merge."
+    "Finish edits and report which checks or local commit are pending. Never push or merge."
 )
 
 

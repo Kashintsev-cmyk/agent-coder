@@ -130,13 +130,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
         module="commands.py",
     ),
     CommandSpec(
-        "stage",
-        "git",
-        "добавить выбранные файлы в индекс",
-        "/stage <file1> [file2 ...]",
-        module="commands.py",
-    ),
-    CommandSpec(
         "integrate",
         "github",
         "перенести коммиты в новую review-ветку",
@@ -148,13 +141,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "inspect",
         "проверка в изолированном окружении",
         "/test preflight|pytest|ruff",
-        module="commands.py",
-    ),
-    CommandSpec(
-        "commit",
-        "git",
-        "создать локальный коммит",
-        "/commit <message>",
         module="commands.py",
     ),
     CommandSpec(
