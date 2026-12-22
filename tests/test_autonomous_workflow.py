@@ -10,9 +10,9 @@ import pytest
 
 from agent_coder import isolated_tests
 from agent_coder.codex import client as client_module
-from agent_coder.codex import git_operations
 from agent_coder.codex.client import CodexClient
-from agent_coder.codex.git_operations import local_checkpoint, secret_path
+from agent_coder.git import operations as git_operations
+from agent_coder.git.operations import local_checkpoint, secret_path
 from agent_coder.workspace_env import project_temp_env
 from agent_coder.workspace_lock import acquire
 

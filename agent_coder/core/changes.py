@@ -20,8 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agent_coder.codex.changes import _metadata
-from agent_coder.codex.git_operations import EMPTY_TREE, run_git
+from agent_coder.git.changes import _metadata
+from agent_coder.git.operations import EMPTY_TREE, run_git
 from agent_coder.workspace_env import sensitive_data_path
 from agent_coder.workspace_lock import WorkspaceLease, git_layout
 

@@ -13,7 +13,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agent_coder.codex.changes import LIMIT, _metadata
+from agent_coder.git.changes import LIMIT, _metadata
 from agent_coder.workspace_lock import WorkspaceLease, git_layout, spawn
 
 SECRET_PATTERNS = (

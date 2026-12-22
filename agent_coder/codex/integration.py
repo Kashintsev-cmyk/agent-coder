@@ -9,8 +9,8 @@ import stat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from agent_coder.codex.changes import _metadata
-from agent_coder.codex.git_operations import index_digest, run_git, secret_path
+from agent_coder.git.changes import _metadata
+from agent_coder.git.operations import index_digest, run_git, secret_path
 from agent_coder.workspace_env import sensitive_data_path
 from agent_coder.workspace_lock import (
     WorkspaceLease,

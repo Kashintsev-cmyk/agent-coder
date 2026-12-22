@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any
 
-from agent_coder.codex.git_operations import local_checkpoint
+from agent_coder.git.operations import local_checkpoint
 from agent_coder.isolated_tests import check_allowed, run_suite
 from agent_coder.tools.registry import (
     Tool,

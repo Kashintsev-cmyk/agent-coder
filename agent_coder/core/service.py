@@ -14,11 +14,11 @@ from pathlib import Path
 from typing import Literal
 
 from agent_coder import isolated_tests
-from agent_coder.codex import git_operations
 from agent_coder.core import changes as git_changes
 from agent_coder.core.adapters.base import AgentAdapter, RunRequest
 from agent_coder.core.events import Event
 from agent_coder.core.sandbox import sandbox_argv
+from agent_coder.git import operations as git_operations
 from agent_coder.workspace_lock import WorkspaceLease, hold, kill, spawn
 
 CheckStatus = Literal["passed", "failed", "not_run"]

@@ -11,10 +11,10 @@ from pathlib import Path
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from agent_coder.codex.git_operations import operation, stage_digest
 from agent_coder.codex.integration import integrate, sibling
 from agent_coder.codex.profiles import homes
 from agent_coder.config import config
+from agent_coder.git.operations import operation, stage_digest
 from agent_coder.isolated_tests import run_suite, validate_workspace
 from agent_coder.scaffold import bootstrap_project
 from agent_coder.telegram import codex_menu, control_menu

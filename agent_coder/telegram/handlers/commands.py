@@ -186,7 +186,7 @@ async def cb_dashboard(query: CallbackQuery) -> None:
                 session = control_menu.agent_session(chat)
                 if not session:
                     raise ValueError("No selected session")
-                from agent_coder.codex.changes import inspect_git
+                from agent_coder.git.changes import inspect_git
                 from agent_coder.telegram.codex_monitor import redact
                 from agent_coder.workspace_lock import acquire
 

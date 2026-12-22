@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from agent_coder import workspace_lock
-from agent_coder.codex.changes import _metadata
-from agent_coder.codex.git_operations import run_git, secret_path
+from agent_coder.git.changes import _metadata
+from agent_coder.git.operations import run_git, secret_path
 from agent_coder.isolated_tests import check_allowed
 from agent_coder.log_safety import mask_secrets
 from agent_coder.tools.registry import (

@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from agent_coder.codex.changes import LIMIT, inspect_git
+from agent_coder.git.changes import LIMIT, inspect_git
 from agent_coder.workspace_lock import acquire
 
 

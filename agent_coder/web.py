@@ -16,9 +16,9 @@ from aiohttp import web
 from agent_coder.agent.loop import LoopEvents
 from agent_coder.agent.runtime import AgentRuntime, AgentTask, agent_owner
 from agent_coder.agent.session import Session
-from agent_coder.codex.changes import inspect_git
 from agent_coder.codex.local_rpc import RpcError, call
 from agent_coder.config import WEB_HOST, WEB_PORT, config
+from agent_coder.git.changes import inspect_git
 from agent_coder.image_attachment import MAX_IMAGE_REQUEST, ImageAttachment
 from agent_coder.llm.router import router
 from agent_coder.log_safety import mask_secrets

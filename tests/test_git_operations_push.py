@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from agent_coder.codex import git_operations as ops
+from agent_coder.git import operations as ops
 from agent_coder.workspace_lock import acquire
 
 

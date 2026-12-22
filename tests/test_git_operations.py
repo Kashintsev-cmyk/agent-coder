@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from agent_coder.codex.git_operations import operation, stage_paths
+from agent_coder.git.operations import operation, stage_paths
 from agent_coder.workspace_lock import WorkspaceBusy, acquire
 
 
@@ -84,7 +84,7 @@ def test_stage_rejects_unsafe_paths(tmp_path, name):
 
 
 def test_stage_digest_detects_changes(tmp_path):
-    from agent_coder.codex.git_operations import stage_digest
+    from agent_coder.git.operations import stage_digest
 
     path = tmp_path / "app.py"
     path.write_text("before")
@@ -98,7 +98,7 @@ def test_stage_digest_detects_changes(tmp_path):
 
 
 def test_stage_digest_rejects_symlink(tmp_path):
-    from agent_coder.codex.git_operations import stage_digest
+    from agent_coder.git.operations import stage_digest
 
     target = tmp_path / "target.py"
     target.write_text("content")

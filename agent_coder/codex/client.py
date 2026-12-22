@@ -184,7 +184,7 @@ class CodexClient:
                     "files",
                     "message",
                 }:
-                    from .git_operations import local_checkpoint
+                    from agent_coder.git.operations import local_checkpoint
 
                     output = await local_checkpoint(
                         self._io.cwd, self._lease, args["files"], args["message"]

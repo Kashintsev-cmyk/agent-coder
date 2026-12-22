@@ -11,6 +11,7 @@ from time import monotonic
 from typing import Literal, Self
 from uuid import uuid4
 
+from agent_coder.git.changes import inspect_git
 from agent_coder.image_attachment import ImageAttachment
 from agent_coder.workspace_lock import (
     WorkspaceLease,
@@ -19,7 +20,6 @@ from agent_coder.workspace_lock import (
     workspace_root,
 )
 
-from .changes import inspect_git
 from .client import CodexClient
 from .errors import Conflict
 from .limits import QuotaAction, QuotaCache, QuotaDecision, decide, quota_message

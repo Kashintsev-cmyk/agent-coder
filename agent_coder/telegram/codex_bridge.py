@@ -550,7 +550,7 @@ class Bridge:
         raise RpcError("Unknown operation", 400)
 
     async def preview(self, rt, user, sid, data):
-        from agent_coder.codex.changes import inspect_git
+        from agent_coder.git.changes import inspect_git
         from agent_coder.telegram.git_operations import check_target, run_operation
 
         kind = data.get("kind")
