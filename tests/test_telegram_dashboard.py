@@ -64,4 +64,4 @@ def test_executors_keyboard():
         for row in executors_keyboard().inline_keyboard
         for button in row
     }
-    assert callbacks == {"ui:codex", "ui:agent", "ui:ollama", "ui:gigachat", "ui:home"}
+    assert callbacks == {"ui:codex", "ui:agent", "ui:claude", "ui:gigachat", "ui:home"}

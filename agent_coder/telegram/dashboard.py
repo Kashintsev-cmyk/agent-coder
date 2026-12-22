@@ -92,8 +92,9 @@ def render_executors(
         f"RouterAI · {escape(model[:120])}\n\n"
         f"<b>OpenAI Codex</b> · {codex_status}\n"
         "ChatGPT · App Server"
-        + "\n\n<b>Ollama / Qwen</b> · "
-        + ("выбран" if executor == "ollama" else "доступен")
+        + "\n\n<b>Claude Code</b> · "
+        + ("выбран" if executor == "claude" else "доступен")
+        + "\nподписка · ядро v1"
         + "\n<b>GigaChat</b> · "
         + ("выбран" if executor == "gigachat" else "доступен")
     )

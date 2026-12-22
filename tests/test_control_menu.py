@@ -135,7 +135,7 @@ async def test_codex_settings_and_executors_are_separate(env):
     assert callbacks(executors) == {
         "ui:agent",
         "ui:codex",
-        "ui:ollama",
+        "ui:claude",
         "ui:gigachat",
         "ui:home",
     }
@@ -540,10 +540,7 @@ async def test_manual_providers_keep_separate_sessions(env):
     await menu.screen(CHAT, f"project:{a}")
     await menu.screen(CHAT, "new_session")
     old = tg_state.get_active_session(CHAT)
-    for provider, model in (
-        ("ollama", "ollama/qwen3.5:9b"),
-        ("gigachat", "gigachat/GigaChat"),
-    ):
+    for provider, model in (("gigachat", "gigachat/GigaChat"),):
         await menu.screen(CHAT, provider)
         assert tg_state.get_active_session(CHAT) is None
         await menu.screen(CHAT, "new_session")

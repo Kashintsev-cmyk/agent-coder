@@ -562,7 +562,7 @@ def executors_keyboard(
                 )
             ]
         )
-    for key, label in (("ollama", "Ollama / Qwen"), ("gigachat", "GigaChat")):
+    for key, label in (("claude", "Claude Code"), ("gigachat", "GigaChat")):
         rows.append(
             [
                 InlineKeyboardButton(

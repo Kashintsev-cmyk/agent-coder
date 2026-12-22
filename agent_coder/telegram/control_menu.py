@@ -108,7 +108,7 @@ async def screen(chat: int, action: str):
     )
     project, agent, codex = await context(chat, catalog)
     name, _, arg = action.partition(":")
-    if name in {"agent", "codex", "ollama", "gigachat"}:
+    if name in {"agent", "codex", "claude", "gigachat"}:
         if name != executor:
             if agent_running(chat) or rt.busy(chat):
                 raise ValueError("Task active")

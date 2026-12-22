@@ -9,7 +9,7 @@ from typing import Literal
 
 from agent_coder.config import config
 
-Executor = Literal["agent", "codex", "ollama", "gigachat"]
+Executor = Literal["agent", "codex", "claude", "gigachat"]
 
 STATE_PATH = config.SESSIONS_DIR / "telegram_executors.json"
 
@@ -43,15 +43,15 @@ def get_executor(chat_id: int) -> Executor:
         return "agent"
     if value == "codex":
         return "codex"
-    if value == "ollama":
-        return "ollama"
+    if value in ("claude", "ollama"):  # "ollama" was replaced by Claude Code
+        return "claude"
     if value == "gigachat":
         return "gigachat"
     raise ValueError("Invalid executor selection")
 
 
 def set_executor(chat_id: int, executor: Executor) -> None:
-    if executor not in ("agent", "codex", "ollama", "gigachat"):
+    if executor not in ("agent", "codex", "claude", "gigachat"):
         raise ValueError("Invalid executor")
     if executor == "codex" and not codex_enabled():
         raise ValueError("Codex is disabled")
@@ -101,3 +101,24 @@ def set_project(chat_id: int, workspace: Path) -> None:
 def matches_project(chat_id: int, workspace: str | Path) -> bool:
     selected = get_project(chat_id)
     return selected is None or Path(workspace).resolve() == selected
+
+
+def _claude_key(project: Path) -> str:
+    return "claude_session:" + str(project)
+
+
+def get_claude_session(chat_id: int, project: Path) -> str | None:
+    """Claude Code session for this chat and project: the dialog continues."""
+    return _load().get(str(chat_id), {}).get(_claude_key(project)) or None
+
+
+def set_claude_session(chat_id: int, project: Path, session_id: str) -> None:
+    data = _load()
+    data.setdefault(str(chat_id), {})[_claude_key(project)] = session_id
+    _save(data)
+
+
+def clear_claude_session(chat_id: int, project: Path) -> None:
+    data = _load()
+    if data.get(str(chat_id), {}).pop(_claude_key(project), None) is not None:
+        _save(data)

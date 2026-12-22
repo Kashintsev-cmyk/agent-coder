@@ -14,9 +14,7 @@ def _session_key(chat_id: int) -> str:
     from agent_coder.telegram.executor_state import get_executor
 
     executor = get_executor(chat_id)
-    return (
-        f"{chat_id}:{executor}" if executor in ("ollama", "gigachat") else str(chat_id)
-    )
+    return f"{chat_id}:{executor}" if executor == "gigachat" else str(chat_id)
 
 
 def get_active_session(chat_id: int) -> str | None:
