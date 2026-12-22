@@ -14,7 +14,8 @@ def test_default_executor():
     assert not state.codex_enabled()
 
 
-def test_disabled_codex():
+def test_disabled_codex(monkeypatch):
+    monkeypatch.setattr(state, "codex_cli_available", lambda: False)
     with pytest.raises(ValueError):
         state.set_executor(100, "codex")
     assert state.get_executor(100) == "agent"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +13,11 @@ from agent_coder.config import config
 Executor = Literal["agent", "codex", "claude", "gigachat"]
 
 STATE_PATH = config.SESSIONS_DIR / "telegram_executors.json"
+
+
+def codex_cli_available() -> bool:
+    """Codex goes through the core: only the CLI is needed."""
+    return shutil.which("codex") is not None
 
 
 def codex_enabled() -> bool:
@@ -53,7 +59,7 @@ def get_executor(chat_id: int) -> Executor:
 def set_executor(chat_id: int, executor: Executor) -> None:
     if executor not in ("agent", "codex", "claude", "gigachat"):
         raise ValueError("Invalid executor")
-    if executor == "codex" and not codex_enabled():
+    if executor == "codex" and not codex_cli_available():
         raise ValueError("Codex is disabled")
     data = _load()
     data.setdefault(str(chat_id), {})["executor"] = executor

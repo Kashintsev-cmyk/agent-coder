@@ -112,7 +112,7 @@ async def screen(chat: int, action: str):
         if name != executor:
             if agent_running(chat) or rt.busy(chat):
                 raise ValueError("Task active")
-            if name == "codex" and not rt.available():
+            if name == "codex" and not state.codex_cli_available():
                 raise ValueError("Codex unavailable")
             state.set_executor(chat, name)  # type: ignore[arg-type]
         return await screen(chat, "home")
@@ -186,7 +186,7 @@ async def screen(chat: int, action: str):
                 else "CLI"
             ),
             writing=bool(codex and rt.manager().writing(codex.id)),
-            codex_available=rt.available(),
+            codex_available=state.codex_cli_available(),
             status_detail=(
                 "Требуется проверка"
                 if executor == "codex"
@@ -198,8 +198,10 @@ async def screen(chat: int, action: str):
 
     if name == "executors":
         return render_executors(
-            agent, executor=executor, codex_available=rt.available()
-        ), keyboards.executors_keyboard(executor, codex_available=rt.available())
+            agent, executor=executor, codex_available=state.codex_cli_available()
+        ), keyboards.executors_keyboard(
+            executor, codex_available=state.codex_cli_available()
+        )
 
     if name == "projects":
         paths = projects(catalog if executor == "codex" else None)

@@ -42,3 +42,11 @@ def _isolated_sessions_dir(tmp_path, monkeypatch):
     sessions_dir.mkdir()
     monkeypatch.setattr(config, "SESSIONS_DIR", sessions_dir)
     return sessions_dir
+
+
+@pytest.fixture(autouse=True)
+def _codex_cli_present(monkeypatch):
+    """Codex is available when its CLI exists; CI machines have no CLI."""
+    from agent_coder.telegram import executor_state
+
+    monkeypatch.setattr(executor_state, "codex_cli_available", lambda: True)

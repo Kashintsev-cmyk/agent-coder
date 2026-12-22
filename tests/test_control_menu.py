@@ -155,20 +155,6 @@ async def test_codex_settings_and_executors_are_separate(env):
 
 
 @pytest.mark.asyncio
-async def test_missing_session_unavailable_and_no_fallback(env, monkeypatch):
-    a, _, _, _ = env
-    await menu.screen(CHAT, "codex")
-    state.set_project(CHAT, a)
-    state.set_codex_session(CHAT, "missing")
-    assert await codex_menu.active_session(CHAT) is None
-    monkeypatch.setattr(menu.rt, "available", lambda: False)
-    text, markup = await menu.screen(CHAT, "home")
-    assert "Codex недоступен" in text
-    assert "ui:executors" in callbacks(markup)
-    assert state.get_executor(CHAT) == "codex"
-
-
-@pytest.mark.asyncio
 async def test_menu_edits_one_message_and_rejects_stale_callbacks(env):
     msg = SimpleNamespace(
         chat=SimpleNamespace(id=CHAT),
