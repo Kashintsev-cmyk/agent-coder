@@ -9,7 +9,8 @@ import json
 import os
 import re
 import sqlite3
-from contextlib import suppress
+from contextlib import closing, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -19,10 +20,69 @@ from agent_coder.log_safety import public_text
 _ACTIVE = ("queued", "running", "waiting_approval")
 _TERMINAL = ("complete", "error", "cancelled", "stopped", "interrupted")
 _STATUSES = (*_ACTIVE, *_TERMINAL)
-_EXECUTORS = ("agent", "codex")
+_EXECUTORS = ("agent", "codex", "claude")
+_DECISIONS = ("committed", "rolled_back")
+_SCHEMA_VERSION = 2
+_SNAPSHOT_REF = re.compile(r"refs/agent-coder/[A-Za-z0-9_-]{1,64}")
 _EVENT_TYPE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _MAX_EVENT_BYTES = 64 * 1024
 _MAX_OUTPUT_CHARS = 1024 * 1024
+
+# Schema 2 columns of app_tasks that schema 1 also had, in the same order.
+_V1_COLUMNS = (
+    "id,owner_namespace,owner_user_id,owner_scope_id,executor,session_id,"
+    "request_id,executor_task_id,status,output,sequence,created_at,updated_at,"
+    "finished_at"
+)
+_TASKS_TABLE = """
+CREATE TABLE IF NOT EXISTS {name} (
+    id TEXT PRIMARY KEY,
+    owner_namespace TEXT NOT NULL,
+    owner_user_id TEXT NOT NULL,
+    owner_scope_id TEXT NOT NULL,
+    executor TEXT NOT NULL CHECK(executor IN ('agent','codex','claude')),
+    session_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    executor_task_id TEXT,
+    status TEXT NOT NULL CHECK(status IN (
+        'queued','running','waiting_approval','complete',
+        'error','cancelled','stopped','interrupted')),
+    output TEXT NOT NULL DEFAULT '',
+    sequence INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    finished_at TEXT,
+    external_session_id TEXT,
+    snapshot_before TEXT,
+    snapshot_after TEXT,
+    decision TEXT NOT NULL DEFAULT 'none'
+        CHECK(decision IN ('none','committed','rolled_back')),
+    UNIQUE(
+        owner_namespace,owner_user_id,owner_scope_id,
+        executor,session_id,request_id
+    )
+)
+"""
+_SCHEMA = (
+    _TASKS_TABLE.format(name="app_tasks"),
+    """CREATE TABLE IF NOT EXISTS task_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL REFERENCES app_tasks(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        event_type TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(task_id,sequence)
+    )""",
+    """CREATE TABLE IF NOT EXISTS task_journal_meta (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        version INTEGER NOT NULL
+    )""",
+    """CREATE INDEX IF NOT EXISTS app_tasks_owner_session ON app_tasks(
+        owner_namespace,owner_user_id,owner_scope_id,session_id,created_at
+    )""",
+    "CREATE INDEX IF NOT EXISTS task_events_cursor ON task_events(task_id,sequence)",
+)
 
 
 class JournalError(RuntimeError):
@@ -83,64 +143,79 @@ class TaskJournal:
         try:
             with self._lock:
                 if not self._ready:
-                    db.executescript(
-                        """
-                        CREATE TABLE IF NOT EXISTS app_tasks (
-                            id TEXT PRIMARY KEY,
-                            owner_namespace TEXT NOT NULL,
-                            owner_user_id TEXT NOT NULL,
-                            owner_scope_id TEXT NOT NULL,
-                            executor TEXT NOT NULL CHECK(executor IN ('agent','codex')),
-                            session_id TEXT NOT NULL,
-                            request_id TEXT NOT NULL,
-                            executor_task_id TEXT,
-                            status TEXT NOT NULL CHECK(status IN (
-                                'queued','running','waiting_approval','complete',
-                                'error','cancelled','stopped','interrupted')),
-                            output TEXT NOT NULL DEFAULT '',
-                            sequence INTEGER NOT NULL DEFAULT 0,
-                            created_at TEXT NOT NULL,
-                            updated_at TEXT NOT NULL,
-                            finished_at TEXT,
-                            UNIQUE(
-                                owner_namespace,owner_user_id,owner_scope_id,
-                                executor,session_id,request_id
-                            )
-                        );
-                        CREATE TABLE IF NOT EXISTS task_events (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            task_id TEXT NOT NULL REFERENCES app_tasks(id)
-                                ON DELETE CASCADE,
-                            sequence INTEGER NOT NULL,
-                            event_type TEXT NOT NULL,
-                            payload TEXT NOT NULL,
-                            created_at TEXT NOT NULL,
-                            UNIQUE(task_id,sequence)
-                        );
-                        CREATE TABLE IF NOT EXISTS task_journal_meta (
-                            singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-                            version INTEGER NOT NULL
-                        );
-                        CREATE INDEX IF NOT EXISTS app_tasks_owner_session
-                            ON app_tasks(
-                                owner_namespace,owner_user_id,owner_scope_id,
-                                session_id,created_at
-                            );
-                        CREATE INDEX IF NOT EXISTS task_events_cursor
-                            ON task_events(task_id,sequence);
-                        """
-                    )
-                    db.execute("INSERT OR IGNORE INTO task_journal_meta VALUES (1,1)")
-                    version = db.execute(
-                        "SELECT version FROM task_journal_meta WHERE singleton=1"
-                    ).fetchone()[0]
-                    if version != 1:
-                        raise JournalError("Unsupported task journal schema")
+                    self._prepare(db)
                     self._ready = True
         except BaseException:
             db.close()
             raise
         return db
+
+    def _prepare(self, db: sqlite3.Connection) -> None:
+        """Create the schema or migrate it, all in one write transaction."""
+        # Dropping the old table must not cascade into task_events. The pragma
+        # is ignored inside a transaction, so it is switched around it.
+        db.execute("PRAGMA foreign_keys=OFF")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            tables = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_schema WHERE type='table'"
+                )
+            }
+            meta = None
+            if "task_journal_meta" in tables:
+                meta = db.execute(
+                    "SELECT version FROM task_journal_meta WHERE singleton=1"
+                ).fetchone()
+            version = meta[0] if meta else 1 if "app_tasks" in tables else None
+            if version not in (None, 1, _SCHEMA_VERSION):
+                raise JournalError("Unsupported task journal schema")
+            if version == 1 and "app_tasks" in tables:
+                self._backup()
+                self._migrate_v1(db)
+            for statement in _SCHEMA:
+                db.execute(statement)
+            db.execute(
+                """INSERT INTO task_journal_meta VALUES (1,?)
+                ON CONFLICT(singleton) DO UPDATE SET version=excluded.version""",
+                (_SCHEMA_VERSION,),
+            )
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        db.execute("PRAGMA foreign_keys=ON")
+
+    def _backup(self) -> Path:
+        """Copy the database next to itself while writers are locked out."""
+        stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+        target = self.path.with_name(f"{self.path.name}.bak-{stamp}")
+        partial = target.with_name(target.name + ".partial")
+        os.close(os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        try:
+            with (
+                closing(sqlite3.connect(self.path, timeout=5)) as source,
+                closing(sqlite3.connect(partial)) as copy,
+            ):
+                source.backup(copy)
+            os.replace(partial, target)
+        finally:
+            partial.unlink(missing_ok=True)
+        return target
+
+    @staticmethod
+    def _migrate_v1(db: sqlite3.Connection) -> None:
+        """Rebuild app_tasks: SQLite cannot widen the executor CHECK in place."""
+        db.execute(_TASKS_TABLE.format(name="app_tasks_v2"))
+        db.execute(
+            f"INSERT INTO app_tasks_v2 ({_V1_COLUMNS}) "  # nosec B608 - constants
+            f"SELECT {_V1_COLUMNS} FROM app_tasks"
+        )
+        db.execute("DROP TABLE app_tasks")
+        db.execute("ALTER TABLE app_tasks_v2 RENAME TO app_tasks")
+        if db.execute("PRAGMA foreign_key_check(task_events)").fetchone():
+            raise JournalError("Task journal migration broke event links")
 
     @staticmethod
     def _owner(owner: tuple[str, str, str]) -> tuple[str, str, str]:
@@ -266,6 +341,68 @@ class TaskJournal:
                 )
                 if result.rowcount != 1:
                     raise TaskConflict("Task cannot be bound")
+        finally:
+            db.close()
+
+    async def set_external_session(
+        self, task_id: str, owner: tuple[str, str, str], external_session_id: str
+    ) -> None:
+        """Remember the agent CLI's own session id, needed to resume it."""
+        owner = self._owner(owner)
+        if not external_session_id or len(external_session_id) > 512:
+            raise ValueError("Invalid external session")
+        await asyncio.to_thread(
+            self._update_task,
+            """UPDATE app_tasks SET external_session_id=?,updated_at=?
+            WHERE id=? AND owner_namespace=? AND owner_user_id=? AND owner_scope_id=?
+            AND status IN ('queued','running','waiting_approval')""",
+            (external_session_id, _now(), task_id, *owner),
+        )
+
+    async def set_snapshot(
+        self,
+        task_id: str,
+        owner: tuple[str, str, str],
+        *,
+        before: str | None = None,
+        after: str | None = None,
+    ) -> None:
+        """Record snapshot refs. A recorded ref is never replaced."""
+        owner = self._owner(owner)
+        refs = [ref for ref in (before, after) if ref is not None]
+        if not refs or not all(_SNAPSHOT_REF.fullmatch(ref) for ref in refs):
+            raise ValueError("Invalid snapshot ref")
+        await asyncio.to_thread(
+            self._update_task,
+            """UPDATE app_tasks SET
+            snapshot_before=coalesce(snapshot_before,?),
+            snapshot_after=coalesce(snapshot_after,?),updated_at=?
+            WHERE id=? AND owner_namespace=? AND owner_user_id=? AND owner_scope_id=?
+            AND coalesce(snapshot_before=?,1) AND coalesce(snapshot_after=?,1)""",
+            (before, after, _now(), task_id, *owner, before, after),
+        )
+
+    async def set_decision(
+        self, task_id: str, owner: tuple[str, str, str], decision: str
+    ) -> None:
+        """Record the user's choice for a finished task; it cannot be changed."""
+        owner = self._owner(owner)
+        if decision not in _DECISIONS:
+            raise ValueError("Invalid task decision")
+        await asyncio.to_thread(
+            self._update_task,
+            """UPDATE app_tasks SET decision=?,updated_at=?
+            WHERE id=? AND owner_namespace=? AND owner_user_id=? AND owner_scope_id=?
+            AND status IN ('complete','error','cancelled','stopped','interrupted')
+            AND decision IN ('none',?)""",
+            (decision, _now(), task_id, *owner, decision),
+        )
+
+    def _update_task(self, sql: str, params: tuple[Any, ...]) -> None:
+        db = self._connect()
+        try:
+            if db.execute(sql, params).rowcount != 1:
+                raise TaskConflict("Task cannot be updated")
         finally:
             db.close()
 
@@ -436,7 +573,8 @@ class TaskJournal:
             db.execute("BEGIN")
             row = db.execute(
                 """SELECT id,executor,session_id,executor_task_id,request_id,
-                status,output,sequence FROM app_tasks
+                status,output,sequence,external_session_id,snapshot_before,
+                snapshot_after,decision FROM app_tasks
                 WHERE id=? AND owner_namespace=? AND owner_user_id=? AND owner_scope_id=?""",
                 (task_id, *owner),
             ).fetchone()
@@ -463,6 +601,10 @@ class TaskJournal:
                 "sequence": row["sequence"],
                 "status": row["status"],
                 "output": row["output"],
+                "external_session_id": row["external_session_id"],
+                "snapshot_before": row["snapshot_before"],
+                "snapshot_after": row["snapshot_after"],
+                "decision": row["decision"],
                 "pending_approvals": [],
                 "events": [
                     {
@@ -639,6 +781,4 @@ class TaskJournal:
 
 
 def _now() -> str:
-    from datetime import UTC, datetime
-
     return datetime.now(UTC).isoformat(timespec="milliseconds")

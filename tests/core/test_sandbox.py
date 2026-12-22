@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 
@@ -71,6 +72,40 @@ def test_own_env_files_hidden_and_examples_readable(layout):
     assert "TEMPLATE" in done.stdout
     assert (project / ".env").read_text() == "OWN=1"
     assert (project / ".env.local").read_text() == "OWN=2"
+
+
+def test_nested_env_files_hidden_at_any_depth(layout):
+    home, project, _, _ = layout
+    nested = project / "backend" / "deep er"
+    nested.mkdir(parents=True)
+    hidden = (".env", ".env.prod", ".env.sample", ".env.example.local", ".envrc")
+    visible = (".env.example", ".env.prod.example", "env.py")
+    for name in hidden:
+        (nested / name).write_text("SECRET\n")
+    for name in visible:
+        (nested / name).write_text(f"SHOWN {name}\n")
+    (home / "outside").write_text("SECRET\n")
+    (nested / ".env.link").symlink_to(home / "outside")
+    done = run(layout, "cd 'backend/deep er'; cat .env* env.py; echo x > .env")
+    assert "SECRET" not in done.stdout
+    for name in visible:
+        assert f"SHOWN {name}" in done.stdout
+    assert (nested / ".env").read_text() == "SECRET\n"
+
+
+def test_unreadable_directory_is_hidden_whole(layout):
+    _, project, _, _ = layout
+    locked = project / "locked"
+    locked.mkdir()
+    (locked / ".env").write_text("SECRET")
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("permissions are not enforced for this user")
+        done = run(layout, "chmod 700 locked; cat locked/.env")
+        assert "SECRET" not in done.stdout
+    finally:
+        locked.chmod(0o700)
 
 
 def test_sudo_refused(layout):

@@ -1,8 +1,8 @@
 """One external bubblewrap sandbox shared by every agent CLI.
 
 The agent may write to the selected project and to its own state directory.
-Everything else is read-only, credentials and `.env*` files (the project's own
-included) are hidden, `.git` is read-only and the bot process is invisible. Network stays open: the CLI needs its model API,
+Everything else is read-only, credentials and env files (at any depth of the
+project) are hidden, `.git` is read-only and the bot process is invisible. Network stays open: the CLI needs its model API,
 so pushes are prevented by the absence of credentials, not by the network.
 """
 
@@ -56,18 +56,50 @@ def agent_env(extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def _env_files(project: Path) -> list[Path]:
-    """Real `.env*` files in the project root, examples excluded."""
-    try:
-        return sorted(
-            {
-                item.resolve()
-                for item in project.glob(".env*")
-                if item.is_file() and not item.name.endswith((".example", ".sample"))
-            }
-        )
-    except OSError:
-        return []
+def _is_env_file(name: str) -> bool:
+    if name == ".env.example" or (
+        name.startswith(".env.") and name.endswith(".example")
+    ):
+        return False
+    return name in {".env", ".envrc"} or name.startswith(".env.")
+
+
+def _env_files(root: Path, *, recursive: bool) -> tuple[list[Path], list[Path]]:
+    """Return (env files, directories that cannot be inspected).
+
+    Symlinked directories are not followed; a symlinked env file hides its
+    target. An uninspectable directory must be hidden whole, never skipped.
+    """
+    found: set[Path] = set()
+    closed: set[Path] = set()
+
+    def unreadable(error: OSError) -> None:
+        if error.filename and not isinstance(error, FileNotFoundError):
+            closed.add(Path(error.filename))
+
+    for current, dirs, files in os.walk(root, onerror=unreadable):
+        if not recursive:
+            dirs.clear()
+        elif ".git" in dirs:
+            dirs.remove(".git")
+        for name in files:
+            if _is_env_file(name):
+                item = Path(current, name)
+                try:
+                    if item.is_file():
+                        found.add(item.resolve())
+                except OSError:
+                    closed.add(Path(current))
+    return sorted(found), sorted(closed)
+
+
+def _hide(files: list[Path], directories: list[Path]) -> list[str]:
+    result: list[str] = []
+    for item in files:
+        result += ["--ro-bind", "/dev/null", str(item)]
+    for item in directories:
+        result += ["--tmpfs", str(item)]
+    return result
 
 
 def sandbox_argv(workspace: Path, state_dir: Path, argv: list[str]) -> list[str]:
@@ -108,8 +140,7 @@ def sandbox_argv(workspace: Path, state_dir: Path, argv: list[str]) -> list[str]
             result += ["--ro-bind", "/dev/null", str(path.resolve())]
     for sibling in sorted(workspace.parent.iterdir()):
         if sibling.is_dir() and sibling.resolve() != workspace:
-            for item in _env_files(sibling):
-                result += ["--ro-bind", "/dev/null", str(item)]
+            result += _hide(*_env_files(sibling, recursive=False))
 
     result += ["--bind", str(workspace), str(workspace)]
     git = workspace / ".git"
@@ -117,7 +148,6 @@ def sandbox_argv(workspace: Path, state_dir: Path, argv: list[str]) -> list[str]
         raise ValueError("Символическая ссылка вместо .git")
     if git.exists():
         result += ["--ro-bind", str(git), str(git)]
-    for item in _env_files(workspace):
-        result += ["--ro-bind", "/dev/null", str(item)]
+    result += _hide(*_env_files(workspace, recursive=True))
     result += ["--bind", str(state_dir), str(state_dir)]
     return [*result, "--chdir", str(workspace), "--", *argv]
