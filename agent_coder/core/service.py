@@ -85,6 +85,7 @@ async def run_agent(
     assert proc.stdin and proc.stdout and proc.stderr  # nosec B101
     stderr = asyncio.create_task(proc.stderr.read())
     session, reply, error, finished = request.resume_id, "", None, False
+    last_message = ""
     try:
         async with asyncio.timeout(timeout_s):
             proc.stdin.write(command.stdin.encode())
@@ -94,8 +95,11 @@ async def run_agent(
                 for event in adapter.parse(raw.decode("utf-8", "replace")):
                     if event.data.get("session_id"):
                         session = str(event.data["session_id"])
+                    if event.kind == "message":
+                        last_message = event.text
                     if event.kind == "done":
-                        finished, reply = True, event.text
+                        # Codex sends the answer before `done`; Claude inside it.
+                        finished, reply = True, event.text or last_message
                     elif event.kind == "error":
                         finished, error = True, event.text
                     if emit is not None:
