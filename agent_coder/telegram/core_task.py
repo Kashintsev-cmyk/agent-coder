@@ -64,8 +64,17 @@ def usage_line(total: dict[str, float]) -> str:
     )
     cost = total.get("cost_usd")
     if cost:
-        line += f" · ≈ ${cost:.2f}"
+        line += " · ≈ " + _usd(cost)
     return line
+
+
+def _usd(cost: float) -> str:
+    """Cents for normal sums; small ones keep one significant digit ($0.004)."""
+    if cost >= 0.01:
+        return f"${cost:.2f}"
+    if cost >= 0.0001:
+        return f"${cost:.1g}"
+    return "< $0.0001"
 
 
 def summary(outcome: Outcome, *, restarted: bool = False) -> str:

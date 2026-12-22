@@ -46,3 +46,22 @@ def test_usage_line_claude_and_codex():
     )
     assert codex == "📊 За диалог · Вход 16 289 · Кэш 3 711 · Выход 5"
     assert usage_line({}) == ""
+
+
+def test_small_cost_is_not_rounded_to_zero():
+    from agent_coder.telegram.core_task import usage_line
+
+    def cost(value):
+        return usage_line({"output_tokens": 1, "cost_usd": value}).rsplit("≈ ", 1)[1]
+
+    assert cost(0.4) == "$0.40"
+    assert cost(0.01) == "$0.01"
+    assert cost(0.0043) == "$0.004"
+    assert cost(0.00042) == "$0.0004"
+    assert cost(0.00001) == "< $0.0001"
+
+
+def test_rules_ask_agent_not_to_mention_commits():
+    from agent_coder.core.adapters.base import AGENT_RULES
+
+    assert "Не упоминай в ответе коммиты и push" in AGENT_RULES
