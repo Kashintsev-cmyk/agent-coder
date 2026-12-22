@@ -1,5 +1,5 @@
 from agent_coder.core.service import Outcome
-from agent_coder.telegram.claude_task import summary
+from agent_coder.telegram.core_task import summary
 
 
 def test_reply_only_has_no_report():

@@ -1,4 +1,4 @@
-"""Claude Code in Telegram: a thin wrapper over the shared task core."""
+"""Claude Code and Codex in Telegram: a thin wrapper over the shared core."""
 
 from __future__ import annotations
 
@@ -13,14 +13,16 @@ from aiogram.types import Message
 
 from agent_coder.config import config
 from agent_coder.core.adapters.claude import ClaudeAdapter
+from agent_coder.core.adapters.codex import CodexAdapter
 from agent_coder.core.events import Event
 from agent_coder.core.service import Outcome, TaskService
 from agent_coder.telegram import executor_state
 
 logger = logging.getLogger(__name__)
 
-_service = TaskService({"claude": ClaudeAdapter()})
-_jobs: dict[int, asyncio.Task[None]] = {}
+_service = TaskService({"claude": ClaudeAdapter(), "codex": CodexAdapter()})
+_NAMES = {"claude": "Claude", "codex": "Codex"}
+_jobs: dict[int, asyncio.Task[None]] = {}  # one task per chat
 _PHASES = {
     "thinking": "думает",
     "reading": "читает файлы",
@@ -61,7 +63,7 @@ def summary(outcome: Outcome, *, restarted: bool = False) -> str:
     return "\n".join(lines)
 
 
-async def start(bot: Bot, message: Message, prompt: str) -> None:
+async def start(bot: Bot, message: Message, prompt: str, agent: str) -> None:
     chat_id = message.chat.id
     if message.chat.type != "private" or chat_id != config.TELEGRAM_USER_ID:
         return
@@ -73,16 +75,16 @@ async def start(bot: Bot, message: Message, prompt: str) -> None:
         return
     job = _jobs.get(chat_id)
     if job is not None and not job.done():
-        await message.answer("Claude ещё работает над прошлым сообщением.")
+        await message.answer("Агент ещё работает над прошлым сообщением.")
         return
-    _jobs[chat_id] = asyncio.create_task(_run(bot, chat_id, project, prompt))
+    _jobs[chat_id] = asyncio.create_task(_run(bot, chat_id, project, prompt, agent))
 
 
-async def _run(bot: Bot, chat_id: int, project: Path, prompt: str) -> None:
+async def _run(bot: Bot, chat_id: int, project: Path, prompt: str, agent: str) -> None:
     from agent_coder.telegram.codex_monitor import answer
     from agent_coder.workspace_lock import WorkspaceBusy
 
-    title = f"Claude · {project.name}"
+    title = f"{_NAMES[agent]} · {project.name}"
     status = await bot.send_message(chat_id, f"⏳ {title}: начинаю…", parse_mode=None)
     last_at, last_phase = 0.0, ""
 
@@ -100,24 +102,24 @@ async def _run(bot: Bot, chat_id: int, project: Path, prompt: str) -> None:
         with suppress(Exception):
             await status.edit_text(f"⏳ {title}: {phase}…", parse_mode=None)
 
-    resume_id = executor_state.get_claude_session(chat_id, project)
+    resume_id = executor_state.get_core_session(chat_id, agent, project)
     try:
         outcome = await _service.send(
-            project, "claude", prompt, resume_id=resume_id, emit=emit
+            project, agent, prompt, resume_id=resume_id, emit=emit
         )
     except WorkspaceBusy:
         await status.edit_text("⛔ Проект занят другой задачей.", parse_mode=None)
         return
     except Exception as exc:
-        logger.exception("Claude task failed")
+        logger.exception("Agent task failed: %s", agent)
         await status.edit_text(f"⚠️ Не удалось выполнить: {exc}"[:3000], parse_mode=None)
         return
 
     restarted = bool(outcome.error and resume_id)
     if restarted:
-        executor_state.clear_claude_session(chat_id, project)
+        executor_state.clear_core_session(chat_id, agent, project)
     elif outcome.session_id:
-        executor_state.set_claude_session(chat_id, project, outcome.session_id)
+        executor_state.set_core_session(chat_id, agent, project, outcome.session_id)
     with suppress(Exception):
         await status.delete()
     if outcome.reply:

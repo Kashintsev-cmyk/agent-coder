@@ -310,13 +310,11 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
 @router.message(F.text & ~F.text.startswith("/"))
 async def handle_task(message: Message, bot: Bot) -> None:
     chat_id = message.chat.id
-    if executor_state.get_executor(chat_id) == "codex":
-        await _start_codex_task(bot, message, message.text or "")
-        return
-    if executor_state.get_executor(chat_id) == "claude":
-        from agent_coder.telegram import claude_task
+    executor = executor_state.get_executor(chat_id)
+    if executor in ("claude", "codex"):
+        from agent_coder.telegram import core_task
 
-        await claude_task.start(bot, message, message.text or "")
+        await core_task.start(bot, message, message.text or "", executor)
         return
     await _start_task(bot, message, message.text or "")
 

@@ -103,22 +103,22 @@ def matches_project(chat_id: int, workspace: str | Path) -> bool:
     return selected is None or Path(workspace).resolve() == selected
 
 
-def _claude_key(project: Path) -> str:
-    return "claude_session:" + str(project)
+def _session_key(agent: str, project: Path) -> str:
+    return f"{agent}_session:{project}"
 
 
-def get_claude_session(chat_id: int, project: Path) -> str | None:
-    """Claude Code session for this chat and project: the dialog continues."""
-    return _load().get(str(chat_id), {}).get(_claude_key(project)) or None
+def get_core_session(chat_id: int, agent: str, project: Path) -> str | None:
+    """Agent CLI session for this chat and project: the dialog continues."""
+    return _load().get(str(chat_id), {}).get(_session_key(agent, project)) or None
 
 
-def set_claude_session(chat_id: int, project: Path, session_id: str) -> None:
+def set_core_session(chat_id: int, agent: str, project: Path, session_id: str) -> None:
     data = _load()
-    data.setdefault(str(chat_id), {})[_claude_key(project)] = session_id
+    data.setdefault(str(chat_id), {})[_session_key(agent, project)] = session_id
     _save(data)
 
 
-def clear_claude_session(chat_id: int, project: Path) -> None:
+def clear_core_session(chat_id: int, agent: str, project: Path) -> None:
     data = _load()
-    if data.get(str(chat_id), {}).pop(_claude_key(project), None) is not None:
+    if data.get(str(chat_id), {}).pop(_session_key(agent, project), None) is not None:
         _save(data)
