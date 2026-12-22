@@ -117,7 +117,6 @@ async def test_auto_continue_runs_next_wave_then_shows_continue_button(
     monkeypatch.setattr("agent_coder.agent.runtime.LLMClient", _FakeClient)
     monkeypatch.setattr(task_handlers, "_TaskRunner", _FakeRunner)
     monkeypatch.setattr(task_handlers.config, "MAX_AUTO_CONTINUE", 1)
-    monkeypatch.setattr(task_handlers.executor_state, "codex_enabled", lambda: False)
     results = [
         LoopResult(
             watchdog_triggered=False,

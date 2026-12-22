@@ -5,11 +5,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from agent_coder.codex.integration import integrate
 from agent_coder.tools import autonomous, run_checks
 from agent_coder.tools import git as git_tools
 from agent_coder.tools.registry import ToolContext, ToolStatus
-from agent_coder.workspace_lock import acquire, hold
+from agent_coder.workspace_lock import hold
 
 
 def git(path, *args):
@@ -58,83 +57,6 @@ async def copies(tmp_path):
     git(clone, "add", "app.py")
     tip = commit(clone, "change")
     return source, clone, base, tip
-
-
-@pytest.mark.asyncio
-async def test_review_import_does_not_checkout(tmp_path):
-    source, clone, base, tip = await copies(tmp_path)
-    # A dirty production working copy stays untouched; no hook/config is imported.
-    (source / "app.py").write_text("UNCOMMITTED\n")
-    (source / ".env").write_text("private\n")
-    git(clone, "config", "core.hooksPath", str(tmp_path / "untrusted"))
-    async with hold(source) as lease:
-        token, preview = await integrate(source, lease, ["clone", "ready"])
-        assert "review/ready" in preview
-        assert "review/ready" not in git(source, "branch", "--list")
-        assert git(source, "rev-parse", "HEAD") == base
-        await integrate(source, lease, ["clone", "ready"], expected=token)
-        with pytest.raises(ValueError):
-            await integrate(source, lease, ["clone", "ready"], expected=token)
-    assert git(source, "rev-parse", "review/ready") == tip
-    assert git(source, "rev-parse", "HEAD") == base
-    assert git(source, "branch", "--show-current") == "main"
-    assert (source / "app.py").read_text() == "UNCOMMITTED\n"
-    assert (source / ".env").read_text() == "private\n"
-    assert git(clone, "rev-parse", "HEAD") == tip
-    assert git(source, "remote") == ""
-
-
-@pytest.mark.asyncio
-async def test_review_rejects_stale_tip(tmp_path):
-    source, clone, base, _ = await copies(tmp_path)
-    async with hold(source) as lease:
-        token, _ = await integrate(source, lease, ["clone", "ready"])
-        (clone / "app.py").write_text("NEW\n")
-        git(clone, "add", "app.py")
-        commit(clone, "new")
-        with pytest.raises(ValueError):
-            await integrate(source, lease, ["clone", "ready"], expected=token)
-    assert git(source, "rev-parse", "HEAD") == base
-    assert "review/ready" not in git(source, "branch", "--list")
-
-
-@pytest.mark.asyncio
-async def test_review_rejects_dirty_clone_and_busy_clone(tmp_path):
-    source, clone, _, _ = await copies(tmp_path)
-    async with hold(source) as lease:
-        other = await acquire(clone)
-        try:
-            with pytest.raises(RuntimeError):
-                await integrate(source, lease, ["clone", "ready"])
-        finally:
-            other.release()
-        (clone / "app.py").write_text("DIRTY\n")
-        with pytest.raises(ValueError):
-            await integrate(source, lease, ["clone", "ready"])
-
-
-@pytest.mark.asyncio
-async def test_review_rejects_secret_history(tmp_path):
-    source, clone, _, _ = await copies(tmp_path)
-    (clone / ".env").write_text("secret")
-    git(clone, "add", ".env")
-    commit(clone, "add")
-    git(clone, "rm", ".env")
-    commit(clone, "remove")
-    async with hold(source) as lease:
-        with pytest.raises(ValueError):
-            await integrate(source, lease, ["clone", "ready"])
-
-
-@pytest.mark.asyncio
-async def test_review_rejects_diverged_source(tmp_path):
-    source, _, _, _ = await copies(tmp_path)
-    (source / "app.py").write_text("DIVERGED\n")
-    git(source, "add", "app.py")
-    commit(source, "advance")
-    async with hold(source) as lease:
-        with pytest.raises(ValueError):
-            await integrate(source, lease, ["clone", "ready"])
 
 
 @pytest.mark.asyncio

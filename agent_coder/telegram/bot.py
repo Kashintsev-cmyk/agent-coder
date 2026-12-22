@@ -17,7 +17,7 @@ from agent_coder.agent.session import Session
 from agent_coder.agent.session_cleanup import cleanup_old_sessions
 from agent_coder.config import config
 from agent_coder.model_catalog import catalog
-from agent_coder.telegram import codex_runtime, handlers
+from agent_coder.telegram import handlers
 from agent_coder.telegram import state as telegram_state
 from agent_coder.telegram.renderer import html_escape
 
@@ -215,7 +215,6 @@ async def _run() -> None:
 
     web_runner: aioweb.AppRunner | None = None
     try:
-        await codex_runtime.startup(bot)
         web_runner = await _start_embedded_web()
         while True:
             try:
@@ -245,10 +244,6 @@ async def _run() -> None:
             await handlers.shutdown(bot)
         except Exception as e:
             logger.warning("shutdown failed: %s", e)
-        try:
-            await codex_runtime.shutdown()
-        except Exception:
-            logger.error("Codex shutdown failed")
         for t in (media_task, session_task, refresh_loop_task, refresh_task):
             if not t.done():
                 t.cancel()

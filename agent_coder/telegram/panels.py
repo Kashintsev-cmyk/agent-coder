@@ -30,12 +30,8 @@ trail: list[Frame] = []
 
 def selection(chat: int) -> tuple:
     executor = state.get_executor(chat)
-    sid = (
-        state.get_codex_session(chat)
-        if executor == "codex"
-        else tg_state.get_active_session(chat)
-    )
-    return chat, executor, state.get_project(chat), state.pref(chat, "profile"), sid
+    sid = tg_state.get_active_session(chat)
+    return chat, executor, state.get_project(chat), sid
 
 
 def consume(chat: int, mid: int, data: str) -> str:
@@ -70,11 +66,6 @@ def retryable(action: str) -> bool:
         "stats",
         "tasks",
         "executors",
-        "git",
-        "profiles",
-        "models",
-        "agent_git",
-        "diff",
         "current",
     }
 

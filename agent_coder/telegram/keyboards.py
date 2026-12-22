@@ -32,7 +32,6 @@ def dashboard_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="📊 Ресурсы", callback_data="ui:stats"),
-                InlineKeyboardButton(text="🔀 Git", callback_data="ui:git"),
             ],
             [
                 InlineKeyboardButton(text="⚙️ Настройки", callback_data="ui:settings"),

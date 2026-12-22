@@ -1,33 +1,7 @@
-"""Workspace-local defaults and operator-controlled Codex network policy."""
+"""Workspace-local defaults: caches, temporary files, sensitive paths."""
 
 import os
 from pathlib import Path
-
-
-def network_allowed(workspace: Path, write: bool) -> bool:
-    """Enable networking in admitted write sessions unless explicitly restricted."""
-    if not write:
-        return False
-    try:
-        if workspace.resolve(strict=True) != workspace or not workspace.is_dir():
-            return False
-    except (OSError, RuntimeError):
-        return False
-    allowed = os.environ.get("TELEGRAM_CODEX_NETWORK_WORKSPACES")
-    if allowed is None:
-        return True
-    return str(workspace) in {part.strip() for part in allowed.split(os.pathsep)}
-
-
-def project_write_roots(project_roots: list[Path]) -> set[Path]:
-    configured = os.getenv("TELEGRAM_CODEX_WRITE_WORKSPACES", "")
-    if not configured.strip():
-        return {path.resolve() for path in project_roots}
-    return {
-        Path(part).resolve()
-        for item in configured.split(os.pathsep)
-        if (part := item.strip()) and Path(part).is_absolute()
-    }
 
 
 def project_uv_env(workspace: Path) -> dict[str, str]:
@@ -42,7 +16,7 @@ def project_uv_env(workspace: Path) -> dict[str, str]:
 
 
 def project_temp_env(workspace: Path) -> dict[str, str]:
-    """Local temporary files for a write-enabled Codex connection."""
+    """Local temporary files for project checks."""
     if workspace.resolve(strict=True) != workspace or not workspace.is_dir():
         raise ValueError("Noncanonical workspace")
     work = workspace / ".codex-work"

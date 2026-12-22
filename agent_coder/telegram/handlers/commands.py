@@ -25,8 +25,6 @@ from agent_coder.config import config
 from agent_coder.llm.client import LLMClient
 from agent_coder.llm.types import format_cost
 from agent_coder.telegram import (
-    codex_menu,
-    codex_runtime,
     control_menu,
     executor_state,
     keyboards,
@@ -70,11 +68,7 @@ def _apply_recommended_model(session) -> None:
     роутер при запуске подменял на kimi → рассинхрон UI и истории).
     Ручной выбор (model_manual=True) не перекрываем — это выбор пользователя.
     """
-    if (
-        executor_state.codex_enabled()
-        or session.model_manual
-        or not config.MODEL_ROUTER_ENABLED
-    ):
+    if session.model_manual or not config.MODEL_ROUTER_ENABLED:
         return
     recommended = config.RECOMMENDED_MODEL_ID
     if recommended:
@@ -96,41 +90,6 @@ async def _open_control(message: Message, action: str) -> bool:
             route=action,
         )
     return True
-
-
-@router.message(Command("bootstrap"))
-async def cmd_bootstrap(message: Message) -> None:
-    from agent_coder.telegram.git_operations import prompt_operation
-
-    await prompt_operation(message, "bootstrap")
-
-
-@router.message(Command("worktree"))
-async def cmd_worktree(message: Message) -> None:
-    from agent_coder.telegram.git_operations import prompt_operation
-
-    await prompt_operation(message, "worktree")
-
-
-@router.message(Command("integrate"))
-async def cmd_integrate(message: Message) -> None:
-    from agent_coder.telegram.git_operations import prompt_operation
-
-    await prompt_operation(message, "integrate")
-
-
-@router.message(Command("test"))
-async def cmd_isolated_test(message: Message) -> None:
-    from agent_coder.telegram.git_operations import prompt_operation
-
-    await prompt_operation(message, "test")
-
-
-@router.message(Command("push"))
-async def cmd_push(message: Message) -> None:
-    from agent_coder.telegram.git_operations import prompt_operation
-
-    await prompt_operation(message, "push")
 
 
 @router.message(CommandStart())
@@ -160,62 +119,12 @@ async def cb_dashboard(query: CallbackQuery) -> None:
         try:
             if action.startswith("panel:"):
                 data = action.removeprefix("panel:")
-                if (
-                    not data.startswith(("srv", "mig:", "pc:yes:"))
-                    and data != "pc:no"
-                    and executor_state.get_executor(chat) == "codex"
-                ):
-                    raise ValueError("Agent not selected")
                 await panel_callbacks.trigger(
                     query.model_copy(update={"data": data}), bot=message.bot
                 )
                 if panels.trail[-1] is frame and panels.retryable(action):
                     panels.actions[raw] = action
                 return
-            if action.startswith("gitop:"):
-                from agent_coder.telegram.git_operations import confirm_operation
-
-                action = (await confirm_operation(message, action)) or "git"
-            elif action.startswith(("git:", "diff:")):
-                if executor_state.get_executor(chat) != "codex":
-                    raise ValueError("Codex not selected")
-                await codex_menu.export_git(message, action)
-                action = "git"
-            elif action.startswith("agent_git:"):
-                if executor_state.get_executor(chat) == "codex":
-                    raise ValueError("Agent not selected")
-                session = control_menu.agent_session(chat)
-                if not session:
-                    raise ValueError("No selected session")
-                from agent_coder.git.changes import inspect_git
-                from agent_coder.telegram.codex_monitor import redact
-                from agent_coder.workspace_lock import acquire
-
-                kind = action.split(":", 1)[1]
-                if kind not in {"status", "diff"}:
-                    raise ValueError("Unknown git action")
-                workspace = Path(session.workspace).resolve(strict=True)
-                if not _workspace_allowed(workspace)[0]:
-                    raise ValueError("Workspace not allowed")
-                lease = await acquire(workspace)
-                try:
-                    content = redact(
-                        await inspect_git(workspace, lease, diff=kind == "diff")
-                    )
-                finally:
-                    lease.release()
-                from aiogram.types import BufferedInputFile
-
-                if len(content) > 3000:
-                    await message.answer_document(
-                        BufferedInputFile(
-                            content.encode(),
-                            filename="changes.diff" if kind == "diff" else "status.txt",
-                        )
-                    )
-                else:
-                    await message.answer(content or "Нет изменений.", parse_mode=None)
-                action = "git"
             await control_menu.navigate(message, action)
         except Exception:
             logger.warning("Dashboard action failed")
@@ -259,9 +168,6 @@ async def cmd_projects(message: Message) -> None:
 
 async def _fork_session(message: Message, source_id: str, *, edit=False) -> None:
     chat_id = message.chat.id
-    if executor_state.get_executor(chat_id) == "codex":
-        await message.answer("Для продолжения Agent Coder выбери его в меню.")
-        return
     running = _running.get(chat_id)
     if running and not running.done():
         await message.answer(
@@ -329,12 +235,6 @@ async def cmd_new(message: Message) -> None:
       /new <name>     → ~/bots/<name> (создаст, если нет)
       /new /abs/path  → открыть существующий по пути
     """
-    if (
-        executor_state.get_executor(message.chat.id) == "codex"
-        and not codex_runtime.available()
-    ):
-        await message.answer("Codex недоступен. Переключи исполнитель вручную.")
-        return
     parts = (message.text or "").split(maxsplit=1)
     if len(parts) < 2:
         await message.answer(
@@ -537,17 +437,6 @@ async def cmd_yolo(message: Message) -> None:
 
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message) -> None:
-    if executor_state.get_executor(message.chat.id) == "codex":
-        target = (message.text or "").partition(" ")[2].strip()
-        ok = await codex_runtime.cancel(message.chat.id, target)
-        if ok:
-            text = "Остановка запрошена"
-        elif codex_runtime.busy(message.chat.id):
-            text = "Выбери задачу в /start → Задачи"
-        else:
-            text = "Нечего отменять."
-        await message.answer(text)
-        return
     task = _running.get(message.chat.id)
     if task and not task.done():
         if task.cancelling():
@@ -566,18 +455,7 @@ async def cmd_cancel(message: Message) -> None:
 async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
     """Подтверждение создания проекта."""
     chat_id = query.message.chat.id
-    is_codex = executor_state.get_executor(chat_id) == "codex"
-
-    if is_codex and (
-        query.message.chat.type != "private"
-        or chat_id != config.TELEGRAM_USER_ID
-        or query.from_user.id != chat_id
-        or not codex_runtime.available()
-    ):
-        await query.answer("Codex недоступен", show_alert=True)
-        return
-
-    if control_menu.agent_running(chat_id) or codex_runtime.busy(chat_id):
+    if control_menu.agent_running(chat_id):
         await query.answer("Сначала заверши текущую задачу", show_alert=True)
         return
 
@@ -606,11 +484,6 @@ async def cb_project_create_yes(query: CallbackQuery, bot: Bot) -> None:
             replace=True,
         )
         await query.answer("Ошибка")
-        return
-
-    if is_codex:
-        await query.answer("Проект создан")
-        await _create_session(chat_id, query.message, str(path), edit=True)
         return
 
     # Если GITHUB_TOKEN настроен — предложить создать репо на GitHub
@@ -1053,9 +926,6 @@ async def cb_history_md(query: CallbackQuery) -> None:
 @router.message(Command("model"))
 async def cmd_model(message: Message) -> None:
     """Показать меню выбора модели."""
-    if executor_state.get_executor(message.chat.id) == "codex":
-        await _open_control(message, "models")
-        return
     session = _get_active_session(message.chat.id)
     if not session:
         await message.answer("Нет активной сессии. /projects — выбрать проект.")

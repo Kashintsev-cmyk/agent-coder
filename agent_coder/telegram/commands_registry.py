@@ -32,7 +32,6 @@ CATEGORIES: dict[str, str] = {
     "settings": "⚙️ Настройки сессии",
     "info": "💰 Информация",
     "github": "🐙 GitHub",
-    "git": "🔀 Git",
     "inspect": "🔍 Просмотр кода",
     "admin": "🛠 Администрирование",
 }
@@ -68,13 +67,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("delete", "session", "удалить сессию", "/delete", module="commands.py"),
     CommandSpec(
         "history", "session", "история сессии", "/history", module="commands.py"
-    ),
-    CommandSpec(
-        "bootstrap",
-        "session",
-        "подготовить окружение проекта через uv",
-        "/bootstrap",
-        module="commands.py",
     ),
     # settings
     CommandSpec("model", "settings", "выбрать модель", "/model", module="commands.py"),
@@ -120,35 +112,6 @@ COMMANDS: tuple[CommandSpec, ...] = (
         "создать репозиторий на GitHub + push",
         "/ghnew <name>",
         module="github.py",
-    ),
-    # git
-    CommandSpec(
-        "worktree",
-        "git",
-        "создать рабочее дерево и ветку",
-        "/worktree <name> <branch>",
-        module="commands.py",
-    ),
-    CommandSpec(
-        "integrate",
-        "github",
-        "перенести коммиты в новую review-ветку",
-        "/integrate <копия> <имя-review>",
-        module="commands.py",
-    ),
-    CommandSpec(
-        "test",
-        "inspect",
-        "проверка в изолированном окружении",
-        "/test preflight|pytest|ruff",
-        module="commands.py",
-    ),
-    CommandSpec(
-        "push",
-        "git",
-        "отправить текущую ветку на GitHub после подтверждения",
-        "/push",
-        module="commands.py",
     ),
     # inspect
     CommandSpec(

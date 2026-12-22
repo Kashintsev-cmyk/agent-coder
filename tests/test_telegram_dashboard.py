@@ -28,7 +28,6 @@ def test_dashboard_callbacks():
         "ui:sessions",
         "ui:settings",
         "ui:tasks",
-        "ui:git",
         "ui:executors",
         "ui:stats",
         "ui:help",

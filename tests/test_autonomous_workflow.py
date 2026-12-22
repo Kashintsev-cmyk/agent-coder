@@ -1,7 +1,6 @@
 """Regression coverage for independent clones and offline bounded checks."""
 
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
@@ -9,8 +8,6 @@ from unittest.mock import AsyncMock, call
 import pytest
 
 from agent_coder import isolated_tests
-from agent_coder.codex import client as client_module
-from agent_coder.codex.client import CodexClient
 from agent_coder.git import operations as git_operations
 from agent_coder.git.operations import local_checkpoint, secret_path
 from agent_coder.workspace_env import project_temp_env
@@ -214,45 +211,5 @@ async def test_local_checkpoint_in_primary_checkout(tmp_path):
         result = await local_checkpoint(source, lease, ["app.py"], "change")
         assert "commit" in result
         assert git(source, "rev-parse", "HEAD") != head
-    finally:
-        lease.release()
-
-
-@pytest.mark.asyncio
-async def test_dynamic_check_bound_to_turn(tmp_path, monkeypatch):
-    (tmp_path / ".git").mkdir()
-    lease = await acquire(tmp_path)
-    try:
-        client = CodexClient(tmp_path, Path(sys.executable), write=True, lease=lease)
-        client.thread_id = "thread"
-        client.turn_id = "turn"
-        client._ready.set()
-        send = AsyncMock()
-        run = AsyncMock(return_value=(True, "preflight passed"))
-        monkeypatch.setattr(client._io, "send", send)
-        monkeypatch.setattr(client_module, "run_suite", run)
-        message = {
-            "id": 8,
-            "params": {
-                "threadId": "thread",
-                "turnId": "wrong",
-                "tool": "agent_coder_check",
-                "arguments": {"check": "preflight"},
-            },
-        }
-        await client._managed_check(message)
-        run.assert_not_awaited()
-        message["params"]["turnId"] = "turn"
-        message["params"]["arguments"]["path"] = "/etc"
-        await client._managed_check(message)
-        run.assert_not_awaited()
-        del message["params"]["arguments"]["path"]
-        await client._managed_check(message)
-        run.assert_awaited_once_with(tmp_path, lease, "preflight")
-        assert send.call_args.args[0]["result"]["success"] is True
-        (tmp_path / ".git").rmdir()
-        await client._managed_check(message)
-        assert send.call_args.args[0]["result"]["success"] is False
-        run.assert_awaited_once()
     finally:
         lease.release()

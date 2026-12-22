@@ -20,10 +20,6 @@ def codex_cli_available() -> bool:
     return shutil.which("codex") is not None
 
 
-def codex_enabled() -> bool:
-    return os.getenv("TELEGRAM_CODEX_ENABLED", "0") == "1"
-
-
 def _load() -> dict[str, dict[str, str]]:
     if not STATE_PATH.exists():
         return {}
@@ -63,24 +59,6 @@ def set_executor(chat_id: int, executor: Executor) -> None:
         raise ValueError("Codex is disabled")
     data = _load()
     data.setdefault(str(chat_id), {})["executor"] = executor
-    _save(data)
-
-
-def get_codex_session(chat_id: int) -> str | None:
-    return _load().get(str(chat_id), {}).get("codex_session")
-
-
-def set_codex_session(chat_id: int, session_id: str) -> None:
-    if not session_id.strip():
-        raise ValueError("Invalid session ID")
-    data = _load()
-    data.setdefault(str(chat_id), {})["codex_session"] = session_id
-    _save(data)
-
-
-def clear_codex_session(chat_id: int) -> None:
-    data = _load()
-    data.get(str(chat_id), {}).pop("codex_session", None)
     _save(data)
 
 

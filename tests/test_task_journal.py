@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 
 import pytest
 
@@ -93,30 +92,3 @@ async def test_journal_rejects_reused_request_and_large_events(tmp_path):
         await journal.create("task-2", OWNER, "agent", "session-1", "request-1")
     with pytest.raises(ValueError, match="too large"):
         await journal.append("task-1", OWNER, "assistant", {"text": "x" * (65 * 1024)})
-
-
-def test_task_journal_schema_coexists_with_codex_schema(tmp_path):
-    from agent_coder.codex.store import SCHEMA_VERSION, _migrate
-
-    path = tmp_path / "state.sqlite3"
-    journal = TaskJournal(path)
-    db = journal._connect()
-    db.close()
-
-    db = sqlite3.connect(path)
-    try:
-        _migrate(db)
-        names = {
-            row[0]
-            for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")
-        }
-        assert {
-            "codex_sessions",
-            "codex_tasks",
-            "app_tasks",
-            "task_events",
-            "task_journal_meta",
-        } <= names
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-    finally:
-        db.close()

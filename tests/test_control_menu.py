@@ -1,15 +1,13 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
 
-from agent_coder.codex.errors import NotFound
-from agent_coder.codex.model_settings import Catalog, ModelSettings
-from agent_coder.telegram import codex_menu, panels
+from agent_coder.config import config
 from agent_coder.telegram import control_menu as menu
 from agent_coder.telegram import executor_state as state
+from agent_coder.telegram import panels
 from agent_coder.telegram import state as tg_state
-from agent_coder.telegram.handlers import shared
 
 CHAT = 42
 
@@ -23,82 +21,13 @@ def env(monkeypatch, tmp_path):
     a, b, denied = [tmp_path / name for name in ("alpha", "beta", "denied")]
     for p in (a, b, denied):
         p.mkdir()
-    monkeypatch.setenv("TELEGRAM_CODEX_ENABLED", "1")
     monkeypatch.setattr(state, "STATE_PATH", tmp_path / "executor.json")
     monkeypatch.setattr(tg_state, "STATE_PATH", tmp_path / "agent.json")
-    monkeypatch.setattr(menu.rt.config, "TELEGRAM_USER_ID", CHAT)
-    monkeypatch.setattr(menu.rt.config, "TELEGRAM_PROJECTS_DIRS", [tmp_path])
+    monkeypatch.setattr(config, "TELEGRAM_USER_ID", CHAT)
+    monkeypatch.setattr(config, "TELEGRAM_PROJECTS_DIRS", [tmp_path])
     monkeypatch.setattr(menu, "_list_projects", lambda: [a, b, denied])
-    monkeypatch.setattr(menu.rt, "available", lambda: True)
-    monkeypatch.setattr(menu.rt, "busy", lambda chat: False)
-    monkeypatch.setattr(menu.rt, "_active", {})
     monkeypatch.setattr(menu, "_running", {})
-    sessions = {}
-
-    async def get(owner, sid):
-        if sid not in sessions:
-            raise NotFound("Missing")
-        return sessions[sid]
-
-    async def create(owner, path):
-        sid = f"codex-{len(sessions)}"
-        session = SimpleNamespace(
-            id=sid,
-            workspace=path,
-            status=SimpleNamespace(value="ready"),
-            last_task_id=None,
-            model_settings=None,
-            next_model_settings=None,
-            revision=1,
-        )
-        sessions[sid] = session
-        return session
-
-    mgr = SimpleNamespace(
-        workspaces=[a, b],
-        get_session=AsyncMock(side_effect=get),
-        list_sessions=AsyncMock(side_effect=lambda owner: list(sessions.values())),
-        create_session=AsyncMock(side_effect=create),
-        writing=Mock(return_value=False),
-        can_write=lambda p: p == a,
-        session_available=lambda s, catalog: (
-            s.workspace in catalog and s.workspace.is_dir()
-        ),
-        profiles={"default": tmp_path},
-        read_limits=AsyncMock(return_value={}),
-        effective_model_settings=AsyncMock(return_value=ModelSettings()),
-        model_defaults=AsyncMock(return_value=ModelSettings()),
-        read_models=AsyncMock(return_value=Catalog((), True)),
-    )
-    monkeypatch.setattr(menu.rt, "manager", lambda: mgr)
-    return a, b, denied, mgr
-
-
-@pytest.mark.asyncio
-async def test_codex_and_agent_sessions_stay_independent_and_project_bound(env):
-    a, b, _, mgr = env
-    await menu.screen(CHAT, f"project:{a}")
-    await menu.screen(CHAT, "new_session")
-    agent_id = tg_state.get_active_session(CHAT)
-    assert agent_id
-    await menu.screen(CHAT, "codex")
-    await menu.screen(CHAT, "new_session")
-    codex_id = state.get_codex_session(CHAT)
-    mgr.create_session.assert_awaited_once_with(menu.rt.owner(CHAT), a)
-    assert codex_id and agent_id != codex_id
-    await menu.screen(CHAT, f"project:{b}")
-    text, _ = await menu.screen(CHAT, "home")
-    assert "beta" in text and codex_id not in text
-    assert await codex_menu.active_session(CHAT) is None
-    with pytest.raises(ValueError):
-        await menu.screen(CHAT, "open_codex:" + codex_id)
-    await menu.screen(CHAT, "agent")
-    assert shared._get_active_session(CHAT) is None
-    await menu.screen(CHAT, f"project:{a}")
-    assert shared._get_active_session(CHAT).id == agent_id
-    await menu.screen(CHAT, "codex")
-    assert (await codex_menu.active_session(CHAT)).id == codex_id
-    assert tg_state.get_active_session(CHAT) == agent_id
+    return a, b, denied
 
 
 @pytest.mark.asyncio
@@ -124,7 +53,7 @@ async def test_menu_edits_one_message_and_rejects_stale_callbacks(env):
 async def test_project_selection_and_executor_switch_rejected_during_agent_task(
     env, monkeypatch
 ):
-    a, _, _, _ = env
+    a, _, _ = env
     monkeypatch.setattr(menu, "_running", {CHAT: SimpleNamespace(done=lambda: False)})
     with pytest.raises(ValueError):
         await menu.screen(CHAT, f"project:{a}")
@@ -135,28 +64,6 @@ async def test_project_selection_and_executor_switch_rejected_during_agent_task(
 
 
 @pytest.mark.asyncio
-async def test_stale_codex_pointer_does_not_submit_to_old_project(env, monkeypatch):
-    from agent_coder.telegram.handlers import task
-
-    a, b, _, mgr = env
-    await menu.screen(CHAT, "codex")
-    await menu.screen(CHAT, f"project:{a}")
-    await menu.screen(CHAT, "new_session")
-    sid = state.get_codex_session(CHAT)
-    await menu.screen(CHAT, f"project:{b}")
-    execute = AsyncMock()
-    monkeypatch.setattr(task.codex_runtime, "execute", execute)
-    bot = SimpleNamespace(send_message=AsyncMock())
-    await task._run_codex(
-        bot, CHAT, sid, "wrong workspace", "request", expected_workspace=b
-    )
-    execute.assert_not_awaited()
-    bot.send_message.assert_awaited_once_with(
-        CHAT, "Выбери сессию для текущего проекта в /sessions"
-    )
-
-
-@pytest.mark.asyncio
 async def test_callback_selects_project_in_same_menu(env):
     from datetime import UTC, datetime
 
@@ -164,7 +71,7 @@ async def test_callback_selects_project_in_same_menu(env):
 
     from agent_coder.telegram.handlers import commands
 
-    a, _, _, mgr = env
+    a, _, _ = env
     await menu.screen(CHAT, "codex")
     text, markup = await menu.screen(CHAT, "projects")
     msg = SimpleNamespace(
@@ -197,7 +104,6 @@ async def test_callback_selects_project_in_same_menu(env):
         assert "Сессии · Codex" in show.await_args.args[1]
         await commands.cb_dashboard(query)
         show.assert_awaited_once()
-    mgr.create_session.assert_not_awaited()
 
 
 def panel_message():
@@ -212,7 +118,7 @@ def panel_message():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("executor", ["agent", "codex"])
+@pytest.mark.parametrize("executor", ["agent"])
 async def test_current_panel(env, executor):
     from agent_coder.telegram.handlers import commands
 
@@ -222,13 +128,9 @@ async def test_current_panel(env, executor):
     msg = panel_message()
     await commands.cmd_current(msg)
     text = msg.answer.await_args.args[0]
-    sid = (
-        state.get_codex_session(CHAT)
-        if executor == "codex"
-        else tg_state.get_active_session(CHAT)
-    )
+    sid = tg_state.get_active_session(CHAT)
     assert "Текущая сессия" in text and sid in text and "alpha" in text
-    assert ("ready" if executor == "codex" else "Запросов") in text
+    assert "Запросов" in text
 
 
 @pytest.mark.asyncio
@@ -339,7 +241,7 @@ async def test_back_restores_list_page_and_selection(env, executor, click, monke
     assert state.get_project(CHAT) == env[1]
     await click(msg, token_for("home"))
     assert state.get_executor(CHAT) == executor
-    assert len(panels.actions) == 9
+    assert len(panels.actions) == 8
     msg.answer.assert_awaited_once()
 
 
@@ -362,7 +264,7 @@ async def test_agent_settings_nested_back_and_stale_buttons(env, click):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("executor", ["agent", "codex"])
+@pytest.mark.parametrize("executor", ["agent"])
 async def test_session_page_back(env, executor, click, monkeypatch):
     from agent_coder.telegram.handlers import commands
 
@@ -427,7 +329,7 @@ async def test_codex_rejects_agent_only_tools(env, command):
 
 @pytest.mark.asyncio
 async def test_manual_providers_keep_separate_sessions(env):
-    a, _, _, _ = env
+    a, _, _ = env
     await menu.screen(CHAT, f"project:{a}")
     await menu.screen(CHAT, "new_session")
     old = tg_state.get_active_session(CHAT)
