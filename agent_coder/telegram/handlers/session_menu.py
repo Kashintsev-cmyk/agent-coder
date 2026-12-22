@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery
 
 from agent_coder.model_catalog import catalog
 from agent_coder.models import feature_badges, get_model_name
-from agent_coder.telegram import keyboards, panels
+from agent_coder.telegram import executor_state, keyboards, panels
 from agent_coder.telegram.renderer import html_escape
 
 from .shared import (
@@ -106,6 +106,9 @@ async def cb_setmodel(query: CallbackQuery) -> None:
         await query.answer("Модель другого исполнителя", show_alert=True)
         return
     if executor_for(model_id) != "agent":
+        executor_state.update(
+            query.message.chat.id, **{f"{executor_for(model_id)}_model": model_id}
+        )
         session.set_model(model_id)
         session.save()
         await query.answer("Модель выбрана")

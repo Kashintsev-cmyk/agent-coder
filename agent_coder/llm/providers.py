@@ -53,6 +53,32 @@ def _price(name: str) -> float:
         return -1
 
 
+def _giga_key() -> str:
+    return (
+        os.getenv("GIGACHAT_CREDENTIALS")
+        or os.getenv("GIGACHAT_AUTH_KEY")
+        or os.getenv("GIGACHAT_API_KEY")
+        or os.getenv("GIGACHAT_AUTHORIZATION_KEY")
+        or ""
+    )
+
+
+def _giga_prices_set() -> bool:
+    return all(
+        _price(k) >= 0 for k in ("GIGACHAT_INPUT_PRICE", "GIGACHAT_OUTPUT_PRICE")
+    )
+
+
+def gigachat_issue() -> str | None:
+    """Why GigaChat requests would fail with this configuration, if they would."""
+    issues = []
+    if not _giga_key():
+        issues.append("нет ключа GIGACHAT_CREDENTIALS или GIGACHAT_API_KEY")
+    if not _giga_prices_set():
+        issues.append("не заданы тарифы GIGACHAT_INPUT_PRICE и GIGACHAT_OUTPUT_PRICE")
+    return "; ".join(issues) or None
+
+
 def provider_models() -> list[ModelInfo]:
     models = [
         ModelInfo(
@@ -164,12 +190,7 @@ class ProviderClient:
         async with self.lock:
             if self.token and time.time() < self.expires - 60:
                 return self.token
-            key = (
-                os.getenv("GIGACHAT_CREDENTIALS")
-                or os.getenv("GIGACHAT_AUTH_KEY")
-                or os.getenv("GIGACHAT_API_KEY")
-                or os.getenv("GIGACHAT_AUTHORIZATION_KEY")
-            )
+            key = _giga_key()
             if not key:
                 raise LLMError(
                     "GigaChat: ключ авторизации не настроен", retryable=False
@@ -201,9 +222,7 @@ class ProviderClient:
         info = next((m for m in provider_models() if m.id == model), None)
         if not info:
             raise LLMError("Неизвестная модель нового исполнителя", retryable=False)
-        if provider == "gigachat" and any(
-            _price(k) < 0 for k in ("GIGACHAT_INPUT_PRICE", "GIGACHAT_OUTPUT_PRICE")
-        ):
+        if provider == "gigachat" and not _giga_prices_set():
             raise LLMError(
                 "GigaChat: задайте тарифы GIGACHAT_INPUT_PRICE и GIGACHAT_OUTPUT_PRICE (0 для предоплаченного пакета)",
                 retryable=False,

@@ -34,6 +34,8 @@ async def test_agent_shell_local_cache(tmp_path):
         result = await run_shell(
             'printf "%s" "$UV_CACHE_DIR"', cwd=tmp_path, env=clean_env()
         )
+    if result.stderr.startswith("bwrap: ") and "namespace" in result.stderr:
+        pytest.skip("host does not allow bubblewrap namespaces")
     assert result.returncode == 0
     assert result.stdout == str(tmp_path / ".cache" / "uv")
 

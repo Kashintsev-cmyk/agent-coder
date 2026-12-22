@@ -93,8 +93,7 @@ def _build_files(
     if env:
         files[".env.example"] = "\n".join(env) + "\n"
     if profile.deploy == "systemd":
-        user = pwd.getpwuid(os.geteuid()).pw_name
-        group = grp.getgrgid(os.getegid()).gr_name
+        user, group = _service_account()
         if not re.fullmatch(r"[/\w.-]+", str(base)) or not all(
             re.fullmatch(r"[\w.-]+", x) for x in (user, group)
         ):
@@ -110,6 +109,20 @@ def _build_files(
         files["deploy/Dockerfile"] = render("docker.tpl")
         files[".dockerignore"] = render("dockerignore.tpl")
     return files
+
+
+def _service_account() -> tuple[str, str]:
+    """User and group for the unit; systemd also accepts numeric ids."""
+    uid, gid = os.geteuid(), os.getegid()
+    try:
+        user = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        user = str(uid)
+    try:
+        group = grp.getgrgid(gid).gr_name
+    except KeyError:
+        group = str(gid)
+    return user, group
 
 
 def _target(path: Path, workspace: Path | None) -> Path:

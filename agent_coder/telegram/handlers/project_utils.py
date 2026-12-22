@@ -197,10 +197,9 @@ def _new_agent_session(
     initial_model = config.DEFAULT_MODEL_ID
     if config.MODEL_ROUTER_ENABLED:
         initial_model = config.RECOMMENDED_MODEL_ID
-    from agent_coder.llm.providers import default_model
-
-    provider_model = default_model(executor_state.get_executor(chat_id))
-    if executor_state.get_executor(chat_id) != "agent" and not provider_model:
+    executor = executor_state.get_executor(chat_id)
+    provider_model = executor_state.provider_model(chat_id, executor)
+    if executor != "agent" and not provider_model:
         raise ValueError("Нет настроенной модели исполнителя")
     if provider_model:
         initial_model = provider_model

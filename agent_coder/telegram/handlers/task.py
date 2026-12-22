@@ -534,7 +534,7 @@ async def _run_task(
         if executor_state.get_executor(chat_id) != executor_for(
             getattr(session, "model", "")
         ):
-            await bot.send_message(chat_id, "Эта задача требует Agent Coder.")
+            await bot.send_message(chat_id, "Сессия принадлежит другому исполнителю.")
             return
         try:
             journal_task = await AgentTask.begin(

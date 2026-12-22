@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tomllib
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_coder import scaffold
 from agent_coder.scaffold import (
     ProjectProfile,
     bootstrap_project,
@@ -359,3 +361,12 @@ def test_cli_json(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["bootstrap"] == "pending"
     assert main() == 1
     assert json.loads(capsys.readouterr().out)["error"] == "target_not_empty"
+
+
+def test_service_account_without_passwd_entry(monkeypatch):
+    def missing(_id):
+        raise KeyError(_id)
+
+    monkeypatch.setattr(scaffold.pwd, "getpwuid", missing)
+    monkeypatch.setattr(scaffold.grp, "getgrgid", missing)
+    assert scaffold._service_account() == (str(os.geteuid()), str(os.getegid()))

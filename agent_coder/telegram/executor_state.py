@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from agent_coder.config import config
+from agent_coder.llm.providers import default_model, executor_for, provider_models
 
 Executor = Literal["agent", "codex", "claude", "gigachat"]
 
@@ -70,6 +71,16 @@ def update(chat: int, **values: str) -> None:
     data = _load()
     data.setdefault(str(chat), {}).update(values)
     _save(data)
+
+
+def provider_model(chat_id: int, executor: str) -> str | None:
+    """Model picked for this chat, else the provider default; None for others."""
+    chosen = pref(chat_id, f"{executor}_model")
+    if executor_for(chosen) == executor and any(
+        m.id == chosen for m in provider_models()
+    ):
+        return chosen
+    return default_model(executor)
 
 
 def get_project(chat_id: int) -> Path | None:

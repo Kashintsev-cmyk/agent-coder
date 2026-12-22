@@ -361,7 +361,7 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
     # из модельных наборов (agent_coder/models/), а не из каталога RouterAI — каталог
     # не отражает effort на endpoint'ах этих моделей.
     quick: list[InlineKeyboardButton] = []
-    from agent_coder.models import reasoning_levels_for
+    from agent_coder.models import reasoning_levels_for, service_tiers_for
 
     reasoning, verbosity, cur_tier = session.effective_model_settings()
     if reasoning_levels_for(session.model, bool(m and m.reasoning_effort)):
@@ -371,12 +371,13 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
                 callback_data="menu_reasoning",
             )
         )
-    quick.append(
-        InlineKeyboardButton(
-            text=f"⚡ {cur_tier}",
-            callback_data="tier_toggle",
+    if service_tiers_for(session.model):
+        quick.append(
+            InlineKeyboardButton(
+                text=f"⚡ {cur_tier}",
+                callback_data="tier_toggle",
+            )
         )
-    )
     from agent_coder.models import verbosity_levels_for
 
     if verbosity_levels_for(session.model, bool(m and m.verbosity)):
@@ -397,7 +398,8 @@ def session_menu_keyboard(session: Session) -> InlineKeyboardMarkup:
 
     # Раскладка: 1 → 1 в ряд; 2 → 2 в ряд; 3 → 3 в ряд; 4 → 2+2.
     if len(quick) <= 3:
-        rows.append(quick)
+        if quick:
+            rows.append(quick)
     else:
         rows.append(quick[:2])
         rows.append(quick[2:])

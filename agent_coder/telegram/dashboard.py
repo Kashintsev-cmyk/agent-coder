@@ -61,6 +61,13 @@ def render_executors(
 ) -> str:
     model = session.model if session else config.DEFAULT_MODEL_ID
     agent_status = "выбран" if executor == "agent" else "доступен"
+    from agent_coder.llm.providers import gigachat_issue
+
+    issue = gigachat_issue()
+    giga_status = "выбран" if executor == "gigachat" else "доступен"
+    if issue:
+        prefix = "выбран · " if executor == "gigachat" else ""
+        giga_status = f"{prefix}не настроен: {escape(issue)}"
     codex_status = (
         ("выбран" if executor == "codex" else "доступен")
         if codex_available
@@ -75,6 +82,5 @@ def render_executors(
         + "\n\n<b>Claude Code</b> · "
         + ("выбран" if executor == "claude" else "доступен")
         + "\nподписка · ядро v1"
-        + "\n<b>GigaChat</b> · "
-        + ("выбран" if executor == "gigachat" else "доступен")
+        + f"\n\n<b>GigaChat</b> · {giga_status}"
     )

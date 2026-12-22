@@ -10,7 +10,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from agent_coder.agent.session import Session, format_stats
 from agent_coder.llm.providers import LABELS, executor_for
 from agent_coder.telegram import executor_state as state
-from agent_coder.telegram import keyboards, panels
+from agent_coder.telegram import giga_menu, keyboards, panels
 from agent_coder.telegram import state as tg_state
 from agent_coder.telegram.commands_registry import render_help_text
 from agent_coder.telegram.dashboard import render_dashboard, render_executors
@@ -111,6 +111,19 @@ async def screen(chat: int, action: str):
         state.set_project(chat, path)
         return await screen(chat, "sessions")
 
+    if executor == "gigachat":
+        if name == "giga_model":
+            return giga_menu.model_list(chat, agent)
+        if name == "giga_model_set":
+            if agent_running(chat):
+                raise ValueError("Agent task active")
+            giga_menu.choose_model(chat, agent, arg)
+            return await screen(chat, "home")
+        if name == "home" or (name == "new_session" and project is None):
+            return giga_menu.dashboard(
+                chat, agent, project, running=agent_running(chat)
+            )
+
     if name == "new_session":
         if not project or not project.is_dir() or not _workspace_allowed(project)[0]:
             raise ValueError("Select a project first")
@@ -143,6 +156,8 @@ async def screen(chat: int, action: str):
             running=agent_running(chat),
             executor=executor,
         ), keyboards.dashboard_keyboard()
+
+    engine = LABELS.get(executor, executor.title())
 
     if name == "executors":
         return render_executors(
@@ -194,7 +209,6 @@ async def screen(chat: int, action: str):
         ):
             rows.insert(0, [button("＋ Новая сессия", "new_session")])
         rows.append([button("📂 Выбрать проект", "projects")])
-        engine = LABELS.get(executor, executor.title())
         scope = escape(project.name) if project else "Все проекты"
         return (
             f"💬 <b>Сессии · {engine}</b> · {number}\n📂 {scope}"
@@ -214,8 +228,8 @@ async def screen(chat: int, action: str):
         rows = []
         text = "📋 <b>Задачи</b>"
         if agent_running(chat):
-            text += "\nAgent Coder · выполняется"
-            rows.append([button("⏹ Остановить Agent Coder", "stop_agent")])
+            text += f"\n{engine} · выполняется"
+            rows.append([button(f"⏹ Остановить {engine}", "stop_agent")])
         if not rows:
             text += "\nНет активных задач"
         rows.append([button("🔄 Обновить", "tasks")])
@@ -228,17 +242,21 @@ async def screen(chat: int, action: str):
         return await screen(chat, "tasks")
 
     if name == "current":
-        engine = LABELS.get(executor, executor.title())
         text = f"💬 <b>Текущая сессия · {engine}</b>\n"
         if project:
             text += f"📂 <code>{escape(str(project))}</code>\n"
         rows = [[button("💬 Сессии", "sessions"), button("📋 Задачи", "tasks")]]
         if agent:
             reasoning, verbosity, tier = agent.effective_model_settings()
+            settings_line = (
+                ""
+                if executor == "gigachat"
+                else f"Reasoning: {escape(reasoning or '—')} · Verbosity: {escape(verbosity or '—')} · Tier: {escape(tier or '—')}\n"
+            )
             usage = agent.total_usage
             text += (
                 f"{_session_summary(agent)}\nМодель: <code>{escape(agent.model)}</code>\n"
-                f"Reasoning: {escape(reasoning or '—')} · Verbosity: {escape(verbosity or '—')} · Tier: {escape(tier or '—')}\n"
+                f"{settings_line}"
                 f"YOLO: {'вкл' if agent.yolo else 'выкл'} · {'Выполняется' if agent_running(chat) else 'Нет активной задачи'}\n"
                 f"Запросов: {agent.request_count} · Токены: {usage.input_tokens} вход / {usage.output_tokens} выход"
             )
@@ -250,7 +268,7 @@ async def screen(chat: int, action: str):
 
     if name == "stats":
         return (
-            "📊 <b>Ресурсы · Agent Coder</b>\n"
+            f"📊 <b>Ресурсы · {engine}</b>\n"
             + (
                 f"<pre>{html_escape(format_stats(agent))}</pre>"
                 if agent
@@ -261,8 +279,7 @@ async def screen(chat: int, action: str):
     if name == "settings":
         if agent:
             return (
-                f"⚙️ <b>Настройки · Agent Coder</b>\n"
-                f"💬 {escape(agent.title or agent.id)}",
+                f"⚙️ <b>Настройки · {engine}</b>\n💬 {escape(agent.title or agent.id)}",
                 keyboards.session_menu_keyboard(agent),
             )
         return "⚙️ <b>Настройки</b>\nСначала выбери сессию.", panel(
@@ -300,6 +317,7 @@ async def navigate(message, action: str, *, replace: bool = False, reset: bool =
         "open_agent": "current",
         "agent": "home",
         "codex": "home",
+        "giga_model_set": "home",
         "stop_agent": "tasks",
     }.get(name, action)
     result = await screen(chat, action)
