@@ -65,6 +65,24 @@ def test_secrets_hidden_and_neighbour_code_readable(layout):
     assert "readable" in done.stdout
 
 
+def test_neighbour_env_files_hidden_at_any_depth(layout):
+    home, _, neighbour, _ = layout
+    nested = neighbour / "backend" / "deep er"
+    nested.mkdir(parents=True)
+    hidden = (".env", ".env.prod", ".env.example.local", ".envrc")
+    visible = (".env.example", ".env.prod.example", "env.py")
+    for name in hidden:
+        (nested / name).write_text("SECRET\n")
+    for name in visible:
+        (nested / name).write_text(f"SHOWN {name}\n")
+    (home / "outside").write_text("SECRET\n")
+    (nested / ".env.link").symlink_to(home / "outside")
+    done = run(layout, f"cd '{nested}'; cat .env* env.py")
+    assert "SECRET" not in done.stdout
+    for name in visible:
+        assert f"SHOWN {name}" in done.stdout
+
+
 def test_own_env_files_hidden_and_examples_readable(layout):
     _, project, _, _ = layout
     done = run(layout, "cat .env .env.local .env.example; rm -f .env; mv .env.local x")

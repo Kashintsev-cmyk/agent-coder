@@ -14,24 +14,9 @@ from pathlib import Path
 BWRAP = Path("/usr/bin/bwrap")
 RESOLV = Path("/etc/resolv.conf")
 
-# Relative to HOME. Hidden entirely, whether they are files or directories.
-HIDDEN = (
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".docker",
-    ".kube",
-    ".config/gh",
-    ".config/git",
-    ".git-credentials",
-    ".netrc",
-    ".npmrc",
-    ".pypirc",
-    ".agent-coder",
-    ".claude",
-    ".claude.json",
-    ".codex",
-)
+# Relative to HOME. The whole home is an empty tmpfs; only these programs
+# (read-only) and the projects root are visible. Everything else is hidden.
+TOOLS = (".local/bin", ".local/share/claude", ".local/lib/node_modules")
 _ENV_KEYS = ("LANG", "LC_ALL", "USER", "TERM")
 
 
@@ -114,8 +99,6 @@ def sandbox_argv(workspace: Path, state_dir: Path, argv: list[str]) -> list[str]
             raise ValueError("Каталог слишком широкий для песочницы")
     if workspace.is_relative_to(state_dir) or state_dir.is_relative_to(workspace):
         raise ValueError("Состояние агента должно лежать вне проекта")
-    if any(workspace.is_relative_to(home / name) for name in HIDDEN):
-        raise ValueError("Проект лежит в скрытом каталоге")
 
     result = [
         str(BWRAP),
@@ -132,15 +115,16 @@ def sandbox_argv(workspace: Path, state_dir: Path, argv: list[str]) -> list[str]
     resolv = RESOLV.resolve()
     if resolv.is_relative_to("/run") and resolv.is_file():
         result += ["--ro-bind", str(resolv), str(resolv)]
-    for name in HIDDEN:
+    result += ["--tmpfs", str(home)]
+    for name in TOOLS:
         path = home / name
         if path.is_dir():
-            result += ["--tmpfs", str(path.resolve())]
-        elif path.exists():
-            result += ["--ro-bind", "/dev/null", str(path.resolve())]
+            result += ["--ro-bind", str(path), str(path)]
+    projects = workspace.parent
+    result += ["--ro-bind", str(projects), str(projects)]
     for sibling in sorted(workspace.parent.iterdir()):
         if sibling.is_dir() and sibling.resolve() != workspace:
-            result += _hide(*_env_files(sibling, recursive=False))
+            result += _hide(*_env_files(sibling, recursive=True))
 
     result += ["--bind", str(workspace), str(workspace)]
     git = workspace / ".git"
