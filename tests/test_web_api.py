@@ -97,38 +97,6 @@ def _authenticated_headers(client: TestClient) -> dict[str, str]:
 
 
 @pytest.mark.asyncio
-async def test_sessions_sorted_by_creation_across_executors(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    workspace = tmp_path / "project"
-    workspace.mkdir()
-    monkeypatch.setattr(web_module, "_list_projects", lambda: [workspace])
-    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 123)
-    agent = web_module.Session.new(
-        str(workspace), web_module.catalog.default().id, chat_id=123
-    )
-    agent.created_at = 20
-    agent.updated_at = 40
-    monkeypatch.setattr(web_module.Session, "list_all", lambda **kwargs: [agent])
-
-    async def codex_sessions(request, op):
-        assert op == "sessions"
-        return [
-            {"id": "cx:old", "created_at": 10},
-            {"id": "cx:new", "created_at": 30},
-        ]
-
-    monkeypatch.setattr(web_module, "_cx_call", codex_sessions)
-    response = await web_module.list_sessions({web_module.USER_ID: 123})
-    assert response.status == 200
-    assert [item["id"] for item in json.loads(response.text)] == [
-        "cx:new",
-        agent.id,
-        "cx:old",
-    ]
-
-
-@pytest.mark.asyncio
 async def test_fork_session_requires_owner_allowed_workspace_and_csrf(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -454,28 +422,6 @@ async def test_create_project_profile(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_codex_routes_require_owner_and_csrf(client, monkeypatch):
-    from unittest.mock import AsyncMock
-
-    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 123)
-    rpc = AsyncMock(return_value={"write": True})
-    monkeypatch.setattr(web_module, "call", rpc)
-    path = "/api/codex/access"
-    payload = {"session_id": "cx:test", "enabled": True}
-    assert (await client.post(path, json=payload)).status == 401
-    headers = _authenticated_headers(client)
-    assert (await client.post(path, json=payload)).status == 403
-    rpc.assert_not_awaited()
-    response = await client.post(path, json=payload, headers=headers)
-    assert response.status == 200
-    assert rpc.await_args.args[1]["op"] == "write"
-    assert rpc.await_args.args[1]["csrf"] == headers["X-CSRF-Token"]
-    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 999)
-    assert (await client.post(path, json=payload, headers=headers)).status == 403
-    assert rpc.await_count == 1
-
-
-@pytest.mark.asyncio
 async def test_manual_provider_session_creation(client, monkeypatch, tmp_path):
     workspace = tmp_path / "project"
     workspace.mkdir()
@@ -512,49 +458,6 @@ async def test_manual_provider_session_creation(client, monkeypatch, tmp_path):
             headers=headers,
         )
         assert rejected.status == 400
-
-
-@pytest.mark.asyncio
-async def test_codex_settings_http_routes(client, monkeypatch):
-    from unittest.mock import AsyncMock
-
-    rpc = AsyncMock(return_value={"ok": True})
-    monkeypatch.setattr(web_module, "_cx_call", rpc)
-
-    models = "/api/codex/models"
-    settings = "/api/codex/settings"
-
-    assert (await client.get(models)).status == 401
-    assert (await client.post(settings, json={})).status == 401
-
-    headers = _authenticated_headers(client)
-
-    assert (await client.post(settings, json={})).status == 403
-    rpc.assert_not_awaited()
-
-    response = await client.get(models)
-    assert response.status == 200
-    assert await response.json() == {"ok": True}
-    assert rpc.await_args.args[1] == "models"
-
-    payload = {
-        "session_id": "cx:sid",
-        "profile": "default",
-        "action": "set",
-        "model": "model-a",
-        "effort": "low",
-        "expected_revision": 7,
-        "expected_settings": {
-            "model": "model-a",
-            "effort": "high",
-        },
-    }
-
-    response = await client.post(settings, json=payload, headers=headers)
-    assert response.status == 200
-    assert await response.json() == {"ok": True}
-    assert rpc.await_args.args[1] == "settings"
-    assert rpc.await_args.kwargs == payload
 
 
 @pytest.mark.asyncio
@@ -627,37 +530,6 @@ async def test_pwa_install_icons(client):
         assert response.status == 200
         assert response.content_type == "image/png"
         assert (await response.read()).startswith(b"\x89PNG")
-
-
-@pytest.mark.asyncio
-async def test_codex_task_accepts_bounded_photo_after_authentication(
-    client, monkeypatch
-):
-    import base64
-    from unittest.mock import AsyncMock
-
-    monkeypatch.setattr(web_module.config, "TELEGRAM_USER_ID", 123)
-    rpc = AsyncMock(return_value={"task_id": "test"})
-    monkeypatch.setattr(web_module, "call", rpc)
-    path = "/api/sessions/cx:test/tasks"
-    headers = _authenticated_headers(client)
-    # JPEG envelope with a payload larger than the normal JSON body limit.
-    encoded = base64.b64encode(b"\xff\xd8\xff" + bytes(64 * 1024) + b"\xff\xd9")
-    image = f"data:image/jpeg;base64,{encoded.decode()}"
-    assert (
-        await client.post(path, json={"prompt": "test", "image": image})
-    ).status == 403
-    response = await client.post(
-        path, json={"prompt": "test", "image": image}, headers=headers
-    )
-    assert response.status == 202
-    assert rpc.await_args.args[1]["image"] == image
-
-    response = await client.post(
-        path, json={"prompt": "test", "image": "file:///etc/passwd"}, headers=headers
-    )
-    assert response.status == 400
-    assert rpc.await_count == 1
 
 
 @pytest.mark.asyncio

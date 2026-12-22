@@ -116,7 +116,7 @@ async def start(bot: Bot, message: Message, prompt: str, agent: str) -> None:
 
 
 async def _run(bot: Bot, chat_id: int, project: Path, prompt: str, agent: str) -> None:
-    from agent_coder.telegram.codex_monitor import answer
+    from agent_coder.telegram.delivery import answer
     from agent_coder.workspace_lock import WorkspaceBusy
 
     title = f"{_NAMES[agent]} · {project.name}"

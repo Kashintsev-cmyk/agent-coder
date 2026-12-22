@@ -16,7 +16,6 @@ from aiohttp import web
 from agent_coder.agent.loop import LoopEvents
 from agent_coder.agent.runtime import AgentRuntime, AgentTask, agent_owner
 from agent_coder.agent.session import Session
-from agent_coder.codex.local_rpc import RpcError, call
 from agent_coder.config import WEB_HOST, WEB_PORT, config
 from agent_coder.git.changes import inspect_git
 from agent_coder.image_attachment import MAX_IMAGE_REQUEST, ImageAttachment
@@ -388,73 +387,8 @@ async def list_projects(_: web.Request) -> web.Response:
     return _json_response(_projects())
 
 
-async def _cx_call(request, op, **params):
-    if request[USER_ID] != config.TELEGRAM_USER_ID:
-        raise RpcError("Codex доступен только владельцу", 403)
-    return await call(
-        config.SESSIONS_DIR.resolve() / "codex" / "rpc" / "web.sock",
-        {
-            "op": op,
-            "cookie": request.cookies.get(SESSION_COOKIE),
-            "csrf": request.headers.get(CSRF_HEADER),
-            **params,
-        },
-    )
-
-
-async def _cx_response(request, op, *, status=200, **params):
-    try:
-        return _json_response(await _cx_call(request, op, **params), status)
-    except RpcError as exc:
-        return _json_response({"error": str(exc)}, exc.status)
-
-
-async def cx_models(request: web.Request) -> web.Response:
-    return await _cx_response(request, "models")
-
-
-async def cx_settings(request: web.Request) -> web.Response:
-    body = await _body(request)
-    return await _cx_response(
-        request,
-        "settings",
-        session_id=body.get("session_id"),
-        profile=body.get("profile"),
-        action=body.get("action"),
-        model=body.get("model"),
-        effort=body.get("effort"),
-        expected_revision=body.get("expected_revision"),
-        expected_settings=body.get("expected_settings"),
-    )
-
-
-async def cx_access(request: web.Request) -> web.Response:
-    body = await _body(request)
-    return await _cx_response(
-        request,
-        "write",
-        session_id=body.get("session_id"),
-        enabled=body.get("enabled"),
-    )
-
-
-async def project_operation(request: web.Request) -> web.Response:
-    body = await _body(request)
-    if request.match_info["action"] == "preview":
-        return await _cx_response(
-            request,
-            "preview",
-            session_id=body.get("session_id"),
-            kind=body.get("kind"),
-            args=body.get("args"),
-        )
-    return await _cx_response(request, "confirm", status=202, token=body.get("token"))
-
-
 async def cx_cancel(request: web.Request) -> web.Response:
     task_id = request.match_info["task_id"]
-    if task_id.startswith("cx:"):
-        return await _cx_response(request, "cancel", task_id=task_id)
     snapshot = await TaskJournal().read(task_id, agent_owner(request[USER_ID]))
     if not snapshot or snapshot["executor"] != "agent":
         return _json_response({"error": "task not found"}, 404)
@@ -479,10 +413,6 @@ async def list_sessions(request: web.Request) -> web.Response:
         active = await journal.agent_active(agent_owner(request[USER_ID]), session.id)
         item["active_task_id"] = active["id"] if active else None
         items.append(item)
-    if request[USER_ID] == config.TELEGRAM_USER_ID:
-        # The existing Agent UI stays usable if the bot is offline.
-        with contextlib.suppress(RpcError):
-            items.extend(await _cx_call(request, "sessions"))
     items.sort(key=lambda item: item.get("created_at", 0), reverse=True)
     return _json_response(items)
 
@@ -583,10 +513,6 @@ async def create_session(request: web.Request) -> web.Response:
         executor = payload.get("executor", "agent")
         if executor not in EXECUTORS:
             return _json_response({"error": "unknown executor"}, 400)
-        if executor == "codex":
-            return await _cx_response(
-                request, "create", status=201, project=payload.get("project")
-            )
         project_path = str(payload.get("project", ""))
         project = _project_for_path(project_path)
     except (web.HTTPException, OSError, RuntimeError) as exc:
@@ -622,9 +548,6 @@ async def fork_session(request: web.Request) -> web.Response:
 
 
 async def session_detail(request: web.Request) -> web.Response:
-    sid = request.match_info["session_id"]
-    if sid.startswith("cx:"):
-        return await _cx_response(request, "detail", session_id=sid)
     session = _session_owned(request.match_info["session_id"], request[USER_ID])
     if session is None:
         return _json_response({"error": "session not found"}, 404)
@@ -687,12 +610,9 @@ async def _git_diff(workspace: str) -> str:
 
 async def start_task(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
-    codex = session_id.startswith("cx:")
-    session = None if codex else _session_owned(session_id, request[USER_ID])
-    if not codex and session is None:
+    session = _session_owned(session_id, request[USER_ID])
+    if session is None:
         return _json_response({"error": "session not found"}, 404)
-    if codex and request[USER_ID] != config.TELEGRAM_USER_ID:
-        return _json_response({"error": "Codex доступен только владельцу"}, 403)
     try:
         payload = await _body(request, limit=MAX_IMAGE_REQUEST)
         image = ImageAttachment.from_payload(payload.get("image"))
@@ -700,15 +620,6 @@ async def start_task(request: web.Request) -> web.Response:
         return _json_response({"error": exc.text}, exc.status)
     except ValueError as exc:
         return _json_response({"error": str(exc)}, 400)
-    if codex:
-        return await _cx_response(
-            request,
-            "task",
-            status=202,
-            session_id=session_id,
-            prompt=payload.get("prompt"),
-            **({"image": image.url} if image else {}),
-        )
     if session is None:
         return _json_response({"error": "session not found"}, 404)
     prompt = str(payload.get("prompt", "")).strip()
@@ -901,12 +812,6 @@ async def _run_task(
 
 async def task_events(request: web.Request) -> web.Response:
     task_id = request.match_info["task_id"]
-    if task_id.startswith("cx:"):
-        try:
-            after = max(0, int(request.query.get("after", "0")))
-        except ValueError:
-            after = 0
-        return await _cx_response(request, "events", task_id=task_id, after=after)
     try:
         after = int(request.query.get("after", "0"))
         if after < 0:
@@ -932,15 +837,6 @@ async def task_events(request: web.Request) -> web.Response:
 
 async def answer_approval(request: web.Request) -> web.Response:
     task_id = request.match_info["task_id"]
-    if task_id.startswith("cx:"):
-        body = await _body(request)
-        return await _cx_response(
-            request,
-            "approval",
-            task_id=task_id,
-            request_id=body.get("request_id"),
-            approve=body.get("approve"),
-        )
     snapshot = await TaskJournal().read(task_id, agent_owner(request[USER_ID]))
     task = request.app[APP_STATE].tasks.get(task_id)
     if not snapshot or snapshot["executor"] != "agent" or task is None:
@@ -1002,10 +898,6 @@ def create_app() -> web.Application:
     app.router.add_get("/api/tasks/{task_id}/events", task_events)
     app.router.add_post("/api/tasks/{task_id}/approval", answer_approval)
     app.router.add_post("/api/tasks/{task_id}/cancel", cx_cancel)
-    app.router.add_get("/api/codex/models", cx_models)
-    app.router.add_post("/api/codex/settings", cx_settings)
-    app.router.add_post("/api/codex/access", cx_access)
-    app.router.add_post("/api/project-ops/{action:preview|confirm}", project_operation)
     return app
 
 
