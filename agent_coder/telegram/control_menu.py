@@ -230,10 +230,21 @@ async def screen(chat: int, action: str):
         if agent_running(chat):
             text += f"\n{engine} · выполняется"
             rows.append([button(f"⏹ Остановить {engine}", "stop_agent")])
+        from agent_coder.telegram import core_task
+
+        if core_task.running(chat):
+            text += "\nАгент ядра · выполняется"
+            rows.append([button("⏹ Остановить агента", "stop_core")])
         if not rows:
             text += "\nНет активных задач"
         rows.append([button("🔄 Обновить", "tasks")])
         return text, panel(rows)
+
+    if name == "stop_core":
+        from agent_coder.telegram import core_task
+
+        core_task.cancel(chat)
+        return await screen(chat, "tasks")
 
     if name == "stop_agent":
         task = _running.get(chat)
@@ -319,6 +330,7 @@ async def navigate(message, action: str, *, replace: bool = False, reset: bool =
         "codex": "home",
         "giga_model_set": "home",
         "stop_agent": "tasks",
+        "stop_core": "tasks",
     }.get(name, action)
     result = await screen(chat, action)
     await panels.show(

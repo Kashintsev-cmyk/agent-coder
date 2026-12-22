@@ -437,6 +437,11 @@ async def cmd_yolo(message: Message) -> None:
 
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message) -> None:
+    from agent_coder.telegram import core_task
+
+    if core_task.cancel(message.chat.id):
+        await message.answer("⏹ Остановка запрошена.")
+        return
     task = _running.get(message.chat.id)
     if task and not task.done():
         if task.cancelling():

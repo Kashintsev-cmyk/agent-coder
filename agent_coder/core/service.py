@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -60,6 +61,7 @@ class Outcome:
     push: str | None = None
     push_error: str | None = None
     error: str | None = None
+    cancelled: bool = False  # stopped by the user; the dialog itself stays
     dirty_before: list[str] = field(default_factory=list)
     usage: dict[str, float] = field(default_factory=dict)  # summed over runs
 
@@ -142,6 +144,32 @@ async def default_push(workspace: Path, lease: WorkspaceLease) -> str:
     return result
 
 
+_STOPPED = "Остановлено пользователем"
+
+
+async def _stoppable(
+    work: Awaitable[AgentResult], stop: asyncio.Event | None
+) -> AgentResult | None:
+    """Await the agent run; None if `stop` came first (the run is cancelled).
+
+    Cancelling the run kills its sandboxed process group (see `run_agent`).
+    The run is also cancelled if the caller itself is cancelled.
+    """
+    job = asyncio.ensure_future(work)
+    if stop is None:
+        return await job
+    waiter = asyncio.ensure_future(stop.wait())
+    try:
+        await asyncio.wait({job, waiter}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        waiter.cancel()
+        if not job.done():
+            job.cancel()
+            with suppress(asyncio.CancelledError):
+                await job
+    return None if job.cancelled() else job.result()
+
+
 def _commit_message(agent: str, message: str) -> str:
     first = " ".join(message.split())[:72] or "задача"
     return f"agent({agent}): {first}"
@@ -174,7 +202,10 @@ class TaskService:
         effort: str | None = None,
         verbosity: str | None = None,
         emit: Emit | None = None,
+        stop: asyncio.Event | None = None,
     ) -> Outcome:
+        """`stop` ends the task early: the agent run is killed, nothing is
+        committed, and edits made so far stay in the working tree."""
         adapter = self.adapters[agent]
         key = uuid.uuid4().hex
         usage: dict[str, float] = {}
@@ -194,9 +225,15 @@ class TaskService:
                 request = RunRequest(
                     workspace, prompt, session, model, effort, verbosity
                 )
-                session, reply, error = await self._runner(
-                    adapter, request, lease, track, self.policy.timeout_s
+                result = await _stoppable(
+                    self._runner(adapter, request, lease, track, self.policy.timeout_s),
+                    stop,
                 )
+                stopped = result is None
+                if result is not None:
+                    session, reply, error = result
+                else:
+                    reply, error = "", _STOPPED
                 after, skipped = await git_changes.take_snapshot(
                     workspace, lease, f"{key}-after{attempt}", base=base
                 )
@@ -204,13 +241,17 @@ class TaskService:
                     workspace, lease, base, after, skipped
                 )
                 outcome = Outcome(
-                    session, reply, diff.files, error=error,
+                    session, reply, diff.files, error=error, cancelled=stopped,
                     dirty_before=diff.dirty_before, usage=usage,
                 )  # fmt: skip
                 if error or not diff.files:
                     return outcome
                 status, output = await self._checks(workspace, lease)
                 outcome.checks, outcome.checks_output = status, output
+                if stop is not None and stop.is_set():
+                    # Checks are not interrupted; the result is just not kept.
+                    outcome.error, outcome.cancelled = _STOPPED, True
+                    return outcome
                 if status == "failed" and attempt < self.policy.max_fix_attempts:
                     attempt += 1
                     prompt = _FIX_PROMPT.format(output=output)

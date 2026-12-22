@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 _service = TaskService({"claude": ClaudeAdapter(), "codex": CodexAdapter()})
 _NAMES = {"claude": "Claude", "codex": "Codex"}
 _jobs: dict[int, asyncio.Task[None]] = {}  # one task per chat
+_stops: dict[int, asyncio.Event] = {}  # /cancel for the chat's task
 _PHASES = {
     "thinking": "думает",
     "reading": "читает файлы",
@@ -40,6 +41,15 @@ def adapter(agent: str):
 def running(chat_id: int) -> bool:
     job = _jobs.get(chat_id)
     return job is not None and not job.done()
+
+
+def cancel(chat_id: int) -> bool:
+    """Ask the chat's running task to stop. False if nothing is running."""
+    stop = _stops.get(chat_id)
+    if not running(chat_id) or stop is None:
+        return False
+    stop.set()
+    return True
 
 
 def _n(value: float) -> str:
@@ -80,6 +90,16 @@ def _usd(cost: float) -> str:
 def summary(outcome: Outcome, *, restarted: bool = False) -> str:
     """Short report from the core, shown after the agent's own answer."""
     lines: list[str] = []
+    if outcome.cancelled:
+        lines.append("⏹ Остановлено.")
+        if outcome.files:
+            shown = ", ".join(outcome.files[:8])
+            lines.append(
+                f"📝 Не закоммичено, правки остались в проекте ({len(outcome.files)}): "
+                + shown
+                + (" …" if len(outcome.files) > 8 else "")
+            )
+        return "\n".join(lines)
     if outcome.error:
         lines.append("⚠️ Ошибка агента: " + outcome.error[:500])
     if restarted:
@@ -121,6 +141,7 @@ async def start(bot: Bot, message: Message, prompt: str, agent: str) -> None:
     if job is not None and not job.done():
         await message.answer("Агент ещё работает над прошлым сообщением.")
         return
+    _stops[chat_id] = asyncio.Event()
     _jobs[chat_id] = asyncio.create_task(_run(bot, chat_id, project, prompt, agent))
 
 
@@ -129,7 +150,10 @@ async def _run(bot: Bot, chat_id: int, project: Path, prompt: str, agent: str) -
     from agent_coder.workspace_lock import WorkspaceBusy
 
     title = f"{_NAMES[agent]} · {project.name}"
-    status = await bot.send_message(chat_id, f"⏳ {title}: начинаю…", parse_mode=None)
+    hint = "\n/cancel — остановить"
+    status = await bot.send_message(
+        chat_id, f"⏳ {title}: начинаю…{hint}", parse_mode=None
+    )
     last_at, last_phase = 0.0, ""
 
     async def emit(event: Event) -> None:
@@ -144,7 +168,7 @@ async def _run(bot: Bot, chat_id: int, project: Path, prompt: str, agent: str) -
             return
         last_at, last_phase = now, phase
         with suppress(Exception):
-            await status.edit_text(f"⏳ {title}: {phase}…", parse_mode=None)
+            await status.edit_text(f"⏳ {title}: {phase}…{hint}", parse_mode=None)
 
     resume_id = executor_state.get_core_session(chat_id, agent, project)
     try:
@@ -157,6 +181,7 @@ async def _run(bot: Bot, chat_id: int, project: Path, prompt: str, agent: str) -
             effort=executor_state.pref(chat_id, f"{agent}_effort") or None,
             verbosity=executor_state.pref(chat_id, f"{agent}_verbosity") or None,
             emit=emit,
+            stop=_stops.get(chat_id),
         )
     except WorkspaceBusy:
         await status.edit_text("⛔ Проект занят другой задачей.", parse_mode=None)
@@ -166,7 +191,7 @@ async def _run(bot: Bot, chat_id: int, project: Path, prompt: str, agent: str) -
         await status.edit_text(f"⚠️ Не удалось выполнить: {exc}"[:3000], parse_mode=None)
         return
 
-    restarted = bool(outcome.error and resume_id)
+    restarted = bool(outcome.error and resume_id and not outcome.cancelled)
     if restarted:
         executor_state.clear_core_session(chat_id, agent, project)
         executor_state.clear_core_usage(chat_id, agent, project)

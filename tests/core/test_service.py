@@ -1,5 +1,8 @@
 import asyncio
+import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -135,3 +138,122 @@ def test_no_commit_means_no_push(repo):
     push, calls = fake_push()
     out = send(repo, runner, fake_checks(), push=push)
     assert out.commit is None and calls == []
+
+
+def test_stop_kills_run_and_keeps_edits_uncommitted(repo):
+    stop = asyncio.Event()
+    started = asyncio.Event()
+    cancelled = []
+
+    async def runner(adapter, request, lease, emit, timeout_s):
+        (request.workspace / "b.txt").write_text("2\n")
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+        return "s2", "never", None
+
+    async def main():
+        service = TaskService(
+            {"fake": Fake()}, runner=runner, checks=fake_checks(), push=fake_push()[0]
+        )
+        task = asyncio.create_task(
+            service.send(repo, "fake", "долгая задача", resume_id="s1", stop=stop)
+        )
+        await asyncio.wait_for(started.wait(), 5)
+        stop.set()
+        return await asyncio.wait_for(task, 5)
+
+    out = asyncio.run(main())
+    assert cancelled == [True]
+    assert out.cancelled and out.error and out.commit is None
+    assert out.session_id == "s1" and out.files == ["b.txt"]
+    assert (repo / "b.txt").read_text() == "2\n"
+    assert git(repo, "rev-list", "--count", "HEAD") == "1"
+
+
+def test_stop_during_checks_skips_commit_and_fixes(repo):
+    stop = asyncio.Event()
+    runner, calls = fake_runner([("b.txt", "2\n")])
+
+    async def checks(workspace, lease):
+        stop.set()
+        return "failed", "boom"
+
+    async def main():
+        service = TaskService(
+            {"fake": Fake()}, runner=runner, checks=checks, push=fake_push()[0]
+        )
+        return await service.send(repo, "fake", "задача", stop=stop)
+
+    out = asyncio.run(main())
+    assert out.cancelled and out.commit is None and len(calls) == 1
+    assert git(repo, "rev-list", "--count", "HEAD") == "1"
+
+
+def test_unset_stop_changes_nothing(repo):
+    runner, _ = fake_runner([("b.txt", "2\n")])
+
+    async def main():
+        service = TaskService(
+            {"fake": Fake()},
+            runner=runner,
+            checks=fake_checks(("passed", "ok")),
+            push=fake_push()[0],
+        )
+        return await service.send(repo, "fake", "добавь b", stop=asyncio.Event())
+
+    out = asyncio.run(main())
+    assert not out.cancelled and out.commit
+
+
+def test_stopped_run_kills_agent_process(repo, tmp_path, monkeypatch):
+    """The real runner: cancelling the run kills the agent's process group."""
+    from agent_coder.core import service as module
+    from agent_coder.core.adapters.base import Command
+
+    pidfile = tmp_path / "child.pid"
+    script = (
+        "import os, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pidfile)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n"
+    )
+
+    class Sleeper:
+        name = "sleeper"
+
+        def command(self, request):
+            return Command(
+                [sys.executable, "-c", script], "", dict(os.environ), tmp_path
+            )
+
+        def parse(self, line):
+            return []
+
+    monkeypatch.setattr(module, "sandbox_argv", lambda workspace, state, argv: argv)
+    stop = asyncio.Event()
+
+    async def main():
+        service = TaskService({"sleeper": Sleeper()}, checks=fake_checks())
+        task = asyncio.create_task(service.send(repo, "sleeper", "спи", stop=stop))
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            await asyncio.sleep(0.05)
+        stop.set()
+        return await asyncio.wait_for(task, 10)
+
+    out = asyncio.run(main())
+    assert out.cancelled
+    child = int(pidfile.read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("agent child process survived the stop")

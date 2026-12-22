@@ -65,3 +65,18 @@ def test_rules_ask_agent_not_to_mention_commits():
     from agent_coder.core.adapters.base import AGENT_RULES
 
     assert "Не упоминай в ответе коммиты и push" in AGENT_RULES
+
+
+def test_cancelled_summary_reports_uncommitted_edits():
+    out = Outcome("s", "", ["a.py"], error="Остановлено пользователем", cancelled=True)
+    text = summary(out)
+    assert text.startswith("⏹ Остановлено.")
+    assert "Не закоммичено" in text and "a.py" in text
+    assert "Ошибка агента" not in text
+    assert summary(Outcome("s", "", cancelled=True)) == "⏹ Остановлено."
+
+
+def test_cancel_without_running_task():
+    from agent_coder.telegram import core_task
+
+    assert core_task.cancel(424242) is False
