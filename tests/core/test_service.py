@@ -54,8 +54,21 @@ def fake_checks(*results):
     return checks
 
 
-def send(repo, runner, checks, message="добавь b"):
-    service = TaskService({"fake": Fake()}, runner=runner, checks=checks)
+def fake_push(fail=None):
+    calls = []
+
+    async def push(workspace, lease):
+        calls.append(workspace)
+        if fail:
+            raise RuntimeError(fail)
+        return "pushed"
+
+    return push, calls
+
+
+def send(repo, runner, checks, message="добавь b", push=None):
+    push = push or fake_push()[0]
+    service = TaskService({"fake": Fake()}, runner=runner, checks=checks, push=push)
     return asyncio.run(service.send(repo, "fake", message))
 
 
@@ -100,3 +113,25 @@ def test_agent_error_is_not_committed(repo):
     out = send(repo, runner, fake_checks())
     assert out.error == "Not logged in" and out.commit is None
     assert out.files == ["b.txt"]
+
+
+def test_commit_is_pushed(repo):
+    runner, _ = fake_runner([("b.txt", "2\n")])
+    push, calls = fake_push()
+    out = send(repo, runner, fake_checks(("passed", "ok")), push=push)
+    assert out.commit and out.push == "pushed" and len(calls) == 1
+
+
+def test_failed_push_keeps_commit(repo):
+    runner, _ = fake_runner([("b.txt", "2\n")])
+    push, _ = fake_push(fail="no network")
+    out = send(repo, runner, fake_checks(("passed", "ok")), push=push)
+    assert out.commit and out.push is None and out.push_error == "no network"
+    assert git(repo, "rev-list", "--count", "HEAD") == "2"
+
+
+def test_no_commit_means_no_push(repo):
+    runner, _ = fake_runner([None])
+    push, calls = fake_push()
+    out = send(repo, runner, fake_checks(), push=push)
+    assert out.commit is None and calls == []

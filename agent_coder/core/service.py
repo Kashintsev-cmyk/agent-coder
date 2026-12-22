@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from agent_coder import isolated_tests
+from agent_coder.codex import git_operations
 from agent_coder.core import changes as git_changes
 from agent_coder.core.adapters.base import AgentAdapter, RunRequest
 from agent_coder.core.events import Event
@@ -28,6 +29,7 @@ Runner = Callable[
     Awaitable[AgentResult],
 ]
 Checks = Callable[[Path, WorkspaceLease], Awaitable[tuple[CheckStatus, str]]]
+Pusher = Callable[[Path, WorkspaceLease], Awaitable[str]]
 
 _LINE_LIMIT = 16 * 1024 * 1024
 _FIX_PROMPT = (
@@ -44,6 +46,7 @@ class Policy:
     max_fix_attempts: int = 2
     timeout_s: float = 1800
     auto_commit: bool = True
+    auto_push: bool = True
 
 
 @dataclass
@@ -54,6 +57,8 @@ class Outcome:
     checks: CheckStatus = "not_run"
     checks_output: str = ""
     commit: str | None = None
+    push: str | None = None
+    push_error: str | None = None
     error: str | None = None
     dirty_before: list[str] = field(default_factory=list)
 
@@ -123,6 +128,15 @@ async def default_checks(
     return ("passed" if ok else "failed"), output[-4000:]
 
 
+async def default_push(workspace: Path, lease: WorkspaceLease) -> str:
+    """Preview then push the confirmed state: the existing safe GitHub push."""
+    token, _ = await git_operations.operation(workspace, lease, "push", [])
+    _, result = await git_operations.operation(
+        workspace, lease, "push", [], expected=token
+    )
+    return result
+
+
 def _commit_message(agent: str, message: str) -> str:
     first = " ".join(message.split())[:72] or "задача"
     return f"agent({agent}): {first}"
@@ -136,11 +150,13 @@ class TaskService:
         *,
         runner: Runner = run_agent,
         checks: Checks = default_checks,
+        push: Pusher = default_push,
     ):
         self.adapters = adapters
         self.policy = policy or Policy()
         self._runner = runner
         self._checks = checks
+        self._push = push
 
     async def send(
         self,
@@ -186,4 +202,10 @@ class TaskService:
                     outcome.commit = await git_changes.commit(
                         workspace, lease, base, after, _commit_message(agent, message)
                     )
+                if outcome.commit and self.policy.auto_push:
+                    try:
+                        outcome.push = await self._push(workspace, lease)
+                    except (ValueError, RuntimeError, OSError) as exc:
+                        # The commit stays; only the push is reported as failed.
+                        outcome.push_error = str(exc)
                 return outcome
