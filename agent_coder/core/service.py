@@ -61,6 +61,7 @@ class Outcome:
     push_error: str | None = None
     error: str | None = None
     dirty_before: list[str] = field(default_factory=list)
+    usage: dict[str, float] = field(default_factory=dict)  # summed over runs
 
 
 async def run_agent(
@@ -176,6 +177,16 @@ class TaskService:
     ) -> Outcome:
         adapter = self.adapters[agent]
         key = uuid.uuid4().hex
+        usage: dict[str, float] = {}
+
+        async def track(event: Event) -> None:
+            if event.kind == "usage":
+                for name, value in event.data.items():
+                    if isinstance(value, int | float):
+                        usage[name] = usage.get(name, 0) + value
+            if emit is not None:
+                await emit(event)
+
         async with hold(workspace) as lease:
             base, _ = await git_changes.take_snapshot(workspace, lease, f"{key}-base")
             prompt, session, attempt = message, resume_id, 0
@@ -184,7 +195,7 @@ class TaskService:
                     workspace, prompt, session, model, effort, verbosity
                 )
                 session, reply, error = await self._runner(
-                    adapter, request, lease, emit, self.policy.timeout_s
+                    adapter, request, lease, track, self.policy.timeout_s
                 )
                 after, skipped = await git_changes.take_snapshot(
                     workspace, lease, f"{key}-after{attempt}", base=base
@@ -194,7 +205,7 @@ class TaskService:
                 )
                 outcome = Outcome(
                     session, reply, diff.files, error=error,
-                    dirty_before=diff.dirty_before,
+                    dirty_before=diff.dirty_before, usage=usage,
                 )  # fmt: skip
                 if error or not diff.files:
                     return outcome

@@ -128,3 +128,27 @@ def clear_core_session(chat_id: int, agent: str, project: Path) -> None:
     data = _load()
     if data.get(str(chat_id), {}).pop(_session_key(agent, project), None) is not None:
         _save(data)
+
+
+def _usage_key(agent: str, project: Path) -> str:
+    return f"{agent}_usage:{project}"
+
+
+def add_core_usage(
+    chat_id: int, agent: str, project: Path, usage: dict[str, float]
+) -> dict[str, float]:
+    """Add one message's usage to the dialog total and return the total."""
+    data = _load()
+    chat = data.setdefault(str(chat_id), {})
+    total: dict[str, float] = json.loads(chat.get(_usage_key(agent, project), "{}"))
+    for name, value in usage.items():
+        total[name] = total.get(name, 0) + value
+    chat[_usage_key(agent, project)] = json.dumps(total)
+    _save(data)
+    return total
+
+
+def clear_core_usage(chat_id: int, agent: str, project: Path) -> None:
+    data = _load()
+    if data.get(str(chat_id), {}).pop(_usage_key(agent, project), None) is not None:
+        _save(data)

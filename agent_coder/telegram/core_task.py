@@ -33,6 +33,32 @@ _PHASES = {
 }
 
 
+def _n(value: float) -> str:
+    return f"{int(value):,}".replace(",", " ")
+
+
+def usage_line(total: dict[str, float]) -> str:
+    """Dialog totals in one line; Claude and Codex report tokens differently."""
+    if not total:
+        return ""
+    cache = total.get("cache_read_input_tokens", 0) + total.get(
+        "cached_input_tokens", 0
+    )
+    fresh = (
+        total.get("input_tokens", 0)
+        + total.get("cache_creation_input_tokens", 0)
+        - total.get("cached_input_tokens", 0)  # Codex input includes the cache
+    )
+    line = (
+        f"📊 За диалог · Вход {_n(fresh)} · Кэш {_n(cache)}"
+        f" · Выход {_n(total.get('output_tokens', 0))}"
+    )
+    cost = total.get("cost_usd")
+    if cost:
+        line += f" · ≈ ${cost:.2f}"
+    return line
+
+
 def summary(outcome: Outcome, *, restarted: bool = False) -> str:
     """Short report from the core, shown after the agent's own answer."""
     lines: list[str] = []
@@ -118,12 +144,20 @@ async def _run(bot: Bot, chat_id: int, project: Path, prompt: str, agent: str) -
     restarted = bool(outcome.error and resume_id)
     if restarted:
         executor_state.clear_core_session(chat_id, agent, project)
-    elif outcome.session_id:
+        executor_state.clear_core_usage(chat_id, agent, project)
+        total: dict[str, float] = {}
+    else:
+        total = executor_state.add_core_usage(chat_id, agent, project, outcome.usage)
+    if outcome.session_id and not restarted:
         executor_state.set_core_session(chat_id, agent, project, outcome.session_id)
     with suppress(Exception):
         await status.delete()
     if outcome.reply:
         await answer(bot, chat_id, outcome.reply)
-    report = summary(outcome, restarted=restarted)
+    report = "\n".join(
+        part
+        for part in (summary(outcome, restarted=restarted), usage_line(total))
+        if part
+    )
     if report:
         await bot.send_message(chat_id, report, parse_mode=None)
