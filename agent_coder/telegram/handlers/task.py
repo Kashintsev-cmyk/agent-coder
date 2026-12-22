@@ -313,6 +313,11 @@ async def handle_task(message: Message, bot: Bot) -> None:
     if executor_state.get_executor(chat_id) == "codex":
         await _start_codex_task(bot, message, message.text or "")
         return
+    if executor_state.get_executor(chat_id) == "claude":
+        from agent_coder.telegram import claude_task
+
+        await claude_task.start(bot, message, message.text or "")
+        return
     await _start_task(bot, message, message.text or "")
 
 

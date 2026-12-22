@@ -1,0 +1,127 @@
+"""Claude Code in Telegram: a thin wrapper over the shared task core."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from contextlib import suppress
+from pathlib import Path
+
+from aiogram import Bot
+from aiogram.types import Message
+
+from agent_coder.config import config
+from agent_coder.core.adapters.claude import ClaudeAdapter
+from agent_coder.core.events import Event
+from agent_coder.core.service import Outcome, TaskService
+from agent_coder.telegram import executor_state
+
+logger = logging.getLogger(__name__)
+
+_service = TaskService({"claude": ClaudeAdapter()})
+_jobs: dict[int, asyncio.Task[None]] = {}
+_PHASES = {
+    "thinking": "думает",
+    "reading": "читает файлы",
+    "editing": "правит код",
+    "running": "запускает команды",
+    "searching": "ищет",
+    "fixing": "исправляет после тестов",
+}
+
+
+def summary(outcome: Outcome, *, restarted: bool = False) -> str:
+    """Short report from the core, shown after the agent's own answer."""
+    lines: list[str] = []
+    if outcome.error:
+        lines.append("⚠️ Ошибка агента: " + outcome.error[:500])
+    if restarted:
+        lines.append("ℹ️ Прежний диалог недоступен, следующее сообщение начнёт новый.")
+    if outcome.files:
+        shown = ", ".join(outcome.files[:8]) + (" …" if len(outcome.files) > 8 else "")
+        lines.append(f"📝 Изменено файлов: {len(outcome.files)} — {shown}")
+        if outcome.checks == "passed":
+            lines.append("✅ Тесты прошли")
+        elif outcome.checks == "failed":
+            lines.append("❌ Тесты падают, коммит не сделан")
+        elif not outcome.error:
+            lines.append("⚪ Тесты не запускались: " + outcome.checks_output[:200])
+        if outcome.commit:
+            lines.append("📦 Коммит " + outcome.commit[:7])
+        if outcome.push:
+            lines.append("⬆️ Отправлено на GitHub")
+        if outcome.push_error:
+            lines.append("⚠️ Push не прошёл: " + outcome.push_error[:300])
+        if outcome.dirty_before:
+            lines.append(
+                "ℹ️ В коммит вошли и прежние незакоммиченные правки: "
+                + ", ".join(outcome.dirty_before[:5])
+            )
+    return "\n".join(lines)
+
+
+async def start(bot: Bot, message: Message, prompt: str) -> None:
+    chat_id = message.chat.id
+    if message.chat.type != "private" or chat_id != config.TELEGRAM_USER_ID:
+        return
+    if not prompt.strip():
+        return
+    project = executor_state.get_project(chat_id)
+    if project is None:
+        await message.answer("Сначала выбери проект в меню.")
+        return
+    job = _jobs.get(chat_id)
+    if job is not None and not job.done():
+        await message.answer("Claude ещё работает над прошлым сообщением.")
+        return
+    _jobs[chat_id] = asyncio.create_task(_run(bot, chat_id, project, prompt))
+
+
+async def _run(bot: Bot, chat_id: int, project: Path, prompt: str) -> None:
+    from agent_coder.telegram.codex_monitor import answer
+    from agent_coder.workspace_lock import WorkspaceBusy
+
+    title = f"Claude · {project.name}"
+    status = await bot.send_message(chat_id, f"⏳ {title}: начинаю…", parse_mode=None)
+    last_at, last_phase = 0.0, ""
+
+    async def emit(event: Event) -> None:
+        nonlocal last_at, last_phase
+        if event.kind != "activity":
+            return
+        phase = _PHASES.get(event.text, "работает")
+        if event.text == "fixing":
+            phase += f" (попытка {event.data.get('attempt')})"
+        now = time.monotonic()
+        if phase == last_phase or now - last_at < 2:
+            return
+        last_at, last_phase = now, phase
+        with suppress(Exception):
+            await status.edit_text(f"⏳ {title}: {phase}…", parse_mode=None)
+
+    resume_id = executor_state.get_claude_session(chat_id, project)
+    try:
+        outcome = await _service.send(
+            project, "claude", prompt, resume_id=resume_id, emit=emit
+        )
+    except WorkspaceBusy:
+        await status.edit_text("⛔ Проект занят другой задачей.", parse_mode=None)
+        return
+    except Exception as exc:
+        logger.exception("Claude task failed")
+        await status.edit_text(f"⚠️ Не удалось выполнить: {exc}"[:3000], parse_mode=None)
+        return
+
+    restarted = bool(outcome.error and resume_id)
+    if restarted:
+        executor_state.clear_claude_session(chat_id, project)
+    elif outcome.session_id:
+        executor_state.set_claude_session(chat_id, project, outcome.session_id)
+    with suppress(Exception):
+        await status.delete()
+    if outcome.reply:
+        await answer(bot, chat_id, outcome.reply)
+    report = summary(outcome, restarted=restarted)
+    if report:
+        await bot.send_message(chat_id, report, parse_mode=None)
