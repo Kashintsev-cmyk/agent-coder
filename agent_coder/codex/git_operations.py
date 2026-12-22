@@ -31,6 +31,9 @@ SECRET_PATTERNS = (
 )
 
 
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
 def secret_path(name: str) -> bool:
     return any(
         fnmatchcase(part.lower(), pattern)
@@ -58,6 +61,15 @@ def stage_paths(path: Path, files: list[str]) -> None:
             raise ValueError("Недопустимый путь для Git add")
 
 
+async def _feed(proc: asyncio.subprocess.Process, data: bytes) -> None:
+    if proc.stdin is None:
+        raise RuntimeError("Git stdin unavailable")
+    with suppress(BrokenPipeError, ConnectionResetError):
+        proc.stdin.write(data)
+        await proc.stdin.drain()
+    proc.stdin.close()
+
+
 async def run_git(
     path: Path,
     lease: WorkspaceLease,
@@ -68,6 +80,10 @@ async def run_git(
     missing_ok: bool = False,
     ssh: bool = False,
     bundle_fetch: bool = False,
+    stdin: bytes | None = None,
+    limit: int = LIMIT,
+    truncate: bool = False,
+    raw_content: bool = False,
 ) -> bytes:
     env = {
         "PATH": "/usr/bin:/bin",
@@ -83,6 +99,9 @@ async def run_git(
         "GIT_NO_LAZY_FETCH": "1",
         "GIT_LITERAL_PATHSPECS": "1",
     }
+    if raw_content:
+        # Read attributes from the empty tree: no EOL or filter conversion.
+        env["GIT_ATTR_SOURCE"] = EMPTY_TREE
     if bundle_fetch:
         if ssh or not args or args[0] != "fetch":
             raise ValueError("Invalid bundle operation")
@@ -127,18 +146,21 @@ async def run_git(
         lease=lease,
         cwd=lease.checked_cwd(path),
         env=env,
-        stdin=asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
     if not (proc.stdout is not None):
         raise RuntimeError("Git stdout unavailable")
     result = bytearray()
+    feeder = asyncio.create_task(_feed(proc, stdin)) if stdin is not None else None
     try:
         async with asyncio.timeout(60):
             while chunk := await proc.stdout.read(16384):
                 result.extend(chunk)
-                if len(result) > LIMIT:
+                if len(result) > limit:
+                    if truncate:
+                        return bytes(result[:limit])
                     raise RuntimeError("Git output limit")
             code = await proc.wait()
             if code == 1 and missing_ok:
@@ -147,6 +169,9 @@ async def run_git(
                 raise RuntimeError("Git command failed; details via SSH")
         return bytes(result)
     finally:
+        if feeder is not None:
+            feeder.cancel()
+            await asyncio.gather(feeder, return_exceptions=True)
         if proc.returncode is None:
             with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
