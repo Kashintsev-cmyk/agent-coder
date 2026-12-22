@@ -4,8 +4,6 @@ import asyncio
 import hashlib
 import os
 import re
-import secrets
-import shutil
 import signal
 import stat
 from contextlib import suppress
@@ -214,32 +212,6 @@ def index_digest(index: Path) -> str:
     return hashlib.sha256(index.read_bytes()).hexdigest()
 
 
-def register_worktree(clean: Path, common: Path, target: Path) -> None:
-    """Transfer metadata generated with isolated Git configuration."""
-    marker = target / ".git"
-    if marker.is_symlink() or marker.resolve() != marker:
-        raise RuntimeError("Invalid new Git marker")
-    raw = marker.read_text().strip()
-    if not raw.startswith("gitdir: "):
-        raise RuntimeError("Invalid new Git marker")
-
-    source = Path(raw.removeprefix("gitdir: ")).resolve(strict=True)
-    if source.parent != clean / "worktrees":
-        raise RuntimeError("Invalid new worktree metadata")
-
-    area = common / "worktrees"
-    area.mkdir(exist_ok=True)
-    if area.is_symlink() or not area.is_dir():
-        raise RuntimeError("Invalid worktree metadata directory")
-
-    dest = area / (target.name + "-" + secrets.token_hex(6))
-    shutil.copytree(source, dest)
-
-    fd = os.open(marker, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW)
-    with os.fdopen(fd, "w") as stream:
-        stream.write(f"gitdir: {dest}\n")
-
-
 async def operation(
     path: Path,
     lease: WorkspaceLease,
@@ -399,62 +371,7 @@ async def operation(
 
             return fingerprint, "Commit: " + args[0] + "\n" + "\n".join(files)
 
-        if kind != "worktree" or len(args) != 2:
-            raise ValueError("Укажи имя worktree и новую ветку")
-
-        if not head:
-            raise ValueError("Сначала создай первый commit")
-
-        name, branch = args
-        if not re.fullmatch(
-            r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}", name
-        ) or branch.startswith("-"):
-            raise ValueError("Некорректное имя")
-
-        await run_git(path, lease, clean, "check-ref-format", "refs/heads/" + branch)
-
-        target = path.parent / name
-        if os.path.lexists(target):
-            raise ValueError("Каталог уже существует")
-
-        if expected is not None:
-            await run_git(
-                path,
-                lease,
-                clean,
-                "worktree",
-                "add",
-                "--no-checkout",
-                "--no-track",
-                "-b",
-                branch,
-                str(target),
-                head,
-            )
-            register_worktree(clean, common, target)
-            created = git_layout(target)
-            if created is None or created[1] != common:
-                raise RuntimeError("Worktree создан, но метаданные не подтверждены")
-
-            with TemporaryDirectory() as new_tmp:
-                new_clean = Path(new_tmp)
-                if not await asyncio.to_thread(_metadata, target, new_clean):
-                    raise RuntimeError(
-                        "Worktree создан без checkout; проверь через SSH"
-                    )
-                await run_git(
-                    path,
-                    lease,
-                    new_clean,
-                    "read-tree",
-                    "--reset",
-                    "-u",
-                    head,
-                    index=created[0] / "index",
-                    worktree=target,
-                )
-
-        return fingerprint, f"Worktree: {target}\nВетка: {branch}"
+        raise ValueError("Неизвестная Git-операция")
 
 
 async def local_checkpoint(

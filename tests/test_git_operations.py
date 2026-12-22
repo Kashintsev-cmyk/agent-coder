@@ -3,68 +3,7 @@ import subprocess
 import pytest
 
 from agent_coder.git.operations import operation, stage_paths
-from agent_coder.workspace_lock import WorkspaceBusy, acquire
-
-
-@pytest.mark.asyncio
-async def test_worktree_stage_commit(tmp_path):
-    source = tmp_path / "source"
-    source.mkdir()
-
-    def git(*args, cwd=source):
-        return subprocess.check_output(
-            ["git", *args],
-            cwd=cwd,
-            env={
-                "HOME": str(tmp_path),
-                "PATH": "/usr/bin:/bin",
-                "GIT_CONFIG_NOSYSTEM": "1",
-            },
-        )
-
-    git("init", "-q")
-    git("config", "user.name", "Test")
-    git("config", "user.email", "test@example.com")
-    (source / "app.py").write_text("old\n")
-    git("add", "app.py")
-    git("commit", "-qm", "initial")
-
-    lease = await acquire(source)
-    try:
-        args = ["linked", "feature/test"]
-        token, _ = await operation(source, lease, "worktree", args)
-        await operation(source, lease, "worktree", args, expected=token)
-
-        linked = tmp_path / "linked"
-        assert (linked / "app.py").read_text() == "old\n"
-
-        with pytest.raises(WorkspaceBusy):
-            await acquire(linked)
-    finally:
-        lease.release()
-
-    lease = await acquire(linked)
-    try:
-        (linked / "app.py").write_text("new\n")
-        token, _ = await operation(linked, lease, "stage", ["app.py"])
-        await operation(linked, lease, "stage", ["app.py"], expected=token)
-
-        token, preview = await operation(linked, lease, "commit", ["update app"])
-        assert "app.py" in preview
-
-        (linked / "app.py").write_text("later change\n")
-        git("add", "app.py", cwd=linked)
-
-        with pytest.raises(RuntimeError, match="индекс изменились"):
-            await operation(linked, lease, "commit", ["update app"], expected=token)
-
-        token, _ = await operation(linked, lease, "commit", ["update app"])
-        await operation(linked, lease, "commit", ["update app"], expected=token)
-
-        assert git("log", "-1", "--format=%s", cwd=linked).strip() == b"update app"
-        assert (source / "app.py").read_text() == "old\n"
-    finally:
-        lease.release()
+from agent_coder.workspace_lock import acquire
 
 
 @pytest.mark.parametrize(
@@ -106,67 +45,6 @@ def test_stage_digest_rejects_symlink(tmp_path):
 
     with pytest.raises(ValueError):
         stage_digest(tmp_path, ["link.py"])
-
-
-@pytest.mark.asyncio
-async def test_isolated_git_mutations(tmp_path):
-    source = tmp_path / "source"
-    source.mkdir()
-
-    def git(*args, cwd=source):
-        return subprocess.check_output(
-            ["git", *args],
-            cwd=cwd,
-            env={
-                "HOME": str(tmp_path),
-                "PATH": "/usr/bin:/bin",
-                "GIT_CONFIG_NOSYSTEM": "1",
-            },
-        )
-
-    git("init", "-q")
-    git("config", "user.name", "Test")
-    git("config", "user.email", "test@example.com")
-    (source / "app.py").write_text("original\n")
-    git("add", "app.py")
-    git("commit", "-qm", "initial")
-    git("pack-refs", "--all")
-
-    config_file = source / ".git/config"
-    original = config_file.read_text()
-    config_file.write_text(original + "\n[invalid\n")
-
-    linked = tmp_path / "isolated"
-    try:
-        lease = await acquire(source)
-        try:
-            args = ["isolated", "feature/isolated"]
-            token, _ = await operation(source, lease, "worktree", args)
-            await operation(source, lease, "worktree", args, expected=token)
-        finally:
-            lease.release()
-
-        lease = await acquire(linked)
-        try:
-            (linked / "app.py").write_text("updated\n")
-            token, _ = await operation(linked, lease, "stage", ["app.py"])
-            await operation(linked, lease, "stage", ["app.py"], expected=token)
-
-            token, _ = await operation(linked, lease, "commit", ["isolated commit"])
-            await operation(
-                linked,
-                lease,
-                "commit",
-                ["isolated commit"],
-                expected=token,
-            )
-        finally:
-            lease.release()
-    finally:
-        config_file.write_text(original)
-
-    assert git("log", "-1", "--format=%s", cwd=linked).strip() == b"isolated commit"
-    assert git("log", "-1", "--format=%s").strip() == b"initial"
 
 
 @pytest.mark.asyncio
