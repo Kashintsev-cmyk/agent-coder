@@ -115,6 +115,6 @@ def test_parse_claude_help():
         "                        'fable', 'opus', or 'sonnet') or a\n"
     )
     models = parse_help(text)
-    assert [m.slug for m in models] == ["fable", "opus", "sonnet"]
+    assert [m.slug for m in models] == ["fable", "opus", "sonnet", "haiku"]
     assert models[0].efforts == ("low", "medium", "high", "xhigh", "max")
     assert parse_help("nothing useful") == []

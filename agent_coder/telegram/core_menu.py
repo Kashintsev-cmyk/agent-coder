@@ -16,6 +16,10 @@ from agent_coder.telegram import executor_state as state
 NAMES = {"claude": "Claude Code", "codex": "OpenAI Codex"}
 # Codex config values; its catalog reports only support and the default.
 VERBOSITY = ("low", "medium", "high")
+# Claude app hints; Codex marks the default level of the chosen model.
+CLAUDE_HINTS = {"medium": " · рекомендуется", "max": " · ⚠️ 4× лимита"}
+# Models that need paid usage credits on the Pro plan go last.
+CREDIT_MODELS = {"fable"}
 
 
 def _adapter(agent: str) -> AgentAdapter:
@@ -36,8 +40,19 @@ def _panel(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
     return panel(rows)
 
 
+def _label(level: str) -> str:
+    return level  # values as the CLI names them
+
+
+def _effort_label(agent: str, model: ModelInfo | None, level: str) -> str:
+    if agent == "claude":
+        return _label(level) + CLAUDE_HINTS.get(level, "")
+    default = " · по умолчанию" if model and level == model.default_effort else ""
+    return _label(level) + default
+
+
 def settings(chat: int, agent: str) -> tuple[list[ModelInfo], ModelInfo | None]:
-    models = _adapter(agent).models()
+    models = sorted(_adapter(agent).models(), key=lambda m: m.slug in CREDIT_MODELS)
     slug = state.pref(chat, f"{agent}_model")
     return models, next((m for m in models if m.slug == slug), None)
 
@@ -51,8 +66,8 @@ def _efforts(agent: str, models: list[ModelInfo], model: ModelInfo | None):
 
 def _value(chosen: str, default: str | None) -> str:
     if chosen:
-        return escape(chosen)
-    return "по умолчанию" + (f" ({escape(default)})" if default else "")
+        return escape(_label(chosen))
+    return "по умолчанию" + (f" ({escape(_label(default))})" if default else "")
 
 
 def dashboard(
@@ -120,7 +135,9 @@ def screen(
         ] + [
             [
                 _button(
-                    ("✅ " if m.slug == slug else "") + m.name,
+                    ("✅ " if m.slug == slug else "")
+                    + m.name
+                    + (" · 💳 кредиты" if m.slug in CREDIT_MODELS else ""),
                     "core_model_set:" + m.slug,
                 )
             ]
@@ -153,7 +170,13 @@ def screen(
                 )
             ]
         ] + [
-            [_button(("✅ " if lvl == current else "") + lvl, "core_effort_set:" + lvl)]
+            [
+                _button(
+                    ("✅ " if lvl == current else "")
+                    + _effort_label(agent, model, lvl),
+                    "core_effort_set:" + lvl,
+                )
+            ]
             for lvl in levels
         ]
         return "🎚 <b>Усилие</b> · " + NAMES[agent], _panel(rows)

@@ -74,3 +74,22 @@ def test_new_dialog_clears_session_and_usage(env):
     assert "новый диалог" in text.lower()
     assert state.get_core_session(CHAT, "claude", env) is None
     assert state.get_core_usage(CHAT, "claude", env) == {}
+
+
+def test_labels_and_credit_models_last(env, monkeypatch):
+    claude = [
+        ModelInfo("fable", "Fable", ("medium", "max")),
+        ModelInfo("opus", "Opus", ("medium", "max")),
+    ]
+    fakes = {"claude": Fake(claude), "codex": Fake([A, B])}
+    monkeypatch.setattr(core_menu, "_adapter", lambda agent: fakes[agent])
+    _, markup = core_menu.screen(CHAT, "claude", "core_model", "", env)
+    labels = [b.text for row in markup.inline_keyboard for b in row]
+    assert labels.index("Opus") < labels.index("Fable · 💳 кредиты")
+    _, markup = core_menu.screen(CHAT, "claude", "core_effort", "", env)
+    labels = [b.text for row in markup.inline_keyboard for b in row]
+    assert "medium · рекомендуется" in labels and "max · ⚠️ 4× лимита" in labels
+    state.update(CHAT, codex_model="gpt-a")
+    _, markup = core_menu.screen(CHAT, "codex", "core_effort", "", env)
+    labels = [b.text for row in markup.inline_keyboard for b in row]
+    assert "low · по умолчанию" in labels and "ultra" in labels

@@ -155,6 +155,8 @@ def parse_help(text: str) -> list[ModelInfo]:
     found = re.search(r"--model <model> .*?\(e\.g\. (.*?)\)", flat)
     if found:
         aliases = re.findall(r"'([a-z0-9.-]+)'", found.group(1))
+    if aliases and "haiku" not in aliases:
+        aliases.append("haiku")  # accepted by the CLI, absent from its examples
     return [ModelInfo(a, a.capitalize(), efforts) for a in aliases]
 
 
