@@ -117,6 +117,11 @@ async def screen(chat: int, action: str):
             state.set_executor(chat, name)  # type: ignore[arg-type]
         return await screen(chat, "home")
 
+    if executor in ("claude", "codex") and (name == "home" or name.startswith("core_")):
+        from agent_coder.telegram import core_menu
+
+        return core_menu.screen(chat, executor, name, arg, project)
+
     if name == "project":
         path = Path(arg).resolve(strict=True)
         if path not in projects(catalog if executor == "codex" else None):

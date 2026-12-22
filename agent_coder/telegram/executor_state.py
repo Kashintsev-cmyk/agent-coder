@@ -152,3 +152,9 @@ def clear_core_usage(chat_id: int, agent: str, project: Path) -> None:
     data = _load()
     if data.get(str(chat_id), {}).pop(_usage_key(agent, project), None) is not None:
         _save(data)
+
+
+def get_core_usage(chat_id: int, agent: str, project: Path) -> dict[str, float]:
+    raw = _load().get(str(chat_id), {}).get(_usage_key(agent, project), "{}")
+    total: dict[str, float] = json.loads(raw)
+    return total

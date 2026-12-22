@@ -75,29 +75,6 @@ def env(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_same_main_and_project_selection_does_not_create_session(env):
-    a, b, denied, mgr = env
-    _, home_agent = await menu.screen(CHAT, "home")
-    _, projects = await menu.screen(CHAT, "projects")
-    assert "ui:project:" + str(denied) in callbacks(projects)
-    await menu.screen(CHAT, f"project:{a}")
-    assert state.get_project(CHAT) == a
-    assert tg_state.get_active_session(CHAT) is None
-    assert state.get_codex_session(CHAT) is None
-    mgr.create_session.assert_not_awaited()
-    text, home_codex = await menu.screen(CHAT, "codex")
-    assert "alpha" in text and "OpenAI Codex" in text
-    assert callbacks(home_agent) == callbacks(home_codex)
-    _, projects = await menu.screen(CHAT, "projects")
-    assert "ui:project:" + str(b) in callbacks(projects)
-    assert "ui:project:" + str(denied) not in callbacks(projects)
-    with pytest.raises(ValueError):
-        await menu.screen(CHAT, f"project:{denied}")
-    assert state.get_project(CHAT) == a
-    assert tg_state.get_active_session(CHAT) is None
-
-
-@pytest.mark.asyncio
 async def test_codex_and_agent_sessions_stay_independent_and_project_bound(env):
     a, b, _, mgr = env
     await menu.screen(CHAT, f"project:{a}")
@@ -122,36 +99,6 @@ async def test_codex_and_agent_sessions_stay_independent_and_project_bound(env):
     await menu.screen(CHAT, "codex")
     assert (await codex_menu.active_session(CHAT)).id == codex_id
     assert tg_state.get_active_session(CHAT) == agent_id
-
-
-@pytest.mark.asyncio
-async def test_codex_settings_and_executors_are_separate(env):
-    a, _, _, mgr = env
-    await menu.screen(CHAT, "codex")
-    await menu.screen(CHAT, f"project:{a}")
-    await menu.screen(CHAT, "new_session")
-    sid = state.get_codex_session(CHAT)
-    _, executors = await menu.screen(CHAT, "executors")
-    assert callbacks(executors) == {
-        "ui:agent",
-        "ui:codex",
-        "ui:claude",
-        "ui:gigachat",
-        "ui:home",
-    }
-    _, settings = await menu.screen(CHAT, "settings")
-    assert {
-        "ui:profiles",
-        "ui:models:profile",
-        "ui:models:session",
-        "ui:models:effort-session",
-        "ui:models:next",
-        "ui:write:" + sid,
-    } <= callbacks(settings)
-    mgr.writing.return_value = True
-    text, _ = await menu.screen(CHAT, "home")
-    assert "Workspace-write" in text
-    mgr.read_limits.assert_not_awaited()  # no network calls just to navigate
 
 
 @pytest.mark.asyncio
@@ -377,7 +324,7 @@ def click(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("executor", ["agent", "codex"])
+@pytest.mark.parametrize("executor", ["agent"])
 async def test_back_restores_list_page_and_selection(env, executor, click, monkeypatch):
     from agent_coder.telegram.handlers import commands
 
@@ -412,30 +359,6 @@ async def test_agent_settings_nested_back_and_stale_buttons(env, click):
     for token in [old, "ui:home", "ui:settings"]:
         assert "устарело" in (await click(msg, token)).args[0]
     assert msg.bot.edit_message_text.await_count == 2
-
-
-@pytest.mark.asyncio
-async def test_mutation_then_telegram_failure_keeps_home_without_replay(env, click):
-    from aiogram.exceptions import TelegramBadRequest
-    from aiogram.methods import EditMessageText
-
-    from agent_coder.telegram.handlers import commands
-
-    state.set_executor(CHAT, "codex")
-    state.set_project(CHAT, env[0])
-    msg = panel_message()
-    await commands.cmd_sessions(msg)
-    create = token_for("new_session")
-    home = token_for("home")
-    msg.bot.edit_message_text.side_effect = TelegramBadRequest(
-        method=EditMessageText(text="x"), message="render failed"
-    )
-    await click(msg, create)
-    assert "устарело" in (await click(msg, create)).args[0]
-    env[3].create_session.assert_awaited_once()
-    msg.bot.edit_message_text.side_effect = None
-    await click(msg, home)
-    assert "codex-0" in msg.bot.edit_message_text.await_args.args[0]
 
 
 @pytest.mark.asyncio
@@ -500,24 +423,6 @@ async def test_codex_rejects_agent_only_tools(env, command):
     args = (msg, None) if command in {"read", "grep", "diff", "log"} else (msg,)
     await getattr(module, "cmd_" + command)(*args)
     assert "Agent Coder" in msg.answer.await_args.args[0]
-
-
-@pytest.mark.asyncio
-async def test_codex_submenus_and_home(env, click):
-    from agent_coder.telegram.handlers import commands
-
-    state.set_executor(CHAT, "codex")
-    msg = panel_message()
-    await commands.cmd_start(msg)
-    await click(msg, token_for("settings"))
-    await click(msg, token_for("models:profile"))
-    await click(msg, token_for("back"))
-    assert "profiles" in codex_menu.actions.values()
-    await click(msg, token_for("home"))
-    await commands.cmd_model(msg)
-    assert state.pref(CHAT, "menu") == "8"
-    assert state.get_executor(CHAT) == "codex"
-    assert not state.pref(CHAT, "model:default")
 
 
 @pytest.mark.asyncio

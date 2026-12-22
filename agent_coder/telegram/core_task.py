@@ -33,6 +33,15 @@ _PHASES = {
 }
 
 
+def adapter(agent: str):
+    return _service.adapters[agent]
+
+
+def running(chat_id: int) -> bool:
+    job = _jobs.get(chat_id)
+    return job is not None and not job.done()
+
+
 def _n(value: float) -> str:
     return f"{int(value):,}".replace(",", " ")
 
@@ -131,7 +140,14 @@ async def _run(bot: Bot, chat_id: int, project: Path, prompt: str, agent: str) -
     resume_id = executor_state.get_core_session(chat_id, agent, project)
     try:
         outcome = await _service.send(
-            project, agent, prompt, resume_id=resume_id, emit=emit
+            project,
+            agent,
+            prompt,
+            resume_id=resume_id,
+            model=executor_state.pref(chat_id, f"{agent}_model") or None,
+            effort=executor_state.pref(chat_id, f"{agent}_effort") or None,
+            verbosity=executor_state.pref(chat_id, f"{agent}_verbosity") or None,
+            emit=emit,
         )
     except WorkspaceBusy:
         await status.edit_text("⛔ Проект занят другой задачей.", parse_mode=None)
