@@ -91,4 +91,33 @@ def test_effort_and_verbosity_flags():
     assert "model_reasoning_effort=xhigh" in argv and "model_verbosity=low" in argv
     assert argv.index("model_verbosity=low") < argv.index("resume")
     with pytest.raises(ValueError):
-        CodexAdapter().command(RunRequest(WS, "x", verbosity="max"))
+        CodexAdapter().command(RunRequest(WS, "x", verbosity="--evil"))
+
+
+def test_parse_codex_catalog():
+    from agent_coder.core.adapters.codex import parse_catalog
+
+    text = json.dumps(
+        {
+            "models": [
+                {
+                    "slug": "gpt-a",
+                    "display_name": "GPT-A",
+                    "visibility": "list",
+                    "supported_reasoning_levels": [
+                        {"effort": "low"},
+                        {"effort": "ultra"},
+                    ],
+                    "default_reasoning_level": "low",
+                    "support_verbosity": True,
+                    "default_verbosity": "medium",
+                    "context_window": 500000,
+                },
+                {"slug": "hidden", "visibility": "hide"},
+            ]
+        }
+    )
+    (model,) = parse_catalog(text)
+    assert model.slug == "gpt-a" and model.efforts == ("low", "ultra")
+    assert model.default_effort == "low" and model.verbosity
+    assert model.context_window == 500000

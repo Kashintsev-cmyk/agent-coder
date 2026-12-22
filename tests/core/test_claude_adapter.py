@@ -101,4 +101,20 @@ def test_effort_flag_and_validation():
     argv = ClaudeAdapter().command(RunRequest(ws, "x", effort="high")).argv
     assert argv[argv.index("--effort") + 1] == "high"
     with pytest.raises(ValueError):
-        ClaudeAdapter().command(RunRequest(ws, "x", effort="huge"))
+        ClaudeAdapter().command(RunRequest(ws, "x", effort="--evil"))
+
+
+def test_parse_claude_help():
+    from agent_coder.core.adapters.claude import parse_help
+
+    text = (
+        "  --effort <level>      Effort level for the current session\n"
+        "                        (low, medium, high, xhigh, max)\n"
+        "  --model <model>       Model for the current session. Use an\n"
+        "                        alias for the latest model (e.g.\n"
+        "                        'fable', 'opus', or 'sonnet') or a\n"
+    )
+    models = parse_help(text)
+    assert [m.slug for m in models] == ["fable", "opus", "sonnet"]
+    assert models[0].efforts == ("low", "medium", "high", "xhigh", "max")
+    assert parse_help("nothing useful") == []

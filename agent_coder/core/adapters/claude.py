@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess  # nosec B404
 from pathlib import Path
 from typing import Any
 
-from agent_coder.core.adapters.base import AGENT_RULES, Command, RunRequest
+from agent_coder.core.adapters.base import (
+    AGENT_RULES,
+    Command,
+    ModelInfo,
+    RunRequest,
+    cached_models,
+    check_word,
+)
 from agent_coder.core.events import Event
 from agent_coder.core.sandbox import agent_env
 
@@ -29,15 +38,11 @@ _USAGE_KEYS = (
 )
 
 
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-
-
 class ClaudeAdapter:
     name = "claude"
 
     def command(self, request: RunRequest) -> Command:
-        if request.effort and request.effort not in EFFORTS:
-            raise ValueError("Недопустимый уровень усилия")
+        check_word(request.effort, "усилие")
         state_dir = Path.home().resolve() / ".agent-coder" / "claude"
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         argv = [
@@ -66,6 +71,9 @@ class ClaudeAdapter:
             {"CLAUDE_CONFIG_DIR": str(state_dir), "DISABLE_AUTOUPDATER": "1"}
         )
         return Command(argv, request.prompt, env, state_dir)
+
+    def models(self) -> list[ModelInfo]:
+        return cached_models("claude", _load_models)
 
     def parse(self, line: str) -> list[Event]:
         try:
@@ -134,3 +142,24 @@ def _result(raw: dict[str, Any]) -> list[Event]:
         text = text or str(raw.get("subtype") or "Неизвестная ошибка агента")
         events.append(Event("error", text, session | _pick(raw, "api_error")))
     return events
+
+
+def parse_help(text: str) -> list[ModelInfo]:
+    """Model aliases and effort levels as `claude --help` lists them."""
+    flat = " ".join(text.split())
+    efforts: tuple[str, ...] = ()
+    found = re.search(r"--effort <level> [^(]*\(([a-z, ]+)\)", flat)
+    if found:
+        efforts = tuple(x.strip() for x in found.group(1).split(",") if x.strip())
+    aliases: list[str] = []
+    found = re.search(r"--model <model> .*?\(e\.g\. (.*?)\)", flat)
+    if found:
+        aliases = re.findall(r"'([a-z0-9.-]+)'", found.group(1))
+    return [ModelInfo(a, a.capitalize(), efforts) for a in aliases]
+
+
+def _load_models() -> list[ModelInfo]:
+    done = subprocess.run(  # nosec B603 B607
+        ["claude", "--help"], capture_output=True, text=True, timeout=15, check=False
+    )
+    return parse_help(done.stdout)

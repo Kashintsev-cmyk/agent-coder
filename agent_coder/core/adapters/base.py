@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+import re
+import time
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -38,8 +40,51 @@ class Command:
     state_dir: Path
 
 
+@dataclass(frozen=True, slots=True)
+class ModelInfo:
+    """One model as the agent CLI itself reports it."""
+
+    slug: str
+    name: str
+    efforts: tuple[str, ...] = ()
+    default_effort: str | None = None
+    verbosity: bool = False
+    default_verbosity: str | None = None
+    context_window: int | None = None
+    extra: dict[str, str] = field(default_factory=dict)
+
+
+_WORD = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+def check_word(value: str | None, what: str) -> None:
+    """Block flag injection; the catalog decides which values are valid."""
+    if value is not None and not _WORD.fullmatch(value):
+        raise ValueError(f"Недопустимое значение: {what}")
+
+
+_CACHE: dict[str, tuple[float, list[ModelInfo]]] = {}
+
+
+def cached_models(
+    key: str, load: Callable[[], list[ModelInfo]], ttl: float = 3600
+) -> list[ModelInfo]:
+    now = time.monotonic()
+    hit = _CACHE.get(key)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    try:
+        models = load()
+    except (OSError, ValueError, RuntimeError):
+        models = hit[1] if hit else []
+    _CACHE[key] = (now, models)
+    return models
+
+
 class AgentAdapter(Protocol):
     name: str
+
+    def models(self) -> list[ModelInfo]: ...
 
     def command(self, request: RunRequest) -> Command: ...
 

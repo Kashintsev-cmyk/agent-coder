@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import json
+import subprocess  # nosec B404
 from pathlib import Path
 from typing import Any
 
-from agent_coder.core.adapters.base import AGENT_RULES, Command, RunRequest
+from agent_coder.core.adapters.base import (
+    AGENT_RULES,
+    Command,
+    ModelInfo,
+    RunRequest,
+    cached_models,
+    check_word,
+)
 from agent_coder.core.events import Event
 from agent_coder.core.sandbox import agent_env
 
@@ -18,8 +26,6 @@ _PHASES = {
     "mcp_tool_call": "working",
 }
 _USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens")
-EFFORTS = ("low", "medium", "high", "xhigh")
-VERBOSITY = ("low", "medium", "high")
 
 
 class CodexAdapter:
@@ -36,12 +42,10 @@ class CodexAdapter:
                 raise ValueError("Недопустимое значение для --model")
             argv += ["--model", request.model]
         if request.effort:
-            if request.effort not in EFFORTS:
-                raise ValueError("Недопустимый уровень усилия")
+            check_word(request.effort, "усилие")
             argv += ["-c", f"model_reasoning_effort={request.effort}"]
         if request.verbosity:
-            if request.verbosity not in VERBOSITY:
-                raise ValueError("Недопустимая подробность")
+            check_word(request.verbosity, "подробность")
             argv += ["-c", f"model_verbosity={request.verbosity}"]
         if request.resume_id:
             if request.resume_id.startswith("-"):
@@ -57,6 +61,9 @@ class CodexAdapter:
         argv.append("-")  # prompt from stdin
         env = agent_env({"CODEX_HOME": str(state_dir)})
         return Command(argv, prompt, env, state_dir)
+
+    def models(self) -> list[ModelInfo]:
+        return cached_models("codex", _load_models)
 
     def parse(self, line: str) -> list[Event]:
         try:
@@ -91,3 +98,46 @@ class CodexAdapter:
 
 def _pick(raw: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {key: raw[key] for key in keys if raw.get(key) is not None}
+
+
+def parse_catalog(text: str) -> list[ModelInfo]:
+    """Visible models from `codex debug models`, with their own settings."""
+    data = json.loads(text)
+    items = data.get("models", []) if isinstance(data, dict) else data
+    result = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or item.get("visibility") != "list":
+            continue
+        slug = item.get("slug")
+        if not isinstance(slug, str):
+            continue
+        levels = item.get("supported_reasoning_levels") or []
+        efforts = tuple(
+            str(x.get("effort") if isinstance(x, dict) else x) for x in levels
+        )
+        window = item.get("context_window")
+        result.append(
+            ModelInfo(
+                slug,
+                str(item.get("display_name") or slug),
+                efforts,
+                item.get("default_reasoning_level"),
+                bool(item.get("support_verbosity")),
+                item.get("default_verbosity"),
+                window if isinstance(window, int) else None,
+            )
+        )
+    return result
+
+
+def _load_models() -> list[ModelInfo]:
+    state_dir = Path.home().resolve() / ".agent-coder" / "codex"
+    done = subprocess.run(  # nosec B603 B607
+        ["codex", "debug", "models"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        env=agent_env({"CODEX_HOME": str(state_dir)}),
+    )
+    return parse_catalog(done.stdout)
