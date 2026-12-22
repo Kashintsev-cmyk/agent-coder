@@ -46,7 +46,14 @@ INDEX_FILENAME = "index.json"
 # на диске никогда не сойдётся с размером индекса и list_all() будет
 # пересобирать индекс при каждом вызове (полный ре-парс 350 файлов на
 # каждое нажатие /sessions).
-NON_SESSION_FILES = frozenset({INDEX_FILENAME, "telegram_state.json"})
+NON_SESSION_FILES = frozenset(
+    {
+        INDEX_FILENAME,
+        "telegram_state.json",
+        "telegram_executors.json",  # executor_state: выбор исполнителя, ядро
+        "turnkey-tasks.json",  # остался от удалённого режима «под ключ»
+    }
+)
 
 
 def is_session_file(name: str) -> bool:

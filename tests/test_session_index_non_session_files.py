@@ -32,6 +32,8 @@ def test_is_session_file():
     assert is_session_file("a1b2c3d4.json")
     assert not is_session_file(INDEX_FILENAME)
     assert not is_session_file("telegram_state.json")
+    assert not is_session_file("telegram_executors.json")
+    assert not is_session_file("turnkey-tasks.json")
     assert not is_session_file("a1b2c3d4.json.tmp")
     assert not is_session_file("notes.txt")
 
