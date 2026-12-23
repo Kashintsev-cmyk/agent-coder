@@ -67,7 +67,6 @@ def retryable(action: str) -> bool:
         "tasks",
         "executors",
         "current",
-        "giga_model",
     }
 
 

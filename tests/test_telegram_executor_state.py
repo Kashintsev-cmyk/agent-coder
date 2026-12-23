@@ -39,3 +39,14 @@ def test_corrupted_state():
     state.STATE_PATH.write_text("{", encoding="utf-8")
     with pytest.raises(ValueError):
         state.get_executor(100)
+
+
+def test_legacy_gigachat_selection_maps_to_agent():
+    state.update(100, executor="gigachat")
+    assert state.get_executor(100) == "agent"
+
+
+@pytest.mark.parametrize("executor", ["ollama", "gigachat"])
+def test_retired_executor_cannot_be_selected(executor):
+    with pytest.raises(ValueError):
+        state.set_executor(100, executor)

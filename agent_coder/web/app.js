@@ -1221,7 +1221,7 @@ async function loadSession(id) {
   $("current-session-scope").textContent =
     `${session.workspace || ""} · ${currentExecutor === "codex"
       ? `Codex · ${currentWrite ? "Workspace-write" : "Read-only"} · ${session.network ? "сеть разрешена" : "без сети"} · ${session.profile || "default"} · ${codexModelLabel(session)}`
-      : ({ollama: "Ollama / Qwen", gigachat: "GigaChat"}[currentExecutor] || "Agent Coder")}`;
+      : "Agent Coder"}`;
   $("codex-access").classList.toggle("hidden", currentExecutor !== "codex");
   $("codex-access").disabled = currentWrite ? false : !session.can_write;
   $("codex-access").textContent = currentWrite ? "Переключить на Read-only" : "Разрешить запись";

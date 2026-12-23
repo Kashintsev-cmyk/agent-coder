@@ -422,45 +422,6 @@ async def test_create_project_profile(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_manual_provider_session_creation(client, monkeypatch, tmp_path):
-    workspace = tmp_path / "project"
-    workspace.mkdir()
-    monkeypatch.setattr(
-        web_module,
-        "_project_for_path",
-        lambda _: {"path": str(workspace), "name": "project"},
-    )
-    headers = _authenticated_headers(client)
-    for executor, model in (
-        ("ollama", "ollama/qwen3.5:9b"),
-        ("gigachat", "gigachat/GigaChat"),
-    ):
-        response = await client.post(
-            "/api/sessions",
-            json={"project": str(workspace), "executor": executor},
-            headers=headers,
-        )
-        assert response.status == 201
-        data = await response.json()
-        assert (
-            data["executor"] == executor
-            and data["model"] == model
-            and data["model_manual"]
-        )
-        rejected = await client.post(
-            f"/api/sessions/{data['id']}/tasks",
-            json={
-                "prompt": "test",
-                "model": "ollama/qwen3:8b"
-                if executor == "gigachat"
-                else "gigachat/GigaChat",
-            },
-            headers=headers,
-        )
-        assert rejected.status == 400
-
-
-@pytest.mark.asyncio
 async def test_independent_owner_login(client, monkeypatch):
     key = "test-owner-access-key"
     expected = hashlib.sha256(key.encode()).hexdigest()
@@ -651,3 +612,15 @@ async def test_task_events_missing_after_recovery(client, monkeypatch):
 
     assert response.status == 404
     assert read.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("executor", ["ollama", "gigachat"])
+async def test_retired_executor_rejected(client, executor):
+    response = await client.post(
+        "/api/sessions",
+        json={"project": "/project", "executor": executor},
+        headers=_authenticated_headers(client),
+    )
+    assert response.status == 400
+    assert (await response.json())["error"] == "unknown executor"

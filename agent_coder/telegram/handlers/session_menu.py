@@ -98,7 +98,7 @@ async def cb_setmodel(query: CallbackQuery) -> None:
     if not session:
         await query.answer("Нет сессии", show_alert=True)
         return
-    from agent_coder.llm.providers import executor_for
+    from agent_coder.llm.routing import executor_for
 
     if catalog.get(model_id) is None or executor_for(model_id) != executor_for(
         session.model

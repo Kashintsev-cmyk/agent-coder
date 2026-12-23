@@ -112,7 +112,7 @@ async def _execute_result(
     if not query:
         return ToolExecutionResult("Ошибка: пустой query", ToolStatus.ERROR)
 
-    from agent_coder.llm.providers import executor_for
+    from agent_coder.llm.routing import executor_for
 
     if executor_for(ctx.model) != "agent":
         return ToolExecutionResult(

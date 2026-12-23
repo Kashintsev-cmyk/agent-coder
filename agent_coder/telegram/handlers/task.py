@@ -274,7 +274,7 @@ async def cb_continue_task(query: CallbackQuery, bot: Bot) -> None:
         await query.answer("Эта задача уже закрыта или изменена", show_alert=True)
         return
 
-    from agent_coder.llm.providers import executor_for
+    from agent_coder.llm.routing import executor_for
 
     chat_id = query.message.chat.id
     if (
@@ -529,7 +529,7 @@ async def _run_task(
     status = "error"
     error = ""
     try:
-        from agent_coder.llm.providers import executor_for
+        from agent_coder.llm.routing import executor_for
 
         if executor_state.get_executor(chat_id) != executor_for(
             getattr(session, "model", "")

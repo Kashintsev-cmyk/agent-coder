@@ -450,7 +450,7 @@ ID сессии — 8 hex-символов.
 Основные части пакета `agent_coder/`:
 
 - `agent/` — AgentLoop, AgentRuntime, сессии, budgets, verification и work state.
-- `llm/` — клиент, маршрутизация и backend-адаптеры RouterAI/Ollama/GigaChat.
+- `llm/` — клиент RouterAI и маршрутизация моделей.
 - `codex/` — CodexSessionManager, протокол, история и лимиты Codex.
 - `tools/` — инструменты AgentLoop и их политики.
 - `web.py`, `web/` — HTTP API и PWA.
@@ -477,9 +477,9 @@ CI (GitHub Actions) запускает Ruff lint/format, mypy, Bandit, pip-audit
 
 ## Известные ограничения
 
-- Agent path поддерживает RouterAI, Ollama и GigaChat при соответствующей
-  конфигурации; Codex — отдельный исполнитель. Автоматического fallback
-  между backend/provider нет.
+- AgentLoop работает через RouterAI. Codex и Claude Code используют
+  собственные CLI через TaskService. Автоматического fallback
+  между исполнителями нет.
 - `LOG_LEVEL` читается из окружения; `MODEL_FAST` в `config.py` отсутствует
   (зарезервированные имена в документации).
 - Стоимость хранится как `float`. Для UI этого достаточно; для биллинга

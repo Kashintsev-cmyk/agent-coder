@@ -26,8 +26,8 @@
                └── Session
 ```
 
-AgentLoop используется через RouterAI либо отдельные backend-адаптеры для
-Ollama и GigaChat. Claude Code и Codex запускаются через их собственные CLI.
+AgentLoop используется через RouterAI.
+Claude Code и Codex запускаются через их собственные CLI.
 Прежняя интеграция через Codex App Server и Unix-socket bridge отсутствует.
 
 ## TaskService

@@ -190,9 +190,9 @@ def models_keyboard(current_model: str) -> InlineKeyboardMarkup:
     from agent_coder.models import feature_badges
 
     rows = []
-    from agent_coder.llm.providers import executor_for, provider_models
+    from agent_coder.llm.routing import executor_for
 
-    for m in [*catalog.all(), *provider_models()]:
+    for m in catalog.all():
         if executor_for(m.id) != executor_for(current_model):
             continue
         mark = "✅" if m.id == current_model else "▫️"
@@ -563,7 +563,7 @@ def executors_keyboard(
                 )
             ]
         )
-    for key, label in (("claude", "Claude Code"), ("gigachat", "GigaChat")):
+    for key, label in (("claude", "Claude Code"),):
         rows.append(
             [
                 InlineKeyboardButton(

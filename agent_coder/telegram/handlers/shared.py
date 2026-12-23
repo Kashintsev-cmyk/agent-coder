@@ -127,7 +127,7 @@ def _get_active_session(chat_id: int) -> Session | None:
     sid = tg_state.get_active_session(chat_id)
     if not sid:
         return None
-    from agent_coder.llm.providers import executor_for
+    from agent_coder.llm.routing import executor_for
 
     session = Session.load(sid)
     if session is not None and (

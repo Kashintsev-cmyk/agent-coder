@@ -174,7 +174,7 @@ async def _fork_session(message: Message, source_id: str, *, edit=False) -> None
             "Дождись завершения текущего запуска или используй /cancel."
         )
         return
-    from agent_coder.llm.providers import executor_for
+    from agent_coder.llm.routing import executor_for
 
     source = Session.load(source_id)
     if (

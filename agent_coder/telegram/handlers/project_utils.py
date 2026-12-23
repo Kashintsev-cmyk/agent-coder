@@ -198,14 +198,11 @@ def _new_agent_session(
     if config.MODEL_ROUTER_ENABLED:
         initial_model = config.RECOMMENDED_MODEL_ID
     executor = executor_state.get_executor(chat_id)
-    provider_model = executor_state.provider_model(chat_id, executor)
-    if executor != "agent" and not provider_model:
-        raise ValueError("Нет настроенной модели исполнителя")
-    if provider_model:
-        initial_model = provider_model
+    if executor != "agent":
+        raise ValueError("Agent Coder executor required")
     session = Session.new(
         workspace=str(workspace),
-        model_manual=provider_model is not None,
+        model_manual=False,
         model=initial_model,
         project=workspace.name,
         chat_id=chat_id,

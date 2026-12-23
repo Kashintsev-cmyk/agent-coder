@@ -327,86 +327,12 @@ async def test_codex_rejects_agent_only_tools(env, command):
     assert "Agent Coder" in msg.answer.await_args.args[0]
 
 
-@pytest.mark.asyncio
-async def test_manual_providers_keep_separate_sessions(env):
-    a, _, _ = env
-    await menu.screen(CHAT, f"project:{a}")
-    await menu.screen(CHAT, "new_session")
-    old = tg_state.get_active_session(CHAT)
-    for provider, model in (("gigachat", "gigachat/GigaChat"),):
-        await menu.screen(CHAT, provider)
-        assert tg_state.get_active_session(CHAT) is None
-        await menu.screen(CHAT, "new_session")
-        session = menu.agent_session(CHAT)
-        assert session.model == model and session.model_manual
-        with pytest.raises(ValueError):
-            await menu.screen(CHAT, "open_agent:" + old)
-    await menu.screen(CHAT, "agent")
-    assert tg_state.get_active_session(CHAT) == old
-
-
-@pytest.fixture
-def giga(env, monkeypatch):
-    monkeypatch.setenv("GIGACHAT_MODELS", "GigaChat,GigaChat-Pro")
-    monkeypatch.setenv("GIGACHAT_CREDENTIALS", "fake-key")
-    monkeypatch.setenv("GIGACHAT_INPUT_PRICE", "0")
-    monkeypatch.setenv("GIGACHAT_OUTPUT_PRICE", "0")
-    state.set_executor(CHAT, "gigachat")
-    return env
-
-
 def actions(markup):
     return {data.removeprefix("ui:") for data in callbacks(markup)}
 
 
 @pytest.mark.asyncio
-async def test_gigachat_home_matches_core_menu(giga):
-    text, markup = await menu.screen(CHAT, "home")
-    assert actions(markup) == {
-        "giga_model",
-        "new_session",
-        "sessions",
-        "projects",
-        "executors",
-        "home",
-    }
-    assert "GigaChat" in text and "Ожидание задачи" in text
-    assert "Усилие" not in text and "Выбери проект" in text
-    text, _ = await menu.screen(CHAT, "new_session")
-    assert "Выбери проект" in text
-
-
-@pytest.mark.asyncio
-async def test_gigachat_model_chosen_without_session(giga):
-    text, _ = await menu.screen(CHAT, "giga_model_set:gigachat/GigaChat-Pro")
-    assert "GigaChat-Pro" in text and menu.agent_session(CHAT) is None
-    state.set_project(CHAT, giga[0])
-    await menu.screen(CHAT, "new_session")
-    assert menu.agent_session(CHAT).model == "gigachat/GigaChat-Pro"
-    await menu.screen(CHAT, "giga_model_set:gigachat/GigaChat")
-    assert menu.agent_session(CHAT).model == "gigachat/GigaChat"
+@pytest.mark.parametrize("executor", ["ollama", "gigachat"])
+async def test_retired_executor_unavailable(env, executor):
     with pytest.raises(ValueError):
-        await menu.screen(CHAT, "giga_model_set:gigachat/unknown")
-
-
-@pytest.mark.asyncio
-async def test_gigachat_session_panel_has_no_unsupported_settings(giga):
-    state.set_project(CHAT, giga[0])
-    await menu.screen(CHAT, "new_session")
-    text, markup = await menu.screen(CHAT, "current")
-    assert "GigaChat" in text and "Tier" not in text
-    assert not {"tier_toggle", "menu_reasoning", "menu_verbosity"} & callbacks(markup)
-    for name in ("stats", "settings"):
-        text, _ = await menu.screen(CHAT, name)
-        assert "GigaChat" in text and "Agent Coder" not in text
-
-
-@pytest.mark.asyncio
-async def test_gigachat_not_configured_is_reported(giga, monkeypatch):
-    for name in ("CREDENTIALS", "AUTH_KEY", "API_KEY", "AUTHORIZATION_KEY"):
-        monkeypatch.delenv("GIGACHAT_" + name, raising=False)
-    monkeypatch.delenv("GIGACHAT_INPUT_PRICE")
-    for action in ("home", "executors"):
-        text, _ = await menu.screen(CHAT, action)
-        assert "GIGACHAT_CREDENTIALS" in text and "GIGACHAT_INPUT_PRICE" in text
-        assert "не настроен" in text.lower()
+        await menu.screen(CHAT, executor)

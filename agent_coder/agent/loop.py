@@ -615,7 +615,7 @@ class AgentLoop:
         #
         # B1: recommended-логика перенесена в router.resolve, чтобы не
         # дублировать выбор модели между loop и адаптерами (AGENTS.md).
-        from agent_coder.llm.providers import executor_for
+        from agent_coder.llm.routing import executor_for
 
         if executor_for(self.session.model) != "agent":
             self.session.model_manual = True

@@ -8,9 +8,9 @@ from pathlib import Path
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from agent_coder.agent.session import Session, format_stats
-from agent_coder.llm.providers import LABELS, executor_for
+from agent_coder.llm.routing import LABELS, executor_for
 from agent_coder.telegram import executor_state as state
-from agent_coder.telegram import giga_menu, keyboards, panels
+from agent_coder.telegram import keyboards, panels
 from agent_coder.telegram import state as tg_state
 from agent_coder.telegram.commands_registry import render_help_text
 from agent_coder.telegram.dashboard import render_dashboard, render_executors
@@ -88,7 +88,7 @@ async def screen(chat: int, action: str):
     executor = state.get_executor(chat)
     project, agent = context(chat)
     name, _, arg = action.partition(":")
-    if name in {"agent", "codex", "claude", "gigachat"}:
+    if name in {"agent", "codex", "claude"}:
         if name != executor:
             if agent_running(chat):
                 raise ValueError("Task active")
@@ -110,19 +110,6 @@ async def screen(chat: int, action: str):
             raise ValueError("Agent task active")
         state.set_project(chat, path)
         return await screen(chat, "sessions")
-
-    if executor == "gigachat":
-        if name == "giga_model":
-            return giga_menu.model_list(chat, agent)
-        if name == "giga_model_set":
-            if agent_running(chat):
-                raise ValueError("Agent task active")
-            giga_menu.choose_model(chat, agent, arg)
-            return await screen(chat, "home")
-        if name == "home" or (name == "new_session" and project is None):
-            return giga_menu.dashboard(
-                chat, agent, project, running=agent_running(chat)
-            )
 
     if name == "new_session":
         if not project or not project.is_dir() or not _workspace_allowed(project)[0]:
@@ -260,9 +247,9 @@ async def screen(chat: int, action: str):
         if agent:
             reasoning, verbosity, tier = agent.effective_model_settings()
             settings_line = (
-                ""
-                if executor == "gigachat"
-                else f"Reasoning: {escape(reasoning or '—')} · Verbosity: {escape(verbosity or '—')} · Tier: {escape(tier or '—')}\n"
+                f"Reasoning: {escape(reasoning or '—')} · "
+                f"Verbosity: {escape(verbosity or '—')} · "
+                f"Tier: {escape(tier or '—')}\n"
             )
             usage = agent.total_usage
             text += (
@@ -328,7 +315,6 @@ async def navigate(message, action: str, *, replace: bool = False, reset: bool =
         "open_agent": "current",
         "agent": "home",
         "codex": "home",
-        "giga_model_set": "home",
         "stop_agent": "tasks",
         "stop_core": "tasks",
     }.get(name, action)
