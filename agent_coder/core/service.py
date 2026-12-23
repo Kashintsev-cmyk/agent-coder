@@ -20,6 +20,7 @@ from agent_coder.core.adapters.base import AgentAdapter, RunRequest
 from agent_coder.core.events import Event
 from agent_coder.core.sandbox import sandbox_argv
 from agent_coder.git import operations as git_operations
+from agent_coder.log_safety import mask_secrets
 from agent_coder.workspace_lock import WorkspaceLease, hold, kill, spawn
 
 CheckStatus = Literal["passed", "failed", "not_run"]
@@ -170,9 +171,24 @@ async def _stoppable(
     return None if job.cancelled() else job.result()
 
 
-def _commit_message(agent: str, message: str) -> str:
-    first = " ".join(message.split())[:72] or "задача"
-    return f"agent({agent}): {first}"
+def _clip(text: str, limit: int) -> str:
+    text = mask_secrets(text.strip())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _commit_message(agent: str, message: str, files: list[str], reply: str) -> str:
+    """Subject names the changed files: in chat mode the user's message is
+    often a remark ("да, давай"), not a description. Request and the agent's
+    summary go to the body. The whole message stays under 2000 characters."""
+    names = [Path(name).name for name in files[:3]]
+    rest = len(files) - len(names)
+    subject = ", ".join(names) + (f" и ещё {rest}" if rest else "")
+    lines = [f"agent({agent}): {_clip(subject, 90) or 'изменения'}"]
+    if request := _clip(" ".join(message.split()), 700):
+        lines += ["", "Запрос:", request]
+    if summary := _clip(reply, 900):
+        lines += ["", "Итог агента:", summary]
+    return "\n".join(lines)
 
 
 class TaskService:
@@ -260,7 +276,11 @@ class TaskService:
                     continue
                 if status != "failed" and self.policy.auto_commit:
                     outcome.commit = await git_changes.commit(
-                        workspace, lease, base, after, _commit_message(agent, message)
+                        workspace,
+                        lease,
+                        base,
+                        after,
+                        _commit_message(agent, message, outcome.files, outcome.reply),
                     )
                 if outcome.commit and self.policy.auto_push:
                     try:

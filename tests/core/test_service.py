@@ -86,7 +86,9 @@ def test_green_checks_commit_task_files(repo):
     runner, _ = fake_runner([("b.txt", "2\n")])
     out = send(repo, runner, fake_checks(("passed", "ok")))
     assert out.files == ["b.txt"] and out.checks == "passed" and out.commit
-    assert git(repo, "log", "-1", "--format=%s") == "agent(fake): добавь b"
+    assert git(repo, "log", "-1", "--format=%s") == "agent(fake): b.txt"
+    body = git(repo, "log", "-1", "--format=%b")
+    assert "Запрос:\nдобавь b" in body and "Итог агента:\nготово" in body
     assert git(repo, "show", "HEAD:b.txt") == "2"
 
 
@@ -257,3 +259,14 @@ def test_stopped_run_kills_agent_process(repo, tmp_path, monkeypatch):
         time.sleep(0.1)
     else:
         pytest.fail("agent child process survived the stop")
+
+
+def test_commit_subject_lists_files_not_the_chat_remark():
+    from agent_coder.core.service import _commit_message
+
+    text = _commit_message(
+        "codex", "Да, хорошо, давай так", ["a/x.py", "b/y.py", "c.md", "d.txt"], "ok"
+    )
+    assert text.splitlines()[0] == "agent(codex): x.py, y.py, c.md и ещё 1"
+    long = _commit_message("claude", "з" * 5000, ["a.py"], "о" * 5000)
+    assert len(long) < 2000 and long.splitlines()[0] == "agent(claude): a.py"
