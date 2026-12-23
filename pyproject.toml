@@ -22,7 +22,7 @@ agent-coder-web = "agent_coder.web:main"
 agent-coder-migrate = "agent_coder.migrate:main"
 agent-coder-scaffold = "agent_coder.scaffold_cli:main"
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
@@ -33,6 +33,7 @@ dev = [
     "bandit>=1.7",
     "pip-audit>=2.7",
     "build>=1.2",
+    "pre-commit>=4.7.0",
     # pip-audit scans the current environment, including the build backend.
     "setuptools>=84.1.0",
 ]

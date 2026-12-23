@@ -70,6 +70,7 @@ remote-helper'ов, с точным учётом стоимости каждой
 | Что | Зачем | Обязательно |
 |---|---|---|
 | Python **≥ 3.12** | `requires-python` в `pyproject.toml` | да |
+| uv | Установка по `uv.lock` | да |
 | `ROUTERAI_API_KEY` | доступ к моделям через [routerai.ru](https://routerai.ru) | да |
 | `ripgrep` (`rg`) | инструмент `search` | для поиска |
 | `git` + SSH-ключ на GitHub | инструменты `git_*`, `/clone`, `/ghnew` | для GitHub |
@@ -79,9 +80,8 @@ remote-helper'ов, с точным учётом стоимости каждой
 
     git clone git@github.com:Kashintsev-cmyk/agent-coder.git
     cd agent-coder
-    python3 -m venv .venv
+    uv sync --locked --no-dev
     source .venv/bin/activate
-    pip install -e .
     cp .env.example .env
     # отредактируй .env — вставь ROUTERAI_API_KEY
 
@@ -462,7 +462,8 @@ ID сессии — 8 hex-символов.
 ## Разработка
 
     # установка с dev-зависимостями
-    pip install -e ".[dev]"
+    uv sync --locked --group dev
+    source .venv/bin/activate
 
     # тесты
     pytest -q
