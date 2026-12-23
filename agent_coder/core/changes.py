@@ -403,10 +403,13 @@ async def rollback(
                 ]
                 if left:
                     blocked.append(name)  # e.g. ignored data in a new directory
-            elif name not in now and os.path.lexists(target):
+            elif (
+                name not in now
+                and os.path.lexists(target)
+                and _parent_is_real(path, name)
+            ):
                 # Recreated since, but invisible to Git: do not overwrite.
-                if _parent_is_real(path, name):
-                    blocked.append(name)
+                blocked.append(name)
             entry = before[name]
             data = await repo.git("cat-file", "blob", entry.blob, limit=MAX_BLOB)
             restored[name] = (entry.mode, data)
