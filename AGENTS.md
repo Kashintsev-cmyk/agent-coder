@@ -11,16 +11,17 @@ Python-проектов — в `agent_coder/rules/project_standard.md`. Этот
 утилиты (`agent-coder-bot`, `agent-coder-web`, `agent-coder-migrate`,
 `agent-coder-scaffold`) не являются третьим интерфейсом.
 
-Есть два исполнителя:
+Есть три механизма исполнения:
 
-- **AgentLoop path** — общее ядро в `agent_coder/agent/`, LLM-клиент и backend-
+- **AgentLoop** — встроенный агент в `agent_coder/agent/`, LLM-клиент и backend-
   адаптеры в `agent_coder/llm/`, инструменты в `agent_coder/tools/`.
-- **Codex** — отдельный исполнитель через `CodexSessionManager` в
-  `agent_coder/codex/`.
+- **Codex и Claude Code** — отдельные CLI-исполнители с адаптерами в
+  `agent_coder/core/adapters/`.
 
-Фактические границы, владельцы состояния и известная зависимость Codex Web
-bridge от процесса Telegram описаны в `docs/ARCHITECTURE.md`. Активные задачи и
-приоритеты находятся только в `docs/ROADMAP.md`.
+Развиваем существующий `TaskService` (`agent_coder/core/service.py`) как общее
+ядро выполнения задач. Фактические границы и владельцы состояния описаны в
+`docs/ARCHITECTURE.md`, принятое решение — в ADR-004 (`docs/DECISIONS.md`).
+Активные задачи и приоритеты находятся только в `docs/ROADMAP.md`.
 
 ## SSOT и ответственность
 
@@ -28,11 +29,11 @@ bridge от процесса Telegram описаны в `docs/ARCHITECTURE.md`. 
    производные данные, не альтернативные источники истины.
 2. Не дублируй admission, лимиты, подтверждения, отмену, статусы и правила
    завершения между Telegram и Web.
-3. AgentLoop и Codex — разные исполнители. Не объединяй их в суперкласс и не
-   добавляй универсальный orchestration layer без конкретного требования.
+3. AgentLoop, Codex и Claude Code сохраняют собственные механизмы исполнения.
+   Общие правила задач реализуй через существующий `TaskService`.
 4. Не создавай новый registry/manager/store, пока не доказано, что существующий
    владелец не может обеспечить нужный контракт.
-5. `web.py`, Telegram handlers и bridge должны отвечать за транспорт, auth,
+5. `web.py` и Telegram handlers должны отвечать за транспорт, auth,
    UI и адаптацию событий; бизнес-правила принадлежат ядру или владельцу
    соответствующего исполнителя.
 
